@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Secrets - API keys live in Windows Credential Manager, never in the repo
+.env
+.env.*
+*.key
+secrets*.json
+
+# Local output
+logs/
+*.log
+captures/
+*.mp4
+
+# Editors / OS
+.vscode/
+.idea/
+.claude/
+Thumbs.db
+desktop.ini

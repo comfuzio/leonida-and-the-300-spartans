@@ -1,0 +1,14 @@
+# Floors = latest releases as of 2026-12; no upper caps so `pip install -U -r` keeps you current.
+anthropic>=2.17.0          # brings httpx2, used by ign_scraper too
+pydantic>=2.14.4
+keyring>=25.7.0            # API key in Windows Credential Manager
+vgamepad>=0.2.0            # needs the ViGEmBus driver (installer offered on first pip install)
+windows-capture>=2.0.1     # Windows Graphics Capture: grabs the viewer window even when covered
+mss>=10.2.0                # fallback screen copy
+cv2-enumerate-cameras>=1.4.0  # lists capture-device names (Elgato 4K X) without opening them
+opencv-python>=5.1.0.95
+numpy>=2.5.5
+pillow>=13.0.0
+beautifulsoup4>=4.15.0
+lxml>=6.2.1
+PySide6>=6.12.1

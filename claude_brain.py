@@ -1,0 +1,238 @@
+"""Slow cloud strategist: one Claude vision call every few seconds -> validated JSON decision.
+
+* Structured outputs (Pydantic ``output_format``) guarantee a schema-valid Decision.
+* The stable part of the prompt (rules + guide excerpt) is prompt-cached.
+* Server-side refusal fallbacks are enabled for models that support them.
+* Credentials: ``ant auth login`` or ``ANTHROPIC_API_KEY`` (resolved by the SDK).
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import threading
+import time
+from dataclasses import dataclass
+from typing import Literal
+
+import anthropic
+from pydantic import BaseModel, Field
+
+log = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "claude-sonnet-5-5"
+MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5")
+EFFORTS = ("low", "medium", "high")
+
+# USD per 1M tokens: (input, output, cache_read). Cache writes bill at 1.25x input.
+PRICING: dict[str, tuple[float, float, float]] = {
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+}
+# Models that accept server-side refusal fallbacks (fallbacks="default").
+_FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
+_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+Action = Literal["follow_gps", "sprint", "autodrive", "open_map", "map_cursor", "interact",
+                 "unstuck_reverse", "wait", "complete"]
+Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
+                 "DPAD_RIGHT", "BACK", "START"]
+
+
+class Decision(BaseModel):
+    observation: str = Field(description="What is on screen right now, in one or two sentences.")
+    reasoning: str = Field(description="Why the chosen action moves us toward the objective.")
+    action: Action
+    button: Button = Field(description="Xbox button to tap for 'interact'; 'none' otherwise.")
+    hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
+                                            "how long to push the stick; for autodrive: when to check again.")
+    speed: float = Field(description="Throttle/sprint intensity multiplier 0.2-1.0.")
+    stick_x: float = Field(description="map_cursor only: cursor direction -1 (left) .. 1 (right); else 0.")
+    stick_y: float = Field(description="map_cursor only: cursor direction -1 (down) .. 1 (up); else 0.")
+    zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
+    progress_note: str = Field(description="Short memory for your next turn: progress, landmarks, next step.")
+
+
+SYSTEM_RULES_TEMPLATE = """\
+You are the high-level strategist for an autonomous agent playing a single-player open-world \
+driving/action game through a virtual controller. {legend}
+
+A fast local reflex loop handles moment-to-moment control. Your actions:
+- follow_gps: steers along the GPS route line on the minimap, falling back to the waypoint pin on the \
+top compass bar when no route line is visible (vehicle: RT throttle; scale with `speed`).
+- sprint: on foot, runs forward and turns the camera toward the compass waypoint pin while tapping A.
+- autodrive: in a vehicle with a destination set, triggers the game's built-in autodrive \
+(button sequence {autodrive}). The game then drives itself: the camera becomes cinematic and the \
+minimap disappears - that is expected. While autodriving keep choosing autodrive (it will not be \
+re-triggered) with hold_seconds 8-15 to check back; when the car has stopped at the destination or \
+the normal HUD/minimap returns, continue with the objective on foot.
+- open_map: taps {open_map} to open the full map.
+- map_cursor: on the map screen, pushes the stick (stick_x, stick_y) for hold_seconds to move the \
+cursor; zoom -1..1 uses the triggers. Short pushes (0.3-1.5 s) for precision.
+- interact: taps `button` once. Use it for on-screen prompts, entering vehicles, and on the map: the \
+'set destination' prompt shown at the bottom-right (then close the map with the back prompt).
+- unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
+- wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
+- complete: the objective is achieved; the agent stops.
+
+Travel strategy (saves time and tokens): for long trips, open_map -> map_cursor to the target \
+(use the guide's description and map landmarks) -> interact with the set-destination button -> close \
+the map -> get in a vehicle -> autodrive. Near the target, follow_gps / sprint and interact to \
+collect it.
+
+You are called every few seconds with the latest frame, telemetry and your own previous notes. \
+Choose exactly ONE action. Read on-screen button prompts and use the matching button. Only choose \
+complete when the game visibly confirms the objective (pickup notification, counter increment, \
+mission passed).\
+"""
+
+
+def system_rules(button_legend: str, open_map: str, autodrive_combo: str) -> str:
+    return SYSTEM_RULES_TEMPLATE.format(legend=button_legend, open_map=open_map, autodrive=autodrive_combo)
+
+
+@dataclass
+class Usage:
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    cost_usd: float = 0.0
+
+
+@dataclass
+class BrainResult:
+    decision: Decision | None
+    latency_s: float
+    call_cost_usd: float
+    in_tokens: int
+    out_tokens: int
+    served_by: str
+    error: str | None = None
+
+
+def verify_credentials(api_key: str | None) -> tuple[bool, str]:
+    """Cheap check that a key (or the environment's credentials) is accepted.
+    Lists models, which is not billed; it does not prove the account has credits."""
+    try:
+        client = anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=15.0) if api_key \
+            else anthropic.Anthropic(max_retries=0, timeout=15.0)
+        page = client.models.list(limit=20)
+        ids = {m.id for m in page.data}
+        return True, ("Key accepted" + ("" if DEFAULT_MODEL in ids or not ids else
+                                         f" (note: {DEFAULT_MODEL} not listed for this account)"))
+    except anthropic.AuthenticationError:
+        return False, "Key rejected (invalid or revoked)"
+    except anthropic.PermissionDeniedError:
+        return False, "Key lacks permission"
+    except anthropic.APIConnectionError:
+        return False, "Could not reach the Anthropic API (network?)"
+    except anthropic.APIStatusError as e:
+        return False, f"API error {e.status_code}"
+    except Exception as e:  # e.g. no credentials configured at all
+        return False, str(e).splitlines()[0][:160]
+
+
+class ClaudeBrain:
+    def __init__(self, model: str = DEFAULT_MODEL, effort: str = "low", max_tokens: int = 4000,
+                 api_key: str | None = None, rules: str | None = None) -> None:
+        # api_key=None -> SDK resolves ANTHROPIC_API_KEY / `ant auth login` profile.
+        kwargs = {"api_key": api_key} if api_key else {}
+        self.client = anthropic.Anthropic(max_retries=1, timeout=45.0, **kwargs)
+        self.rules = rules or system_rules(
+            "A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options.", "BACK",
+            "DPAD_DOWN:1.2, START, B:1.2")
+        self.model = model
+        self.effort = effort
+        self.max_tokens = max_tokens
+        self.usage = Usage()
+        self._lock = threading.Lock()
+
+    def _cost(self, model: str, u) -> float:
+        p_in, p_out, p_cr = PRICING.get(model, PRICING.get(self.model, (0.0, 0.0, 0.0)))
+        cr = getattr(u, "cache_read_input_tokens", 0) or 0
+        cw = getattr(u, "cache_creation_input_tokens", 0) or 0
+        return (u.input_tokens * p_in + cw * p_in * 1.25 + cr * p_cr + u.output_tokens * p_out) / 1e6
+
+    def decide(self, jpeg: bytes, objective: str, guide_excerpt: str, telemetry: str,
+               history: list[str]) -> BrainResult:
+        system: list[dict] = [{"type": "text", "text": self.rules}]
+        if guide_excerpt:
+            system.append({"type": "text", "text": "WALKTHROUGH GUIDE (reference):\n" + guide_excerpt})
+        system[-1]["cache_control"] = {"type": "ephemeral"}  # rules + guide are stable per objective
+
+        notes = "\n".join(f"- {h}" for h in history[-6:]) or "- (first turn)"
+        user_text = (f"OBJECTIVE: {objective}\n\nTELEMETRY:\n{telemetry}\n\n"
+                     f"YOUR PREVIOUS NOTES / ACTIONS (oldest first):\n{notes}\n\n"
+                     "Decide the next action for this frame.")
+        content = [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                         "data": base64.standard_b64encode(jpeg).decode("ascii")}},
+            {"type": "text", "text": user_text},
+        ]
+        kwargs: dict = dict(
+            model=self.model,
+            max_tokens=self.max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": content}],
+            output_format=Decision,
+            output_config={"effort": self.effort},
+        )
+        if self.model in _FALLBACK_MODELS:
+            kwargs.update(betas=[_FALLBACK_BETA], fallbacks="default")
+
+        t0 = time.monotonic()
+        try:
+            resp = self.client.beta.messages.parse(**kwargs)
+        except anthropic.AuthenticationError:
+            return self._fail(t0, "Authentication failed: run `ant auth login` or set ANTHROPIC_API_KEY")
+        except anthropic.PermissionDeniedError as e:
+            return self._fail(t0, f"Permission denied: {e.message}")
+        except anthropic.NotFoundError:
+            return self._fail(t0, f"Model {self.model!r} not found")
+        except anthropic.RateLimitError:
+            return self._fail(t0, "Rate limited (after retries)")
+        except anthropic.BadRequestError as e:
+            return self._fail(t0, f"Bad request: {e.message}")
+        except anthropic.APIStatusError as e:
+            return self._fail(t0, f"API error {e.status_code}: {e.message}")
+        except anthropic.APIConnectionError as e:
+            return self._fail(t0, f"Connection error: {e}")
+
+        latency = time.monotonic() - t0
+        served_by = getattr(resp, "model", self.model) or self.model
+        cost = self._cost(served_by, resp.usage)
+        with self._lock:
+            u = self.usage
+            u.calls += 1
+            u.input_tokens += resp.usage.input_tokens
+            u.output_tokens += resp.usage.output_tokens
+            u.cache_read += getattr(resp.usage, "cache_read_input_tokens", 0) or 0
+            u.cache_write += getattr(resp.usage, "cache_creation_input_tokens", 0) or 0
+            u.cost_usd += cost
+
+        if resp.stop_reason == "refusal":
+            cat = getattr(getattr(resp, "stop_details", None), "category", None)
+            return BrainResult(None, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
+                               served_by, f"Model declined (category={cat})")
+        if resp.stop_reason == "max_tokens":
+            return BrainResult(None, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
+                               served_by, "Response hit max_tokens")
+        decision = resp.parsed_output
+        if decision is None:
+            return BrainResult(None, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
+                               served_by, "No parsable decision in response")
+        decision.hold_seconds = min(15.0, max(0.3, decision.hold_seconds))
+        decision.speed = min(1.0, max(0.2, decision.speed))
+        decision.stick_x = min(1.0, max(-1.0, decision.stick_x))
+        decision.stick_y = min(1.0, max(-1.0, decision.stick_y))
+        decision.zoom = min(1.0, max(-1.0, decision.zoom))
+        return BrainResult(decision, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
+                           served_by)
+
+    @staticmethod
+    def _fail(t0: float, msg: str) -> BrainResult:
+        log.error(msg)
+        return BrainResult(None, time.monotonic() - t0, 0.0, 0, 0, "", msg)

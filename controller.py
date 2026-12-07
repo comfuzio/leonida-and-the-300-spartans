@@ -1,0 +1,251 @@
+"""Virtual controller (ViGEmBus + vgamepad): Xbox 360 or DualShock 4, with guaranteed-safe release.
+
+The rest of the app always uses Xbox button names; the DualShock 4 backend translates them
+(A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options). PS Remote Play only
+accepts PlayStation controllers, so the PlayStation profile uses ``pad_type="ds4"``.
+
+All public methods are thread-safe. Timed button presses are non-blocking: call
+``tick()`` from the control loop and expired presses are released there.
+If ViGEmBus is not available the controller runs in *dry-run* mode so the rest
+of the app (capture, vision, planner, GUI) can still be tested.
+"""
+
+from __future__ import annotations
+
+import atexit
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
+
+try:  # vgamepad raises at import/instantiation if ViGEmBus is missing
+    import vgamepad as vg
+
+    _VG_IMPORT_ERROR: Exception | None = None
+except Exception as exc:  # pragma: no cover - depends on the host
+    vg = None
+    _VG_IMPORT_ERROR = exc
+
+
+# Logical button names used by the rest of the app -> XUSB button attribute.
+# Through PS Remote Play an Xbox pad maps A=Cross, B=Circle, X=Square, Y=Triangle,
+# BACK(View)=Touchpad, START(Menu)=Options.
+BUTTONS: dict[str, str] = {
+    "A": "XUSB_GAMEPAD_A",
+    "B": "XUSB_GAMEPAD_B",
+    "X": "XUSB_GAMEPAD_X",
+    "Y": "XUSB_GAMEPAD_Y",
+    "LB": "XUSB_GAMEPAD_LEFT_SHOULDER",
+    "RB": "XUSB_GAMEPAD_RIGHT_SHOULDER",
+    "L3": "XUSB_GAMEPAD_LEFT_THUMB",
+    "R3": "XUSB_GAMEPAD_RIGHT_THUMB",
+    "BACK": "XUSB_GAMEPAD_BACK",
+    "START": "XUSB_GAMEPAD_START",
+    "DPAD_UP": "XUSB_GAMEPAD_DPAD_UP",
+    "DPAD_DOWN": "XUSB_GAMEPAD_DPAD_DOWN",
+    "DPAD_LEFT": "XUSB_GAMEPAD_DPAD_LEFT",
+    "DPAD_RIGHT": "XUSB_GAMEPAD_DPAD_RIGHT",
+}
+
+
+PAD_TYPES = ("xbox", "ds4")
+
+# Logical name -> DS4_BUTTONS member (BACK and the D-pad are handled separately).
+DS4_MAP: dict[str, str] = {
+    "A": "DS4_BUTTON_CROSS", "B": "DS4_BUTTON_CIRCLE", "X": "DS4_BUTTON_SQUARE",
+    "Y": "DS4_BUTTON_TRIANGLE", "LB": "DS4_BUTTON_SHOULDER_LEFT", "RB": "DS4_BUTTON_SHOULDER_RIGHT",
+    "L3": "DS4_BUTTON_THUMB_LEFT", "R3": "DS4_BUTTON_THUMB_RIGHT", "START": "DS4_BUTTON_OPTIONS",
+}
+_DS4_DPAD = {  # (up, down, left, right) -> DS4_DPAD_DIRECTIONS member
+    (1, 0, 0, 0): "NORTH", (0, 1, 0, 0): "SOUTH", (0, 0, 1, 0): "WEST", (0, 0, 0, 1): "EAST",
+    (1, 0, 1, 0): "NORTHWEST", (1, 0, 0, 1): "NORTHEAST", (0, 1, 1, 0): "SOUTHWEST", (0, 1, 0, 1): "SOUTHEAST",
+}
+
+
+def _ds4_dpad(buttons: set[str]) -> str:
+    key = tuple(int(f"DPAD_{d}" in buttons) for d in ("UP", "DOWN", "LEFT", "RIGHT"))
+    return "DS4_BUTTON_DPAD_" + _DS4_DPAD.get(key, "NONE")
+
+
+def _clamp(v: float, lo: float = -1.0, hi: float = 1.0) -> float:
+    return lo if v < lo else hi if v > hi else float(v)
+
+
+@dataclass
+class PadState:
+    lx: float = 0.0
+    ly: float = 0.0
+    rx: float = 0.0
+    ry: float = 0.0
+    lt: float = 0.0
+    rt: float = 0.0
+    buttons: set[str] = field(default_factory=set)
+
+    def copy(self) -> "PadState":
+        return PadState(self.lx, self.ly, self.rx, self.ry, self.lt, self.rt, set(self.buttons))
+
+
+class Controller:
+    """Thread-safe wrapper around a virtual Xbox 360 or DualShock 4 pad."""
+
+    def __init__(self, dry_run: bool = False, pad_type: str = "xbox") -> None:
+        """``dry_run=True`` (or env LEONIDA_DRY_RUN=1) never plugs in a virtual pad at all."""
+        if pad_type not in PAD_TYPES:
+            raise ValueError(f"pad_type must be one of {PAD_TYPES}")
+        self.pad_type = pad_type
+        self._lock = threading.RLock()
+        self._state = PadState()
+        self._release_at: dict[str, float] = {}
+        self._pad = None
+        self.dry_run = True
+        self.error: str | None = None
+        if dry_run or os.environ.get("LEONIDA_DRY_RUN", "").strip() not in ("", "0"):
+            self.error = "Dry-run requested"
+        elif vg is None:
+            self.error = f"vgamepad unavailable: {_VG_IMPORT_ERROR}"
+        else:
+            try:
+                self._pad = vg.VDS4Gamepad() if pad_type == "ds4" else vg.VX360Gamepad()
+                self.dry_run = False
+            except Exception as exc:  # ViGEmBus driver missing / not running
+                self.error = f"ViGEmBus not reachable: {exc}"
+        if self.error:
+            log.warning("%s - controller running in DRY-RUN mode", self.error)
+        atexit.register(self.release_all)
+
+    # ---------------------------------------------------------------- state
+    @property
+    def state(self) -> PadState:
+        with self._lock:
+            return self._state.copy()
+
+    def _push(self) -> None:
+        """Send the current state to the driver. Caller holds the lock."""
+        if self._pad is None:
+            return
+        s = self._state
+        if self.pad_type == "ds4":
+            self._push_ds4(s)
+            return
+        self._pad.left_joystick_float(x_value_float=s.lx, y_value_float=s.ly)
+        self._pad.right_joystick_float(x_value_float=s.rx, y_value_float=s.ry)
+        self._pad.left_trigger_float(value_float=s.lt)
+        self._pad.right_trigger_float(value_float=s.rt)
+        for name, attr in BUTTONS.items():
+            btn = getattr(vg.XUSB_BUTTON, attr)
+            if name in s.buttons:
+                self._pad.press_button(button=btn)
+            else:
+                self._pad.release_button(button=btn)
+        self._pad.update()
+
+    def _push_ds4(self, s: PadState) -> None:
+        pad = self._pad
+        # DS4 sticks: Y grows downward, so flip to keep "positive = up" everywhere in the app.
+        pad.left_joystick_float(x_value_float=s.lx, y_value_float=-s.ly)
+        pad.right_joystick_float(x_value_float=s.rx, y_value_float=-s.ry)
+        pad.left_trigger_float(value_float=s.lt)
+        pad.right_trigger_float(value_float=s.rt)
+        digital = {**DS4_MAP, "_LT": "DS4_BUTTON_TRIGGER_LEFT", "_RT": "DS4_BUTTON_TRIGGER_RIGHT"}
+        pressed = set(s.buttons) | ({"_LT"} if s.lt > 0.05 else set()) | ({"_RT"} if s.rt > 0.05 else set())
+        for name, member in digital.items():
+            btn = getattr(vg.DS4_BUTTONS, member)
+            (pad.press_button if name in pressed else pad.release_button)(button=btn)
+        touch = vg.DS4_SPECIAL_BUTTONS.DS4_SPECIAL_BUTTON_TOUCHPAD
+        (pad.press_special_button if "BACK" in s.buttons else pad.release_special_button)(special_button=touch)
+        pad.directional_pad(direction=getattr(vg.DS4_DPAD_DIRECTIONS, _ds4_dpad(s.buttons)))
+        pad.update()
+
+    # ------------------------------------------------------------- analogue
+    def set_axes(
+        self,
+        *,
+        lx: float | None = None,
+        ly: float | None = None,
+        rx: float | None = None,
+        ry: float | None = None,
+        lt: float | None = None,
+        rt: float | None = None,
+    ) -> None:
+        with self._lock:
+            s = self._state
+            if lx is not None:
+                s.lx = _clamp(lx)
+            if ly is not None:
+                s.ly = _clamp(ly)
+            if rx is not None:
+                s.rx = _clamp(rx)
+            if ry is not None:
+                s.ry = _clamp(ry)
+            if lt is not None:
+                s.lt = _clamp(lt, 0.0, 1.0)
+            if rt is not None:
+                s.rt = _clamp(rt, 0.0, 1.0)
+            self._push()
+
+    # -------------------------------------------------------------- buttons
+    def hold(self, name: str) -> None:
+        self._check(name)
+        with self._lock:
+            self._state.buttons.add(name)
+            self._release_at.pop(name, None)
+            self._push()
+
+    def release(self, name: str) -> None:
+        with self._lock:
+            self._state.buttons.discard(name)
+            self._release_at.pop(name, None)
+            self._push()
+
+    def tap(self, name: str, duration: float = 0.12) -> None:
+        """Press now; released by ``tick()`` after ``duration`` seconds."""
+        self._check(name)
+        with self._lock:
+            self._state.buttons.add(name)
+            self._release_at[name] = time.monotonic() + max(0.03, duration)
+            self._push()
+
+    def tick(self) -> None:
+        """Release timed presses whose time is up. Call every loop iteration."""
+        now = time.monotonic()
+        with self._lock:
+            due = [b for b, t in self._release_at.items() if t <= now]
+            if not due:
+                return
+            for b in due:
+                self._state.buttons.discard(b)
+                del self._release_at[b]
+            self._push()
+
+    # ---------------------------------------------------------------- safety
+    def release_all(self) -> None:
+        """Zero every axis, trigger and button. Never raises."""
+        with self._lock:
+            self._state = PadState()
+            self._release_at.clear()
+            if self._pad is None:
+                return
+            try:
+                self._pad.reset()
+                self._pad.update()
+            except Exception:  # pragma: no cover
+                log.exception("Failed to reset virtual gamepad")
+
+    def close(self) -> None:
+        self.release_all()
+        with self._lock:
+            self._pad = None  # vgamepad unplugs the device on garbage collection
+
+    def __enter__(self) -> "Controller":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    @staticmethod
+    def _check(name: str) -> None:
+        if name not in BUTTONS:
+            raise ValueError(f"Unknown button {name!r}; expected one of {sorted(BUTTONS)}")
