@@ -281,6 +281,25 @@ class MainWindow(QMainWindow):
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
         cf.addRow("", combo_hint)
+        # Manual input test: check the console really receives the virtual pad, and tune the
+        # autodrive timings, without spending Claude calls. Always asks before sending anything.
+        self.test_btn_pick = QComboBox()
+        self.test_btn_pick.addItems(sorted(BUTTONS))
+        self.test_btn_pick.setCurrentText("START")
+        self.test_press_btn = _button("Press once", "", 32)
+        self.test_combo_btn = _button("Run autodrive sequence", "", 32)
+        test_row = QHBoxLayout()
+        test_row.addWidget(self.test_btn_pick, 1)
+        test_row.addWidget(self.test_press_btn)
+        test_row.addWidget(self.test_combo_btn)
+        test_hint = QLabel("Sends a REAL input (Dry run must be off). Try START: the game's pause menu "
+                           "should open. If nothing happens, the console isn't receiving the pad.")
+        test_hint.setObjectName("hint")
+        test_hint.setWordWrap(True)
+        cf.addRow("Test input", test_row)
+        cf.addRow("", test_hint)
+        self.test_press_btn.clicked.connect(self._test_press)
+        self.test_combo_btn.clicked.connect(self._test_combo)
         tabs.addTab(controls, "Controls")
 
         ai = self.claude_tab = QWidget()
@@ -338,7 +357,7 @@ class MainWindow(QMainWindow):
 
         ctl = ui.Card("Control", margins=14)
         self.dry_run = QCheckBox("Dry run - watch and plan only, send no controller input")
-        self.dry_run.setChecked(self.settings.value("dry_run", "true") in (True, "true"))
+        self.dry_run.setChecked(True)  # every launch starts safe; never restored from settings
         ctl.body.addWidget(self.dry_run)
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -633,6 +652,58 @@ class MainWindow(QMainWindow):
         else:
             self.t_gps.set("No target", "set a waypoint on the map", ui.MUTED)
 
+    # ------------------------------------------------- manual input test
+    def _test_allowed(self, what: str) -> bool:
+        if self.agent is not None and self.agent.running:
+            QMessageBox.information(self, "Test input", "Stop the agent first.")
+            return False
+        if self.dry_run.isChecked():
+            QMessageBox.information(self, "Test input", "Dry run is on, so nothing would be sent.\n\n"
+                                    "Untick Dry run to send a real test input.")
+            return False
+        target = ("the PlayStation via PS Remote Play (keep it open and connected)"
+                  if self._profile().pad_type == "ds4" else "the game")
+        ok = QMessageBox.question(self, "Send a real input?",
+                                  f"This plugs in the virtual controller and sends {what} to {target}.\n\n"
+                                  "Make sure nobody else is playing right now.")
+        return ok == QMessageBox.StandardButton.Yes
+
+    def _test_press(self) -> None:
+        name = self.test_btn_pick.currentText()
+        if not self._test_allowed(f"one {name} press"):
+            return
+        pad = self._ensure_controller()
+        if pad.dry_run:
+            self._log(f"Test input: controller unavailable ({pad.error}).")
+            return
+        pad.hold(name)
+        QTimer.singleShot(150, pad.release_all)
+        self._log(f"Test input: pressed {name} once.")
+
+    def _test_combo(self) -> None:
+        try:
+            steps = parse_combo(self.combo.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Autodrive sequence", str(exc))
+            return
+        text = ", ".join(f"{b}:{h:g}" for b, h in steps)
+        if not self._test_allowed(f"the autodrive sequence ({text})"):
+            return
+        pad = self._ensure_controller()
+        if pad.dry_run:
+            self._log(f"Test input: controller unavailable ({pad.error}).")
+            return
+        self._log(f"Test input: sending {text}")
+        self.test_combo_btn.setEnabled(False)
+        delay = 0
+        for name, hold in steps:  # press, hold, release, short gap - all on the GUI timer
+            QTimer.singleShot(delay, lambda n=name: pad.hold(n))
+            delay += int(hold * 1000)
+            QTimer.singleShot(delay, pad.release_all)
+            delay += 600
+        QTimer.singleShot(delay, lambda: (self.test_combo_btn.setEnabled(True),
+                                          self._log("Test input: sequence done.")))
+
     def on_start(self) -> None:
         if self.agent and self.agent.running:  # resume from pause / e-stop
             self.agent.set_paused(False)
@@ -766,7 +837,7 @@ class MainWindow(QMainWindow):
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
                      ("windows", self.windows.text()), ("model", self.model.currentText()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
-                     ("roi_v2", self.roi.text()), ("dry_run", self.dry_run.isChecked()),
+                     ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()),
                      ("autodrive_combo", self.combo.text())):

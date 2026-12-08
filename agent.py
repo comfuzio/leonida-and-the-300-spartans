@@ -93,6 +93,9 @@ class Agent:
         self._macro_held: str | None = None
         self.autodriving = False
         self._hud_gone_since: float | None = None
+        self._autodrive_sent_t = 0.0
+        self._autodrive_engaged = False  # minimap vanished after the sequence = game is driving
+        self._autodrive_failed = False
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -241,10 +244,17 @@ class Agent:
             self.cb.log("Reflex: stuck detected -> auto reverse 1.5 s")
 
         # Autodrive hides the minimap; when the route/HUD comes back, autodrive has probably ended.
-        hud_back = False
+        hud_back = autodrive_failed = False
         if self.autodriving:
             if not (reading.found or compass.found):
                 self._hud_gone_since = self._hud_gone_since or now
+                self._autodrive_engaged = True
+            elif not self._autodrive_engaged and now - self._autodrive_sent_t > 6.0:
+                # The minimap never went away: the sequence did not start autodrive.
+                self.autodriving = False
+                self._autodrive_failed = autodrive_failed = True
+                self.cb.log("Autodrive did NOT engage (minimap still visible 6 s after the sequence). "
+                            "Check the Autodrive buttons/timings in the Controls tab.")
             elif self._hud_gone_since is not None and now - self._hud_gone_since > 3.0:
                 hud_back, self._hud_gone_since = True, None
 
@@ -255,8 +265,10 @@ class Agent:
         reason = None
         if gap >= self.cfg.planner_interval_s:
             reason = "interval"
-        elif gap >= self.cfg.min_planner_gap_s and (is_stuck or route_lost or expired or hud_back):
-            reason = ("stuck" if is_stuck else "route lost / arrived?" if route_lost
+        elif gap >= self.cfg.min_planner_gap_s and (is_stuck or route_lost or expired or hud_back
+                                                    or autodrive_failed):
+            reason = ("autodrive sequence sent but autodrive did not engage" if autodrive_failed
+                      else "stuck" if is_stuck else "route lost / arrived?" if route_lost
                       else "minimap returned - autodrive ended?" if hud_back else "action finished")
         if (self.autodriving or self._macro or self._macro_held) and reason == "interval":
             reason = None  # while the game drives, only check back when the chosen hold expires
@@ -270,6 +282,8 @@ class Agent:
                      f"(-1 far left .. +1 far right; straight line, ignores roads)\n"
                      f"- stuck: {is_stuck}\n- current_action: {self.action}\n"
                      f"- autodrive_active: {self.autodriving}\n"
+                     f"- autodrive_failed_before: {self._autodrive_failed} (if True, do not choose autodrive "
+                     f"again; drive with follow_gps)\n"
                      f"- pad: {self._pad_str()}")
         self._last_plan_t = now
         self._pending = self._pool.submit(self.brain.decide, jpeg, self.cfg.objective,
@@ -309,7 +323,11 @@ class Agent:
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
                     + "\n"
                     f"  NOTE:    {d.progress_note}")
-        if d.action == "autodrive" and not self.autodriving and not self._macro:
+        if d.action == "autodrive" and self._autodrive_failed:
+            self.cb.log("Autodrive already failed this run - following the GPS instead.")
+            self.action = "follow_gps"
+            self._warm_up_stuck()
+        elif d.action == "autodrive" and not self.autodriving and not self._macro:
             self.pad.release_all()
             self._macro = list(self.cfg.autodrive_combo)
             self._macro_next_t = time.monotonic()
@@ -369,6 +387,8 @@ class Agent:
             if not self._macro:
                 self.autodriving = True
                 self._hud_gone_since = None
+                self._autodrive_sent_t = now
+                self._autodrive_engaged = False
                 self.cb.log("Autodrive: sequence sent - the game should be driving now.")
             return
         try:
