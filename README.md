@@ -48,7 +48,7 @@ python -m venv .venv
 ```powershell
 .venv\Scripts\python -m pip install -U -r requirements.txt
 ```
-- **ViGEmBus driver**: the vgamepad install offers it. If you need it later, get it from the ViGEmBus GitHub releases.
+- **ViGEmBus driver**: install or upgrade it to the latest release with `winget install --id ViGEm.ViGEmBus` (or `winget upgrade --id ViGEm.ViGEmBus`). The installer that vgamepad offers during `pip install` is an older version (1.17), so prefer winget. Close Leonida first; a reboot may be needed.
 - **Claude API key**: create one at https://platform.claude.com/settings/keys. Paste it in the app's **Claude** tab and press **Save**. It is stored in Windows Credential Manager, never in the project folder, settings or logs. **Test** checks it with a free call. `ANTHROPIC_API_KEY` also works.
 
 ```powershell
