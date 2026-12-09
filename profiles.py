@@ -19,7 +19,7 @@ class Profile:
     button_legend: str  # explained to Claude so it can read on-screen prompts
     open_map: str  # button that opens the full map
     autodrive_combo: str  # button sequence that starts the game's autodrive to the waypoint
-    pad_type: str  # "ds4" (PS Remote Play only accepts PlayStation pads) or "xbox"
+    pad_type: str  # default virtual pad: "ds4" (Sony's Remote Play app needs it) or "xbox"; user can override
     note: str
 
 
@@ -28,7 +28,7 @@ PROFILES: dict[str, Profile] = {
         key="playstation",
         name="PlayStation (capture card + Remote Play)",
         window_titles=DEFAULT_WINDOW_TITLES,
-        button_legend=("Virtual DualShock 4 relayed through PS Remote Play. Action buttons use Xbox names: A=Cross, B=Circle, X=Square, "
+        button_legend=("Virtual controller relayed to the console through a Remote Play app. Action buttons use Xbox names: A=Cross, B=Circle, X=Square, "
                        "Y=Triangle, LB=L1, RB=R1, LT=L2, RT=R2, BACK=Touchpad, START=Options. On-screen "
                        "prompts show PlayStation symbols - translate them with this table."),
         open_map="BACK",

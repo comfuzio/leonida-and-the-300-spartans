@@ -124,7 +124,7 @@ class MainWindow(QMainWindow):
 
     def _ensure_controller(self) -> Controller:
         want_dry = self.dry_run.isChecked()
-        pad_type = self._profile().pad_type
+        pad_type = self._pad_type()
         if (self.controller is None or self.controller.dry_run != want_dry
                 or self.controller.pad_type != pad_type):
             if self.controller is not None:
@@ -278,6 +278,15 @@ class MainWindow(QMainWindow):
                             "seconds, in order. Xbox names (PlayStation: A=✕ B=○ X=□ Y=△ START=Options).")
         combo_hint.setObjectName("hint")
         combo_hint.setWordWrap(True)
+        self.pad_kind = QComboBox()
+        self.pad_kind.addItem("DualShock 4  ·  Sony PS Remote Play", "ds4")
+        self.pad_kind.addItem("Xbox 360  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
+        saved_pad = self.settings.value("pad_type", prof.pad_type)
+        self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
+        self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. Sony's Remote Play app only "
+                                 "accepts PlayStation controllers; Asobi (via Steam) and chiaki-ng accept "
+                                 "Xbox ones too. If Test input does nothing, try the other one.")
+        cf.addRow("Controller", self.pad_kind)
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
         cf.addRow("", combo_hint)
@@ -560,11 +569,15 @@ class MainWindow(QMainWindow):
     def _source(self) -> str:
         return self.source.currentData() or "window"
 
+    def _pad_type(self) -> str:
+        return self.pad_kind.currentData() or self._profile().pad_type
+
     def _on_platform_changed(self) -> None:
         prof = self._profile()
         self.windows.setText(", ".join(prof.window_titles))
         self.open_map_btn.setCurrentText(prof.open_map)
         self.combo.setText(prof.autodrive_combo)
+        self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(prof.pad_type)))
         if prof.key == "pc":
             self.source.setCurrentIndex(0)  # PC: capture the game window itself
         self._log(f"Platform: {prof.name}. {prof.note}")
@@ -662,7 +675,7 @@ class MainWindow(QMainWindow):
                                     "Untick Dry run to send a real test input.")
             return False
         target = ("the PlayStation via PS Remote Play (keep it open and connected)"
-                  if self._profile().pad_type == "ds4" else "the game")
+                  if self._pad_type() == "ds4" else "the console/game via your Remote Play app")
         ok = QMessageBox.question(self, "Send a real input?",
                                   f"This plugs in the virtual controller and sends {what} to {target}.\n\n"
                                   "Make sure nobody else is playing right now.")
@@ -839,7 +852,7 @@ class MainWindow(QMainWindow):
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
                      ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
-                     ("source", self._source()), ("open_map", self.open_map_btn.currentText()),
+                     ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text())):
             self.settings.setValue(k, v)
 

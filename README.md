@@ -57,7 +57,10 @@ python -m venv .venv
 
 ## Video source (Capture tab)
 
-- **How input reaches the console**: the app plugs in a virtual **DualShock 4**, because PS Remote Play ignores Xbox pads. Keep the PS Remote Play app open and connected to the console; the capture card only carries video. The PC profile uses a virtual Xbox 360 pad.
+- **How input reaches the console**: the capture card only carries video, so controls go through a Remote Play app connected to the console. Pick the virtual controller under **Controls → Controller**:
+  - **DualShock 4** for Sony's PS Remote Play app (the default; it ignores Xbox pads).
+  - **Xbox 360** for third-party clients such as Asobi (via Steam) or chiaki-ng, and for the PC game.
+  - Use **Test input → START → Press once**: if the pause menu opens, input works. All Remote Play apps use Sony's Remote Play service, so keep more than one working option.
 - **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It sets the window titles, the button legend Claude is given, and the default control sequences.
 - **Capture device: Elgato 4K X** reads the card directly. You don't need a viewer app and no overlay can get in the way. Only one program can use the card at a time, so **close Elgato Studio** first. The app shows the picture itself.
 - **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the PC game. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
