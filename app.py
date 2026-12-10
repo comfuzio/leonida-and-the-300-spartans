@@ -587,9 +587,9 @@ class MainWindow(QMainWindow):
         self.lab_pickups = QLineEdit()
         self.lab_pickups.setPlaceholderText("pickup toasts visible, e.g. Letter Scrap #7 · 'none' · empty = not scored")
         self.lab_trophies = QLineEdit()
-        self.lab_trophies.setPlaceholderText("trophy pop-ups visible · 'none' · empty = not scored")
+        self.lab_trophies.setPlaceholderText("trophy pop-ups · 'none' · empty = not scored")
         self.lab_hazards = QLineEdit()
-        self.lab_hazards.setPlaceholderText("vehicle, pedestrian, animal, hostile_npc, other · 'none' · empty = not scored")
+        self.lab_hazards.setPlaceholderText("vehicle, pedestrian, … · 'none'")
         self.lab_hazards.setToolTip(
             "Label visible hazards that block, cross, or make the immediate planned path uncertain. "
             "Use other for an obstacle outside the listed categories; exclude distant/background actors.")
@@ -630,8 +630,12 @@ class MainWindow(QMainWindow):
         lf.addRow("", self.lab_info)
         lf.addRow("Action", act_row)
         lf.addRow("Pickups", self.lab_pickups)
-        lf.addRow("Trophies", self.lab_trophies)
-        lf.addRow("Hazards", self.lab_hazards)
+        th_row = QHBoxLayout()  # one row keeps the Lab tab as tall as before
+        th_row.setSpacing(8)
+        th_row.addWidget(self.lab_trophies, 1)
+        th_row.addWidget(QLabel("Hazards"))
+        th_row.addWidget(self.lab_hazards, 1)
+        lf.addRow("Trophies", th_row)
         lf.addRow("Note", note_row)
         lf.addRow("Replay", run_row)
         tabs.addTab(lab_w, "Lab")

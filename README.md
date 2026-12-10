@@ -66,13 +66,6 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 | `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
 
-The Footage Lab can also evaluate collision awareness offline. Label each recorded frame with the relevant visible
-hazard categories (`vehicle`, `pedestrian`, `animal`, `hostile_npc`, `other`), enter `none` when the immediate
-planned path has no relevant hazard, or leave the field blank when the frame should not be scored. A relevant hazard
-blocks, crosses, or makes that path uncertain; distant/background actors are excluded. Use `other` for obstacles
-outside the listed categories. Reports show category-level precision and recall. Older model runs without
-`hazards_seen` are omitted from this metric.
-
 ## Download (Windows)
 
 The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need the **ViGEmBus driver** (`winget install --id ViGEm.ViGEmBus`) and an AI key.
@@ -207,6 +200,8 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 3. **Label**: for frames that matter, enter the correct answer: acceptable actions, target status, pickup and trophy pop-ups visible (`none` when nothing is visible; leave a field empty to not score it). **Copy AI** fills the fields from the recorded answer, so you only fix what is wrong. **Save** moves to the next frame.
 4. **Replay**: pick any provider/model in the AI tab and press **Replay**. Leonida shows the estimated cost, then asks that model the same questions, frame by frame. **Labelled only** keeps it cheap.
 5. **Compare**: **Report** opens a side-by-side table with every model run on the recording: valid answers, action and status accuracy, pickup/trophy precision and recall, agreement with the original model, latency and cost per frame. Each frame shows each model's answer, coloured against your label.
+
+**Hazards** (collision awareness): label the visible hazard categories on the immediate planned path - `vehicle`, `pedestrian`, `animal`, `hostile_npc` or `other` - `none` when the path is clear, or leave it blank to not score the frame. A relevant hazard blocks, crosses or makes the path uncertain; distant/background actors don't count. Reports show category precision/recall and exact matches; runs recorded before `hazards_seen` existed are left out of this metric.
 
 The same works from the command line, with the keys saved in the app:
 
