@@ -2,6 +2,17 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## 0.5.0 - 2026-12-10
+
+- **Linux support**:
+  - Window capture through X11, which also works for XWayland windows; capture cards through V4L2 (MJPG at 1080p60).
+  - A virtual Xbox or DualShock 4 pad through uinput, the global F12 through pynput, and API keys in the Secret Service keyring.
+  - Data is kept in `~/.local/share/Leonida`, and the PlayStation profile defaults to chiaki-ng with an Xbox pad.
+- **Linux package** `Leonida-<version>-linux-x64.tar.gz`, built on Ubuntu 22.04 for wide compatibility; the updater updates it too.
+- **CI**: GitHub Actions builds and self-tests the Windows and Linux packages and attaches them to each release.
+- F12 also works inside Leonida when the global hotkey is unavailable.
+- Fix: the Windows updater now copies every file, even when robocopy considers it unchanged (same size and time).
+
 ## 0.4.1 - 2026-12-10
 
 - **Packaged Windows app**: `Leonida-<version>-windows-x64.zip` on each release. Unzip it and run `Leonida.exe`; no Python install is needed. Built with `build.py` (PyInstaller), which self-tests the build before packaging.

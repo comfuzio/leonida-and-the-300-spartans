@@ -6,6 +6,7 @@ memory reading or injection - so a legit PC release works the same way as the co
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 from capture import DEFAULT_WINDOW_TITLES
@@ -33,8 +34,11 @@ PROFILES: dict[str, Profile] = {
                        "prompts show PlayStation symbols - translate them with this table."),
         open_map="BACK",
         autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",
-        pad_type="ds4",
-        note="Video from the capture card (or a viewer window); input: virtual DualShock 4 -> PS Remote Play.",
+        # Sony's Remote Play app (Windows) only takes PlayStation pads; chiaki-ng (Linux) takes any SDL pad.
+        pad_type="ds4" if sys.platform == "win32" else "xbox",
+        note=("Video from the capture card (or a viewer window); input: virtual DualShock 4 -> PS Remote Play."
+              if sys.platform == "win32" else
+              "Video from the capture card (or the chiaki-ng window); input: virtual Xbox pad -> chiaki-ng."),
     ),
     "pc": Profile(
         key="pc",

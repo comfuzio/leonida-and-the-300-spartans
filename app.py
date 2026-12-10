@@ -1,7 +1,7 @@
 """Leonida Autopilot - desktop monitor & control GUI (PySide6).
 
 Run:  .venv\\Scripts\\python app.py
-Credentials: pick the AI provider and paste its key in the AI tab (stored in Windows Credential Manager);
+Credentials: pick the AI provider and paste its key in the AI tab (stored in the OS keyring);
 ANTHROPIC_API_KEY or an `ant auth login` profile also work.
 Global F12 = emergency release of every virtual controller input.
 """
@@ -20,7 +20,7 @@ import anthropic
 import cv2
 import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QImage
+from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
@@ -31,7 +31,7 @@ import secrets_store
 import ui
 from achievement_planner import PlanResult, plan_achievement
 from agent import Agent, AgentConfig, Callbacks
-from capture import CARD_PREFIX, GlobalHotkey, list_capture_devices, make_capture
+from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
 from claude_brain import estimate_cost, system_rules
 from controller import BUTTONS
@@ -51,7 +51,7 @@ from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
 
 log = logging.getLogger("leonida")
-LOG_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida" / "logs"
+from paths import LOG_DIR  # noqa: E402 - per-OS data folder
 
 
 class Bridge(QObject):
@@ -140,7 +140,11 @@ class MainWindow(QMainWindow):
 
         self.hotkey = GlobalHotkey(self.bridge.hotkey.emit)
         if not self.hotkey.start():
-            self._log("WARNING: could not install the global F12 keyboard hook - use the on-screen button.")
+            self._log("WARNING: could not install the global F12 hotkey - F12 works while Leonida has focus; "
+                      "otherwise use the on-screen button.")
+        # In-app F12 on every platform (the global hook covers other windows where the OS allows it).
+        QShortcut(QKeySequence(Qt.Key.Key_F12), self, activated=self.on_emergency,
+                  context=Qt.ShortcutContext.ApplicationShortcut)
         self._log("Dry run is ON by default: the agent watches and plans but sends no controller input.")
         prov = self._prov()
         if prov != "custom" and secrets_store.load_key(prov) is None and not secrets_store.env_key_present(prov):
@@ -716,7 +720,7 @@ class MainWindow(QMainWindow):
                 if info.keys_url else "")
         extra = "" if info.can_search else ("<br>Guide search needs a Claude or OpenAI key; with only this "
                                              "provider, paste guide URLs and press Fetch.")
-        self.get_key.setText(f"{link}kept in Windows Credential Manager{extra}")
+        self.get_key.setText(f"{link}kept in {KEY_STORE_NAME}{extra}")
         self._refresh_key_status()
 
     def _refresh_key_status(self) -> None:
@@ -753,7 +757,7 @@ class MainWindow(QMainWindow):
         try:
             secrets_store.save_key(key, prov)
         except Exception as exc:
-            QMessageBox.critical(self, "API key", f"Could not save to Windows Credential Manager:\n{exc}")
+            QMessageBox.critical(self, "API key", f"Could not save to {KEY_STORE_NAME}:\n{exc}")
             return
         self.key_edit.clear()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
@@ -787,7 +791,7 @@ class MainWindow(QMainWindow):
             return
         secrets_store.delete_key(self._prov())
         self._refresh_key_status()
-        self._log(f"{name} key removed from Windows Credential Manager.")
+        self._log(f"{name} key removed from {KEY_STORE_NAME}.")
 
     def on_refresh_models(self) -> None:
         prov = self._prov()
@@ -1800,10 +1804,17 @@ def self_test() -> dict[str, str]:
         except Exception as exc:  # noqa: BLE001 - report everything
             results[name] = f"FAIL {exc!r}"[:300]
 
+    plat = ("windows_capture",) if sys.platform == "win32" else ("Xlib.display", "libevdev")
+    if sys.platform != "win32":  # pynput only imports with a live X display
+        if os.environ.get("DISPLAY"):
+            check("pynput (X11 F12 listener)", lambda: importlib.import_module("pynput.keyboard") and "")
+        else:
+            results["pynput (X11 F12 listener)"] = "ok (not checked: no X display)"
     for mod in ("anthropic", "openai", "google.genai", "httpx2", "pydantic", "cv2", "numpy", "lxml.etree", "bs4",
-                "mss", "windows_capture", "cv2_enumerate_cameras", "lab", "footage", "updater"):
+                "mss", *plat, "cv2_enumerate_cameras", "capture", "lab", "footage", "updater"):
         check(mod, lambda m=mod: getattr(importlib.import_module(m), "__version__", ""))
-    check("vgamepad (ViGEmClient.dll)", lambda: importlib.import_module("vgamepad") and "")
+    check("vgamepad (ViGEmClient.dll)" if sys.platform == "win32" else "vgamepad (uinput backend)",
+          lambda: importlib.import_module("vgamepad") and "")
     check("keyring backend", lambda: type(__import__("keyring").get_keyring()).__name__)
     check("guide parser", lambda: len(__import__("ign_scraper").parse_guide(
         "<article><h2>X</h2><p>" + "text " * 60 + "</p></article>", "https://www.ign.com/x").sections))

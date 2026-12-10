@@ -25,3 +25,4 @@ captures/
 .claude/
 Thumbs.db
 desktop.ini
+dist-linux/

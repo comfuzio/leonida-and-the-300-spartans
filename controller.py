@@ -1,4 +1,5 @@
-"""Virtual controller (ViGEmBus + vgamepad): Xbox 360 or DualShock 4, with guaranteed-safe release.
+"""Virtual controller (vgamepad: ViGEmBus on Windows, uinput on Linux): Xbox 360 or DualShock 4,
+with guaranteed-safe release.
 
 The rest of the app always uses Xbox button names; the DualShock 4 backend translates them
 (A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options). PS Remote Play only
@@ -15,6 +16,7 @@ from __future__ import annotations
 import atexit
 import logging
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -110,8 +112,10 @@ class Controller:
             try:
                 self._pad = vg.VDS4Gamepad() if pad_type == "ds4" else vg.VX360Gamepad()
                 self.dry_run = False
-            except Exception as exc:  # ViGEmBus driver missing / not running
-                self.error = f"ViGEmBus not reachable: {exc}"
+            except Exception as exc:  # ViGEmBus driver missing / not running, or no /dev/uinput access
+                self.error = (f"ViGEmBus not reachable: {exc}" if sys.platform == "win32" else
+                              f"Cannot create a virtual gamepad ({exc}). Load uinput and allow your user to "
+                              "write /dev/uinput - see the README's Linux section.")
         if self.error:
             log.warning("%s - controller running in DRY-RUN mode", self.error)
         atexit.register(self.release_all)
