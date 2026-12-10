@@ -10,6 +10,11 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
   - The minimap box is remembered per game. The preview and the Lab draw the selected game's overlay.
   - The new profiles start uncalibrated; the Capture tab says so.
 - Route colours are named presets (teal, purple, yellow) in `vision_gps.ROUTE_COLORS`.
+- **HUD calibration assistant** (Capture tab -> **Calibrate…**):
+  - Drag the minimap box on the live picture or on a Lab frame, click the player arrow, and click the route line to sample its colour.
+  - The route tracker runs on every change, with a "Route found" / "No route" status and an enlarged view of the minimap.
+  - Sampled colours handle hues that wrap around red and white/grey routes. Built-in colours can be switched off, and the look-ahead radius is adjustable.
+  - Saved per game as overrides on top of the built-in profile, used by the preview, the Lab and the agent; recordings store them with the footage.
 
 ## 0.5.0 - 2026-12-10
 

@@ -67,6 +67,10 @@ QCheckBox {{ spacing: 10px; color: {TEXT}; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {BORDER};
                        background: {SURFACE_2}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border: 1px solid {ACCENT}; }}
+QRadioButton {{ spacing: 10px; color: {TEXT}; }}
+QRadioButton::indicator {{ width: 16px; height: 16px; border-radius: 9px; border: 1px solid {FAINT};
+                          background: {SURFACE_2}; }}
+QRadioButton::indicator:checked {{ background: {ACCENT}; border: 1px solid {ACCENT}; }}
 
 QPushButton {{ background: {SURFACE_3}; border: 1px solid {BORDER}; border-radius: 10px;
                padding: 8px 16px; font-weight: 600; }}

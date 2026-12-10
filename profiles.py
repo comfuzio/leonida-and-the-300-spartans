@@ -52,11 +52,18 @@ class GameProfile:
     def search_name(self) -> str:
         return self.guide_name or self.name
 
-    def vision(self, roi: tuple[float, float, float, float] | None = None):
-        """(MinimapConfig, CompassConfig) for this game; ``roi`` overrides the minimap box."""
+    def vision(self, roi: tuple[float, float, float, float] | None = None, hud=None):
+        """(MinimapConfig, CompassConfig) for this game; ``roi`` overrides the minimap box and ``hud``
+        (calibration.HudOverrides) what the player calibrated: arrow position, look-ahead, colours."""
         from vision_gps import CompassConfig, MinimapConfig, color_ranges
         minimap = MinimapConfig(roi=roi or self.minimap_roi, center=self.minimap_center,
                                 outer_radius=self.minimap_outer, hsv_ranges=color_ranges(self.route_colors))
+        if hud is not None:
+            if hud.center is not None:
+                minimap.center = tuple(hud.center)
+            if hud.outer is not None:
+                minimap.outer_radius = hud.outer
+            minimap.hsv_ranges = hud.hsv_ranges(self.route_colors)
         return minimap, CompassConfig(enabled=self.has_compass)
 
     def ai_context(self) -> str:
