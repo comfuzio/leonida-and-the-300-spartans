@@ -36,7 +36,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
-| `profiles.py` | Platform profiles (PlayStation / PC): window titles, button legend, map button, autodrive sequence |
+| `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
@@ -117,7 +117,8 @@ Tests (no game, capture card or API calls needed):
   - **DualShock 4** for Sony's PS Remote Play app (the default; it ignores Xbox pads).
   - **Xbox 360** for third-party clients such as Asobi (via Steam) or chiaki-ng, and for the PC game.
   - Use **Test input → START → Press once**: if the pause menu opens, input works. All Remote Play apps use Sony's Remote Play service, so keep more than one working option.
-- **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It sets the window titles, the button legend Claude is given, and the default control sequences.
+- **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It selects the video/input path, the viewer window titles and the controller-button legend the AI is given.
+- **Game** selects the game-specific parts: the game's window title (PC), the map button, the autodrive sequence, and what the AI is told about the HUD. The built-in profile is GTA VI. Other games need their own calibrated profile in `profiles.py` before Leonida can make navigation assumptions about them.
 - **Capture device: Elgato 4K X** reads the card directly. You don't need a viewer app and no overlay can get in the way. Only one program can use the card at a time, so **close Elgato Studio** first. The app shows the picture itself.
 - **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the PC game. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
 
