@@ -1,7 +1,7 @@
 """Leonida Autopilot - desktop monitor & control GUI (PySide6).
 
 Run:  .venv\\Scripts\\python app.py
-Credentials: paste your API key in the Claude tab (stored in Windows Credential Manager);
+Credentials: pick the AI provider and paste its key in the AI tab (stored in Windows Credential Manager);
 ANTHROPIC_API_KEY or an `ant auth login` profile also work.
 Global F12 = emergency release of every virtual controller input.
 """
@@ -15,24 +15,33 @@ from pathlib import Path
 import threading
 import time
 
+import anthropic
 import cv2
 import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMainWindow, QMessageBox, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 import secrets_store
 import ui
+from achievement_planner import PlanResult, plan_achievement
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, GlobalHotkey, list_capture_devices, make_capture
-from claude_brain import DEFAULT_MODEL, EFFORTS, MODELS, ClaudeBrain, system_rules, verify_credentials
+from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
+from claude_brain import estimate_cost, system_rules
 from controller import BUTTONS
 from profiles import DEFAULT_PROFILE, PROFILES, parse_combo
 from controller import Controller, PadState
-from ign_scraper import Guide, GuideError, fetch_guide
+from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
+from guide_sources import SOURCES
+from ign_scraper import Guide, GuideError, combine_guides, fetch_guide
+from missions import MissionQueue, Target
+from progress import ProgressStore
+from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
 
 log = logging.getLogger("leonida")
@@ -49,6 +58,10 @@ class Bridge(QObject):
     guide_done = Signal(object, str)
     key_test = Signal(bool, str)
     hotkey = Signal()
+    plan_done = Signal(object)
+    models_done = Signal(list, str)
+    plan_progress = Signal(str)
+    queue_changed = Signal()
 
 
 class QtLogHandler(logging.Handler):
@@ -91,6 +104,11 @@ class MainWindow(QMainWindow):
         self.controller: Controller | None = None  # created at START, per the dry-run box
         self.agent: Agent | None = None
         self.guide: Guide | None = None
+        self.store = ProgressStore()
+        self.queue = MissionQueue.from_json(self.settings.value("queue", "") or "{}")
+        self.recorder: SessionRecorder | None = None
+        self._fetch_client: anthropic.Anthropic | None = None
+        self._last_report = None
         self._last_preview = 0.0
         self._state = "idle"
 
@@ -113,9 +131,11 @@ class MainWindow(QMainWindow):
         if not self.hotkey.start():
             self._log("WARNING: could not install the global F12 keyboard hook - use the on-screen button.")
         self._log("Dry run is ON by default: the agent watches and plans but sends no controller input.")
-        if secrets_store.load_key() is None and not secrets_store.env_key_present():
+        prov = self._prov()
+        if prov != "custom" and secrets_store.load_key(prov) is None and not secrets_store.env_key_present(prov):
             self.tabs.setCurrentWidget(self.claude_tab)
-            self._log("WARNING: No Claude API key yet - paste it in the Claude tab.")
+            self._log(f"WARNING: No {PROVIDERS[prov].name} key yet - paste it in the AI tab "
+                      "(Claude is the default; OpenAI, Gemini, Hetzner or any OpenAI-compatible server also work).")
 
     # ----------------------------------------------------------- controller
     def _release(self) -> None:
@@ -187,7 +207,7 @@ class MainWindow(QMainWindow):
         tiles.setHorizontalSpacing(12)
         self.t_action = ui.StatTile("Action", "-")
         self.t_gps = ui.StatTile("Navigation", "-")
-        self.t_claude = ui.StatTile("Claude", "0 calls")
+        self.t_claude = ui.StatTile("AI", "0 calls")
         self.t_cost = ui.StatTile("Spend (est.)", "$0.000")
         for i, t in enumerate((self.t_action, self.t_gps, self.t_claude, self.t_cost)):
             tiles.addWidget(t, 0, i)
@@ -220,17 +240,55 @@ class MainWindow(QMainWindow):
         self.objective.setPlaceholderText("What should the agent achieve?")
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
-        self.fetch_btn = _button("Fetch guide", "", 36)
+        self.fetch_btn = _button("Fetch", "", 36)
+        self.find_btn = _button("Find guides", "", 36)
+        self.find_btn.setToolTip("Search " + ", ".join(s.name for s in SOURCES[:8]) + " and more for the "
+                                 "objective, and load the best matches (one Claude call + a few web searches).")
         url_row = QHBoxLayout()
         url_row.setSpacing(8)
         url_row.addWidget(self.url, 1)
         url_row.addWidget(self.fetch_btn)
+        url_row.addWidget(self.find_btn)
         self.guide_status = QLabel("No guide loaded")
         self.guide_status.setObjectName("hint")
         self.guide_status.setWordWrap(True)
+        self.achievement = QLineEdit(self.settings.value("achievement", ""))
+        self.achievement.setPlaceholderText("Get me this achievement… e.g. a trophy name or 'all Letter Scraps'")
+        self.plan_btn = _button("Plan it", "", 36)
+        self.plan_btn.setToolTip("Finds guides for it, reads them and fills the queue with one step per "
+                                 "item/step. Items in your records are skipped automatically.")
+        ach_row = QHBoxLayout()
+        ach_row.setSpacing(8)
+        ach_row.addWidget(self.achievement, 1)
+        ach_row.addWidget(self.plan_btn)
+        self.queue_list = QListWidget()
+        self.queue_list.setMinimumHeight(96)
+        self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.queue_list.setToolTip("Targets the agent works through in order. ✓ collected · ↷ already had it "
+                                   "· ✗ not found · ▶ current")
+        self.q_add_btn = _button("+ Add", "", 30)
+        self.q_add_btn.setToolTip("Add the Objective above (and the loaded guide) to the queue")
+        self.q_have_btn = _button("Have it", "", 30)
+        self.q_have_btn.setToolTip("Mark the selected targets as already collected (saved to your records)")
+        self.q_reset_btn = _button("Retry", "", 30)
+        self.q_reset_btn.setToolTip("Set the selected targets back to pending")
+        self.q_remove_btn = _button("Remove", "", 30)
+        self.q_clear_btn = _button("Clear", "", 30)
+        q_row = QHBoxLayout()
+        q_row.setSpacing(6)
+        for b in (self.q_add_btn, self.q_have_btn, self.q_reset_btn, self.q_remove_btn, self.q_clear_btn):
+            b.setStyleSheet("padding: 4px 6px;")
+            q_row.addWidget(b)
+        self.queue_status = QLabel()
+        self.queue_status.setObjectName("hint")
+        self.queue_status.setWordWrap(True)
+        mf.addRow("Achievement", ach_row)
         mf.addRow("Objective", self.objective)
         mf.addRow("Guide", url_row)
         mf.addRow("", self.guide_status)
+        mf.addRow("Queue", self.queue_list)
+        mf.addRow("", q_row)
+        mf.addRow("", self.queue_status)
         tabs.addTab(mission, "Mission")
 
         setup = QWidget()
@@ -314,13 +372,29 @@ class MainWindow(QMainWindow):
         ai = self.claude_tab = QWidget()
         af = _form()
         ai.setLayout(af)
+        self.provider = QComboBox()
+        for info in PROVIDERS.values():
+            self.provider.addItem(info.name, info.key)
+        self.provider.setCurrentIndex(max(0, self.provider.findData(self.settings.value("provider",
+                                                                                         DEFAULT_PROVIDER))))
+        self.provider.setToolTip("Which AI plays. Claude is the default and the most tested; the others work "
+                                 "the same way with your own key for that service.")
         self.model = QComboBox()
-        self.model.addItems(MODELS)
-        self.model.setEditable(True)
-        self.model.setCurrentText(self.settings.value("model", DEFAULT_MODEL))
+        self.model.view().setMinimumWidth(560)  # full "id · tier · price" labels in the list
+        self.model.setToolTip("Cheaper models cost less per call but understand the screen less well. "
+                              "Refresh lists every model your key can use.")
+        self.models_btn = _button("Refresh", "", 36)
+        self.models_btn.setToolTip("Ask the provider which models this key can use")
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        model_row.addWidget(self.model, 1)
+        model_row.addWidget(self.models_btn)
+        self.base_url = QLineEdit(self.settings.value("custom_base_url", ""))
+        self.base_url.setPlaceholderText("http://localhost:11434/v1  (any OpenAI-compatible server)")
         self.effort = QComboBox()
         self.effort.addItems(EFFORTS)
         self.effort.setCurrentText(self.settings.value("effort", "low"))
+        self.effort.setToolTip("How hard the model thinks per call. low = faster and cheaper.")
         self.interval = QDoubleSpinBox()
         self.interval.setRange(2.0, 30.0)
         self.interval.setSingleStep(0.5)
@@ -329,7 +403,6 @@ class MainWindow(QMainWindow):
         self.interval.setValue(float(self.settings.value("interval", 6.0)))
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_edit.setPlaceholderText("Paste your API key (sk-ant-…)")
         self.key_edit.setClearButtonEnabled(True)
         self._eye = self.key_edit.addAction(self.style().standardIcon(
             self.style().StandardPixmap.SP_FileDialogContentsView), QLineEdit.ActionPosition.TrailingPosition)
@@ -349,19 +422,22 @@ class MainWindow(QMainWindow):
         key_btns.addWidget(self.key_status, 1)
         key_btns.addWidget(self.key_test_btn)
         key_btns.addWidget(self.key_remove_btn)
-        get_key = QLabel(f'<a style="color:{ui.ACCENT}; text-decoration:none" href="{secrets_store.KEYS_URL}">'
-                         "Get an API key ↗</a>  ·  kept in Windows Credential Manager")
-        get_key.setToolTip("The key is encrypted for your Windows account and never written to the project "
-                           "folder, settings or logs.")
-        get_key.setObjectName("hint")
-        get_key.setOpenExternalLinks(True)
+        self.get_key = QLabel()
+        self.get_key.setToolTip("Keys are encrypted for your Windows account and never written to the project "
+                                "folder, settings or logs.")
+        self.get_key.setObjectName("hint")
+        self.get_key.setOpenExternalLinks(True)
+        self.get_key.setWordWrap(True)
+        af.addRow("AI provider", self.provider)
         af.addRow("API key", key_row)
         af.addRow("", key_btns)
-        af.addRow("", get_key)
-        af.addRow("Model", self.model)
+        af.addRow("", self.get_key)
+        af.addRow("Server URL", self.base_url)
+        af.addRow("Model", model_row)
         af.addRow("Effort", self.effort)
         af.addRow("Plan every", self.interval)
-        tabs.addTab(ai, "Claude")
+        self._ai_form = af
+        tabs.addTab(ai, "AI")
         rl.addWidget(cfg_card)
 
         ctl = ui.Card("Control", margins=14)
@@ -387,7 +463,15 @@ class MainWindow(QMainWindow):
         log_card.body.addWidget(self.log_view, 1)
         self.logs_btn = _button("Open log folder", "", 32)
         self.logs_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_DIR))))
-        log_card.body.addWidget(self.logs_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self.report_btn = _button("Session report", "", 32)
+        self.report_btn.setToolTip("Open the report of the last session (finds, skips, trophies, cost)")
+        self.progress_btn = _button("Progress report", "", 32)
+        self.progress_btn.setToolTip("All-time list of what is recorded as collected / unlocked")
+        log_btns = QHBoxLayout()
+        log_btns.addStretch(1)
+        for b in (self.report_btn, self.progress_btn, self.logs_btn):
+            log_btns.addWidget(b)
+        log_card.body.addLayout(log_btns)
         rl.addWidget(log_card, 1)
 
         split.addWidget(right)
@@ -397,6 +481,20 @@ class MainWindow(QMainWindow):
 
     def _wire(self) -> None:
         self.fetch_btn.clicked.connect(self.on_fetch)
+        self.find_btn.clicked.connect(self.on_find_guides)
+        self.plan_btn.clicked.connect(self.on_plan)
+        self.achievement.returnPressed.connect(self.on_plan)
+        self.q_add_btn.clicked.connect(self.on_queue_add)
+        self.q_have_btn.clicked.connect(self.on_queue_have)
+        self.q_reset_btn.clicked.connect(self.on_queue_reset)
+        self.q_remove_btn.clicked.connect(self.on_queue_remove)
+        self.q_clear_btn.clicked.connect(self.on_queue_clear)
+        self.report_btn.clicked.connect(self.on_open_report)
+        self.progress_btn.clicked.connect(self.on_progress_report)
+        self.bridge.plan_done.connect(self.on_plan_done)
+        self.bridge.plan_progress.connect(self._log)
+        self.bridge.queue_changed.connect(self._refresh_queue)
+        self._refresh_queue()
         self.key_save_btn.clicked.connect(self.on_key_save)
         self.key_edit.returnPressed.connect(self.on_key_save)
         self.key_test_btn.clicked.connect(self.on_key_test)
@@ -405,7 +503,12 @@ class MainWindow(QMainWindow):
             QLineEdit.EchoMode.Normal if self.key_edit.echoMode() == QLineEdit.EchoMode.Password
             else QLineEdit.EchoMode.Password))
         self.bridge.key_test.connect(self.on_key_tested)
-        self._refresh_key_status()
+        self.bridge.models_done.connect(self.on_models_done)
+        self.models_btn.clicked.connect(self.on_refresh_models)
+        self.provider.currentIndexChanged.connect(self._on_provider_changed)
+        self.model.currentIndexChanged.connect(
+            lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
+        self._on_provider_changed()
         self.start_btn.clicked.connect(self.on_start)
         self.pause_btn.clicked.connect(self.on_pause)
         self.stop_btn.clicked.connect(self.on_stop)
@@ -436,49 +539,115 @@ class MainWindow(QMainWindow):
         kind = {"preview": "info", "running": "run", "paused": "warn", "e-stop": "danger"}.get(state, "")
         self.state_pill.set(state, kind)
 
-    # --------------------------------------------------------------- API key
+    # --------------------------------------------------------- AI provider / key
+    def _prov(self) -> str:
+        return self.provider.currentData() or DEFAULT_PROVIDER
+
+    def _model_id(self) -> str:
+        """Model ID from the dropdown (items show id · tier · price; typed text is taken as the id)."""
+        if not self.model.isEditable():
+            return self.model.currentData() or ""
+        text = self.model.currentText().strip()
+        idx = self.model.findText(text)
+        if idx >= 0 and self.model.itemData(idx):
+            return self.model.itemData(idx)
+        return text.split()[0] if text else ""
+
+    def _fill_models(self, extra: list[str] | None = None) -> None:
+        info = PROVIDERS[self._prov()]
+        want = self.settings.value(f"model/{info.key}", "") or (self.settings.value("model", "")
+                                                                 if info.key == "claude" else "") \
+            or info.default_model
+        self.model.blockSignals(True)
+        self.model.clear()
+        known = {m.id for m in info.models}
+        for m in info.models:
+            self.model.addItem(model_label(m, info.currency), m.id)
+            if not m.vision:
+                self.model.setItemData(self.model.count() - 1, "Text only: can plan achievements but cannot "
+                                       "see the screen, so it cannot drive", Qt.ItemDataRole.ToolTipRole)
+        for mid in extra or []:
+            if mid not in known:
+                self.model.addItem(f"{mid}   ·   price unknown", mid)
+        idx = self.model.findData(want)
+        if idx < 0 and want and not self.model.isEditable():  # e.g. a model chosen after Refresh earlier
+            self.model.addItem(f"{want}   ·   price unknown", want)
+            idx = self.model.count() - 1
+        if idx >= 0:
+            self.model.setCurrentIndex(idx)
+        elif self.model.isEditable():
+            self.model.setEditText(want)
+        self.model.blockSignals(False)
+
+    def _on_provider_changed(self) -> None:
+        info = PROVIDERS[self._prov()]
+        # Fixed list (shows "id · tier · price", elided at the end) for known providers; free text for
+        # custom servers, whose model names Leonida cannot know.
+        self.model.setEditable(info.custom_url)
+        if info.custom_url:
+            self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+            self.model.lineEdit().setPlaceholderText("model name, or press Refresh")
+        self._fill_models()
+        self.base_url.setEnabled(info.custom_url)
+        self._ai_form.setRowVisible(self.base_url, info.custom_url)
+        link = (f'<a style="color:{ui.ACCENT}; text-decoration:none" href="{info.keys_url}">Get a key ↗</a>  ·  '
+                if info.keys_url else "")
+        extra = "" if info.can_search else ("<br>Guide search needs a Claude or OpenAI key; with only this "
+                                             "provider, paste guide URLs and press Fetch.")
+        self.get_key.setText(f"{link}kept in Windows Credential Manager{extra}")
+        self._refresh_key_status()
+
     def _refresh_key_status(self) -> None:
-        stored = secrets_store.load_key()
+        prov = self._prov()
+        info = PROVIDERS[prov]
+        stored = secrets_store.load_key(prov)
+        hint = f"Paste your {info.name.split(' (')[0]} key" + (f" ({info.key_prefix}…)" if info.key_prefix else "")
         if stored:
             self.key_edit.setPlaceholderText(f"Saved {secrets_store.mask(stored)} · paste to replace")
             self.key_status.setText("✓ Key saved")
             self.key_status.setStyleSheet(f"color: {ui.SUCCESS};")
-        elif secrets_store.env_key_present():
-            self.key_edit.setPlaceholderText("Paste your API key (sk-ant-…)")
-            self.key_status.setText("Using ANTHROPIC_API_KEY from the environment")
+        elif secrets_store.env_key_present(prov):
+            self.key_edit.setPlaceholderText(hint)
+            self.key_status.setText(f"Using {' / '.join(info.env_vars)} from the environment")
             self.key_status.setStyleSheet(f"color: {ui.INFO};")
         else:
-            self.key_edit.setPlaceholderText("Paste your API key (sk-ant-…)")
-            self.key_status.setText("No key yet - paste one above")
-            self.key_status.setStyleSheet(f"color: {ui.WARN};")
+            self.key_edit.setPlaceholderText(hint)
+            self.key_status.setText("No key needed for a local server" if prov == "custom"
+                                    else "No key yet - paste one above")
+            self.key_status.setStyleSheet(f"color: {ui.MUTED if prov == 'custom' else ui.WARN};")
         self.key_remove_btn.setEnabled(bool(stored))
 
     def on_key_save(self) -> None:
+        prov = self._prov()
         key = self.key_edit.text().strip()
         if not key:
             return
-        if not secrets_store.looks_like_key(key):
-            self.key_status.setText("That doesn't look like an Anthropic API key (starts with sk-ant-)")
+        if not secrets_store.looks_like_key(key, prov):
+            info = PROVIDERS[prov]
+            self.key_status.setText(f"That doesn't look like a {info.name} key"
+                                    + (f" (starts with {info.key_prefix})" if info.key_prefix else ""))
             self.key_status.setStyleSheet(f"color: {ui.DANGER};")
             return
         try:
-            secrets_store.save_key(key)
+            secrets_store.save_key(key, prov)
         except Exception as exc:
             QMessageBox.critical(self, "API key", f"Could not save to Windows Credential Manager:\n{exc}")
             return
         self.key_edit.clear()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self._refresh_key_status()
-        self._log(f"API key saved ({secrets_store.mask(key)}). Testing it…")
+        self._log(f"{PROVIDERS[prov].name} key saved ({secrets_store.mask(key)}). Testing it…")
         self.on_key_test()
 
     def on_key_test(self) -> None:
+        prov = self._prov()
         typed = self.key_edit.text().strip()
-        key = typed if secrets_store.looks_like_key(typed) else secrets_store.load_key()
+        key = typed if secrets_store.looks_like_key(typed, prov) else secrets_store.resolve_key(prov)
+        url = self.base_url.text().strip() or None
         self.key_test_btn.setEnabled(False)
         self.key_status.setText("Testing…")
         self.key_status.setStyleSheet(f"color: {ui.MUTED};")
-        threading.Thread(target=lambda: self.bridge.key_test.emit(*verify_credentials(key)),
+        threading.Thread(target=lambda: self.bridge.key_test.emit(*verify_key(prov, key, url)),
                          name="KeyTest", daemon=True).start()
 
     @Slot(bool, str)
@@ -486,16 +655,40 @@ class MainWindow(QMainWindow):
         self.key_test_btn.setEnabled(True)
         self.key_status.setText(("✓ " if ok else "✗ ") + msg)
         self.key_status.setStyleSheet(f"color: {ui.SUCCESS if ok else ui.DANGER};")
-        self._log(f"API key test: {msg}" if ok else f"WARNING: API key test failed - {msg}")
+        name = PROVIDERS[self._prov()].name
+        self._log(f"{name} key test: {msg}" if ok else f"WARNING: {name} key test failed - {msg}")
 
     def on_key_remove(self) -> None:
-        if QMessageBox.question(self, "Remove API key",
-                                "Remove the saved API key from this computer?") != QMessageBox.StandardButton.Yes:
+        name = PROVIDERS[self._prov()].name
+        if QMessageBox.question(self, "Remove API key", f"Remove the saved {name} key from this computer?") \
+                != QMessageBox.StandardButton.Yes:
             return
-        secrets_store.delete_key()
+        secrets_store.delete_key(self._prov())
         self._refresh_key_status()
-        self._log("API key removed from Windows Credential Manager.")
+        self._log(f"{name} key removed from Windows Credential Manager.")
 
+    def on_refresh_models(self) -> None:
+        prov = self._prov()
+        key = secrets_store.resolve_key(prov)
+        url = self.base_url.text().strip() or None
+        self.models_btn.setEnabled(False)
+
+        def work() -> None:
+            try:
+                self.bridge.models_done.emit(list_models(prov, key, url), "")
+            except Exception as exc:  # noqa: BLE001 - each SDK raises its own errors
+                self.bridge.models_done.emit([], str(exc).splitlines()[0][:200] if str(exc) else repr(exc))
+
+        threading.Thread(target=work, name="ListModels", daemon=True).start()
+
+    @Slot(list, str)
+    def on_models_done(self, ids: list, err: str) -> None:
+        self.models_btn.setEnabled(True)
+        if err:
+            self._log(f"Could not list models: {err}")
+            return
+        self._fill_models(ids)
+        self._log(f"{PROVIDERS[self._prov()].name}: {len(ids)} models available to your key.")
     # --------------------------------------------------------------- actions
     @Slot(str)
     def _log(self, text: str) -> None:
@@ -524,10 +717,11 @@ class MainWindow(QMainWindow):
             return
         self.fetch_btn.setEnabled(False)
         self.guide_status.setText("Fetching...")
+        client = self._claude_client()
 
         def work() -> None:
             try:
-                self.bridge.guide_done.emit(fetch_guide(url), "")
+                self.bridge.guide_done.emit(fetch_guide(url, client=client, pricing=estimate_cost), "")
             except GuideError as exc:
                 self.bridge.guide_done.emit(None, str(exc))
             except Exception as exc:
@@ -537,7 +731,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str)
     def on_guide_done(self, guide: Guide | None, err: str) -> None:
-        self.fetch_btn.setEnabled(True)
+        self._busy(False)
         if guide is None:
             self.guide_status.setText(f"Fetch failed: {err}")
             self._log(f"Guide fetch failed: {err}")
@@ -545,6 +739,239 @@ class MainWindow(QMainWindow):
         self.guide = guide
         self.guide_status.setText(f"{guide.title} · {len(guide.sections)} sections · {guide.char_count:,} chars")
         self._log(f"Guide loaded: {guide.title} ({len(guide.sections)} sections)")
+
+    # ------------------------------------------- guides search, plans, queue
+    def _claude_client(self) -> anthropic.Anthropic | None:
+        """Claude client when a Claude key is available (guide search, web_fetch fallback), else None."""
+        key = secrets_store.load_key("claude")
+        if key is None and not secrets_store.env_key_present("claude"):
+            return None
+        try:
+            return anthropic.Anthropic(api_key=key, max_retries=1, timeout=120.0) if key \
+                else anthropic.Anthropic(max_retries=1, timeout=120.0)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _searcher(self):
+        """Guide search with the selected provider if it can search, else any saved Claude/OpenAI key.
+        Returns (callable(query) -> SearchResult, provider name) or (None, "")."""
+        order = [self._prov()] + [p for p in ("claude", "openai") if p != self._prov()]
+        for prov in order:
+            if not PROVIDERS[prov].can_search or not (secrets_store.load_key(prov)
+                                                     or secrets_store.env_key_present(prov)):
+                continue
+            if prov == "claude":
+                client = self._claude_client()
+                if client is None:
+                    continue
+                model = self._model_id() if self._prov() == "claude" else "claude-sonnet-5-5"
+                return (lambda q: find_guides(client, q, model=model, pricing=estimate_cost)), "Claude"
+            import openai
+            client = openai.OpenAI(api_key=secrets_store.resolve_key("openai"), max_retries=1, timeout=120.0)
+            return (lambda q: find_guides_openai(client, q)), "OpenAI"
+        return None, ""
+
+    def _make_brain(self, rules: str | None = None):
+        """Brain for the selected provider/model. Shows a message and returns None on failure."""
+        prov = self._prov()
+        info = PROVIDERS[prov]
+        key = secrets_store.resolve_key(prov)
+        # Claude may also use an `ant auth login` profile; a local OpenAI-compatible server may need no key.
+        if key is None and prov not in ("claude", "custom"):
+            QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.")
+            self.tabs.setCurrentWidget(self.claude_tab)
+            self.key_edit.setFocus()
+            return None
+        try:
+            return make_brain(prov, self._model_id(), self.effort.currentText(), key, rules,
+                              self.base_url.text().strip() or None)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "AI client", f"Could not create the {info.name} client:\n{exc}")
+            return None
+
+    def _busy(self, busy: bool) -> None:
+        for b in (self.plan_btn, self.find_btn, self.fetch_btn):
+            b.setEnabled(not busy)
+
+    def on_find_guides(self) -> None:
+        objective = self.objective.text().strip()
+        if not objective:
+            self._log("Enter an objective first, then Find guides.")
+            return
+        searcher, via = self._searcher()
+        if searcher is None:
+            QMessageBox.information(self, "Find guides", "Guide search needs a Claude or OpenAI key (saved in "
+                                    "the AI tab). Without one, paste a guide URL and press Fetch.")
+            return
+        fetch_client = self._claude_client()
+        self._busy(True)
+        self.guide_status.setText(f"Searching guide sites with {via}…")
+
+        def work() -> None:
+            try:
+                res = searcher(objective)
+                for h in res.hits:
+                    self.bridge.log.emit(f"  found [{h.site}] {h.title}\n    {h.url}")
+                if not res.hits:
+                    self.bridge.guide_done.emit(None, res.note)
+                    return
+                guides, errors = fetch_many(res.hits, limit=2, client=fetch_client, pricing=estimate_cost)
+                for e in errors:
+                    self.bridge.log.emit(f"  could not read {e}")
+                self.bridge.log.emit(f"Guide search via {via}: {res.searches} search(es), est. ${res.cost_usd:.3f}")
+                g = combine_guides(guides)
+                self.bridge.guide_done.emit(g, "" if g else "found guides but none could be read")
+            except Exception as exc:  # noqa: BLE001 - SDK errors differ per provider
+                self.bridge.guide_done.emit(None, f"search failed: {exc}")
+
+        threading.Thread(target=work, name="GuideSearch", daemon=True).start()
+
+    def on_plan(self) -> None:
+        request = self.achievement.text().strip()
+        if not request:
+            self._log("Type the achievement / trophy you want first.")
+            return
+        if self.agent is not None:
+            QMessageBox.information(self, "Plan", "Stop the agent before planning a new achievement.")
+            return
+        searcher, via = self._searcher()
+        if searcher is None and self.guide is None:
+            QMessageBox.information(self, "Plan it", "Finding guides needs a Claude or OpenAI key. With "
+                                    f"{PROVIDERS[self._prov()].name} only: paste a guide URL, press Fetch, "
+                                    "then Plan it - the plan is built from that guide.")
+            return
+        unfinished = [t for t in self.queue.targets if not t.finished]
+        if unfinished and QMessageBox.question(
+                self, "Replace queue?", f"The queue still has {len(unfinished)} unfinished target(s).\n\n"
+                "Replace it with the new plan?") != QMessageBox.StandardButton.Yes:
+            return
+        llm = self._make_brain()
+        if llm is None:
+            return
+        guides = [self.guide] if self.guide is not None else []
+        fetch_client = self._claude_client()
+        self._busy(True)
+        self.queue_status.setText("Planning… (" + (f"searching guides with {via}, " if searcher else "")
+                                  + f"building steps with {llm.model})")
+        threading.Thread(target=lambda: self.bridge.plan_done.emit(plan_achievement(
+            llm, request, searcher=searcher, guides=guides, fetch_client=fetch_client, pricing=estimate_cost,
+            progress=self.bridge.plan_progress.emit)), name="Planner", daemon=True).start()
+
+    @Slot(object)
+    def on_plan_done(self, res: PlanResult) -> None:
+        self._busy(False)
+        if res.error or res.plan is None:
+            self._log(f"Plan failed: {res.error}")
+            self.queue_status.setText(f"Plan failed: {res.error}")
+            return
+        plan = res.plan
+        self.queue = res.queue
+        self._log(f"PLAN '{plan.achievement}': {plan.summary}"
+                  + (f"\n  CAVEATS: {plan.caveats}" if plan.caveats else "")
+                  + ("" if plan.autopilot_suitable else "\n  WARNING: parts of this probably need you to play.")
+                  + "".join(f"\n  {i}. {t.name}" for i, t in enumerate(self.queue.targets, 1)))
+        have = [t.name for t in self.queue.targets if self.store.is_done(t.name)]
+        if have:
+            self._log(f"  {len(have)} of these are already in your records and will be skipped.")
+        if res.guides:
+            g = res.guides[0]
+            self.guide = combine_guides(res.guides)
+            self.url.setText(g.url)
+            self.guide_status.setText(f"{len(res.guides)} guide(s): " + ", ".join(x.source for x in res.guides))
+        if self.queue.targets:
+            self.objective.setText(self.queue.targets[0].objective)
+        self._refresh_queue()
+        self._save_settings()
+
+    def _selected_targets(self) -> list[Target]:
+        rows = sorted({i.row() for i in self.queue_list.selectedIndexes()})
+        return [self.queue.targets[r] for r in rows if r < len(self.queue.targets)]
+
+    def on_queue_add(self) -> None:
+        text = self.objective.text().strip()
+        if not text:
+            return
+        self.queue.add(Target(objective=text, guide_urls=[self.url.text().strip()] if self.url.text().strip() else []))
+        if self.guide is not None:
+            self.queue.targets[-1].guide = self.guide
+        self._refresh_queue()
+
+    def on_queue_have(self) -> None:
+        for t in self._selected_targets():
+            t.status, t.note = "already_collected", "marked by you"
+            self.store.mark(t.name, "already_collected", how="manual", kind=t.kind)
+        self._refresh_queue()
+
+    def on_queue_reset(self) -> None:
+        for t in self._selected_targets():
+            t.status, t.note = "pending", ""
+            rec = self.store.get(t.name)
+            if rec is not None and rec.how == "manual":
+                self.store.remove(t.name)
+        self._refresh_queue()
+
+    def on_queue_remove(self) -> None:
+        for t in self._selected_targets():
+            self.queue.targets.remove(t)
+        self._refresh_queue()
+
+    def on_queue_clear(self) -> None:
+        if self.queue.targets and QMessageBox.question(self, "Clear queue", "Remove every target from the "
+                                                       "queue? (Your collected records are kept.)") \
+                == QMessageBox.StandardButton.Yes:
+            self.queue = MissionQueue()
+            self._refresh_queue()
+
+    @Slot()
+    def _refresh_queue(self) -> None:
+        self.queue_list.clear()
+        for t in self.queue.targets:
+            self.queue_list.addItem(t.label())
+            self.queue_list.item(self.queue_list.count() - 1).setToolTip(t.objective)
+        c = self.queue.counts()
+        rec = self.store.summary()
+        if self.queue.targets:
+            text = (f"{len(self.queue)} targets · {c.get('pending', 0) + c.get('active', 0)} to do · "
+                    f"{c.get('collected', 0)} collected · {c.get('already_collected', 0)} already had · "
+                    f"{c.get('not_found', 0)} not found")
+        else:
+            text = "Empty: Start runs the single objective above. Plan an achievement or Add objective to queue."
+        text += f"\nYour records: {sum(rec.values())} done (" + (", ".join(f"{v} {k}" for k, v in rec.items())
+                                                                 or "none yet") + ")"
+        self.queue_status.setText(text)
+        running = self.agent is not None
+        for b in (self.q_add_btn, self.q_have_btn, self.q_reset_btn, self.q_remove_btn, self.q_clear_btn,
+                  self.plan_btn):
+            b.setEnabled(not running)
+
+    def on_open_report(self) -> None:
+        path = self._last_report
+        if path is None:
+            reports = sorted(REPORTS_DIR.glob("*/report.html")) if REPORTS_DIR.exists() else []
+            path = reports[-1] if reports else None
+        if path is None:
+            self._log("No session report yet - one is written every time the agent stops.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def on_progress_report(self) -> None:
+        self.store.load()
+        path = progress_report(self.store)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _load_guides(self, urls: list[str]) -> Guide | None:
+        """Agent's guide loader (planner worker thread): direct fetch, Claude web_fetch if blocked."""
+        guides, errors = fetch_many([GuideHit(u, u) for u in urls], limit=2, client=self._fetch_client,
+                                    pricing=self._track_cost)
+        for e in errors:
+            self.bridge.log.emit(f"  could not read {e}")
+        return combine_guides(guides)
+
+    def _track_cost(self, model: str, usage) -> float:
+        cost = estimate_cost(model, usage)  # Claude web_fetch, billed in USD
+        if self.recorder is not None and self.recorder.currency == "$":
+            self.recorder.cost_usd += cost
+        return cost
 
     @staticmethod
     def _parse_rect(text: str, name: str) -> tuple[float, float, float, float]:
@@ -723,7 +1150,10 @@ class MainWindow(QMainWindow):
             self._set_state("running")
             self._log("Resumed.")
             return
+        use_queue = any(not t.finished for t in self.queue.targets)
         objective = self.objective.text().strip()
+        if use_queue:
+            objective = next(t for t in self.queue.targets if not t.finished).objective
         if not objective:
             QMessageBox.warning(self, "Objective", "Enter an objective first.")
             return
@@ -747,11 +1177,18 @@ class MainWindow(QMainWindow):
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=MinimapConfig(roi=roi))
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip())
-        api_key = secrets_store.load_key()
-        if api_key is None and not secrets_store.env_key_present():
+        prov = self._prov()
+        info = PROVIDERS[prov]
+        m = info.model(self._model_id())
+        if m is not None and not m.vision:
+            QMessageBox.warning(self, "Model", f"{m.id} is text only: it can plan achievements but cannot see "
+                                "the screen. Pick a model with vision in the AI tab to drive.")
+            self.tabs.setCurrentWidget(self.claude_tab)
+            return
+        if prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
             box = QMessageBox(QMessageBox.Icon.Information, "Claude API key",
-                              "No Claude API key is saved yet.\n\nPaste one in the Claude tab "
-                              "(Get an API key ↗ opens the Anthropic Console).", parent=self)
+                              "No Claude API key is saved yet.\n\nPaste one in the AI tab "
+                              "(Get a key ↗ opens the Anthropic Console).", parent=self)
             add = box.addButton("Add key", QMessageBox.ButtonRole.AcceptRole)
             box.addButton("Continue anyway", QMessageBox.ButtonRole.RejectRole)
             box.exec()
@@ -759,12 +1196,8 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentWidget(self.claude_tab)
                 self.key_edit.setFocus()
                 return
-        try:
-            brain = ClaudeBrain(model=self.model.currentText().strip(), effort=self.effort.currentText(),
-                                api_key=api_key, rules=rules)
-        except Exception as exc:
-            QMessageBox.critical(self, "Claude client", f"Could not create the Claude client:\n{exc}\n\n"
-                                 "Add your API key in the Claude tab.")
+        brain = self._make_brain(rules)
+        if brain is None:
             return
         self._save_settings()
         # Hand the open preview capture to the agent: a capture card can only be opened once.
@@ -773,12 +1206,25 @@ class MainWindow(QMainWindow):
         pad = self._ensure_controller()
         self.dry_run.setEnabled(False)  # mode is fixed while the agent runs
         cb = Callbacks(frame=self._emit_frame, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
-                       stopped=self.bridge.stopped.emit)
-        self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap)
-        if self.guide is None:
+                       stopped=self.bridge.stopped.emit, queue_changed=self.bridge.queue_changed.emit)
+        self.store.load()
+        self._fetch_client = self._claude_client()
+        self.recorder = SessionRecorder(title=self.queue.title if use_queue and self.queue.title else objective,
+                                        model=f"{PROVIDERS[prov].name}: {brain.model}", dry_run=pad.dry_run,
+                                        currency=getattr(brain, "currency", "$"))
+        if self.guide is not None:
+            self.recorder.add_guide(self.guide.title, self.guide.url)
+        self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
+                           queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
+                           guide_loader=self._load_guides)
+        if self.guide is None and not use_queue:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
-        self._log(f"START: '{objective}' with {brain.model} (effort {brain.effort})")
+        what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
+        self._log(f"START: {what} with {brain.model} (effort {brain.effort})")
+        self._refresh_queue()
         self.agent.start()
+        if self.agent is None:  # nothing left to do: start() already reported stopped
+            return
         self._set_state("running")
         self.start_btn.setText("Resume")
         self.pause_btn.setEnabled(True)
@@ -808,6 +1254,18 @@ class MainWindow(QMainWindow):
     def on_agent_stopped(self) -> None:
         self._release()
         self.agent = None
+        if self.recorder is not None:
+            try:
+                self._last_report = self.recorder.write(self.store)
+                c = self.recorder.counts()
+                self._log(f"Session report: {c.get('collected', 0)} collected, {c.get('already_collected', 0)} "
+                          f"already had, {c.get('incidental', 0)} picked up on the way, {c.get('trophy', 0)} "
+                          f"trophies -> {self._last_report}")
+            except OSError as exc:
+                self._log(f"Could not write the session report: {exc}")
+            self.recorder = None
+        self._refresh_queue()
+        self._save_settings()
         self.dry_run.setEnabled(True)
         self.start_btn.setText("Start")
         self.pause_btn.setEnabled(False)
@@ -840,7 +1298,7 @@ class MainWindow(QMainWindow):
             self.t_claude.set(f"{s['calls']} calls", "thinking…", ui.INFO)
         else:
             self.t_claude.set(f"{s['calls']} calls", f"{_k(s['in'])} in · {_k(s['out'])} out")
-        self.t_cost.set(f"${s['cost']:.3f}", f"{_k(s['cache_read'])} cached")
+        self.t_cost.set(f"{s.get('currency', '$')}{s['cost']:.3f}", f"{_k(s['cache_read'])} cached")
         live = self.controller is not None and not self.controller.dry_run
         self.pad_view.set_state(s["pad"], live)
         self.capture_pill.set("capturing", "ok")
@@ -848,12 +1306,14 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- shutdown
     def _save_settings(self) -> None:
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
-                     ("windows", self.windows.text()), ("model", self.model.currentText()),
+                     ("windows", self.windows.text()), ("provider", self._prov()),
+                     (f"model/{self._prov()}", self._model_id()), ("custom_base_url", self.base_url.text()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
                      ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
-                     ("autodrive_combo", self.combo.text())):
+                     ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
+                     ("queue", self.queue.to_json())):
             self.settings.setValue(k, v)
 
     def closeEvent(self, event) -> None:

@@ -19,7 +19,10 @@ import numpy as np
 from capture import encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
-from ign_scraper import Guide, relevant_excerpt
+from ign_scraper import Guide, combine_guides, relevant_excerpt
+from missions import MissionQueue, Target
+from progress import ProgressStore, normalize
+from reports import SessionRecorder
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MinimapConfig, SteeringController,
                         StuckDetector, draw_overlay, steering_source)
 
@@ -54,16 +57,38 @@ class Callbacks:
     log: Callable[[str], None] = lambda s: None
     stats: Callable[[dict], None] = lambda d: None
     stopped: Callable[[], None] = lambda: None
+    queue_changed: Callable[[], None] = lambda: None
+
+
+NOT_HERE_CONFIRMATIONS = 2  # consecutive "not_here" reports before a target is given up
 
 
 class Agent:
     def __init__(self, cfg: AgentConfig, controller: Controller, brain: ClaudeBrain,
-                 guide: Guide | None, cb: Callbacks, capture=None) -> None:
+                 guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
+                 store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
+                 guide_loader: Callable[[list[str]], Guide | None] | None = None) -> None:
         """``capture``: an already-open capture (e.g. the GUI preview's) that the agent takes
         over and closes; None opens a new one. Sharing matters for capture cards, which only
-        one reader can open at a time."""
+        one reader can open at a time.
+
+        ``queue``: targets to work through in order (None/empty = the single ``cfg.objective``).
+        ``store``: persistent progress, used to skip what you already have and to record finds.
+        ``recorder``: collects events for the session report.
+        ``guide_loader``: fetches guide URLs for a target that has none loaded yet (runs on the
+        planner worker, never on the reflex loop)."""
         self.cfg, self.pad, self.brain, self.cb = cfg, controller, brain, cb
         self._capture = capture
+        self.guide = guide
+        self.queue = queue if queue is not None and len(queue) else None
+        self.store = store
+        self.recorder = recorder
+        self.guide_loader = guide_loader
+        self.target: Target | None = None
+        self._seen_toasts: set[str] = set()
+        self._guide_tried: set[int] = set()
+        self._not_here = 0
+        self._pending_jpeg: bytes | None = None
         self.guide_excerpt = relevant_excerpt(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
         self.compass = CompassTracker(cfg.compass)
@@ -102,6 +127,13 @@ class Agent:
         self._stop.clear()
         self._estop.clear()
         self._paused.clear()
+        if self.queue is not None and self.target is None and not self._activate_next():
+            self.cb.log("Every target in the queue is already done - nothing to do.")
+            if self._capture is not None:
+                self._capture.close()
+                self._capture = None
+            self.cb.stopped()
+            return
         self._thread = threading.Thread(target=self._run, name="ReflexLoop", daemon=True)
         self._thread.start()
 
@@ -207,6 +239,7 @@ class Agent:
                                "compass_err": compass.error, "action": label, "pad": self.pad.state,
                                "stuck_diff": self.stuck.last_diff,
                                "calls": u.calls, "cost": u.cost_usd, "in": u.input_tokens,
+                               "currency": getattr(self.brain, "currency", "$"),
                                "out": u.output_tokens, "cache_read": u.cache_read,
                                "planner_busy": self._pending is not None, "autodriving": self.autodriving})
                 self._stop.wait(max(0.0, period - (time.monotonic() - t0)))
@@ -217,6 +250,9 @@ class Agent:
             self.pad.release_all()  # guaranteed neutral pad on every exit path
             if cap is not None:
                 cap.close()
+            if self.recorder is not None:
+                self.recorder.calls = self.brain.usage.calls
+                self.recorder.cost_usd += self.brain.usage.cost_usd
             self.cb.log("Reflex loop stopped; controller released.")
             self.cb.stopped()
 
@@ -285,15 +321,134 @@ class Agent:
                      f"- autodrive_failed_before: {self._autodrive_failed} (if True, do not choose autodrive "
                      f"again; drive with follow_gps)\n"
                      f"- pad: {self._pad_str()}")
+        if self.target is not None and self.queue is not None:
+            idx = self.queue.targets.index(self.target) + 1
+            telemetry += (f"\n- target: {idx}/{len(self.queue)} '{self.target.name}' ({self.target.kind})"
+                          + (f"\n- target_location: {self.target.location_hint}" if self.target.location_hint else "")
+                          + (f"\n- target_done_signal: {self.target.completion_signal}"
+                             if self.target.completion_signal else "")
+                          + (f"\n- not_here_reports: {self._not_here}/{NOT_HERE_CONFIRMATIONS}"
+                             if self._not_here else ""))
         self._last_plan_t = now
-        self._pending = self._pool.submit(self.brain.decide, jpeg, self.cfg.objective,
-                                          self.guide_excerpt, telemetry, list(self.history))
+        self._pending_jpeg = jpeg
+        self._pending = self._pool.submit(self._decide, jpeg, self.cfg.objective, telemetry, list(self.history))
+
+    def _decide(self, jpeg: bytes, objective: str, telemetry: str, history: list[str]) -> BrainResult:
+        """Planner worker: load the current target's guide first if it is missing, then ask Claude."""
+        t = self.target
+        if (t is not None and t.guide is None and t.guide_urls and self.guide_loader is not None
+                and id(t) not in self._guide_tried):
+            self._guide_tried.add(id(t))  # one attempt per target: fetches can cost Claude calls
+            try:
+                t.guide = self.guide_loader(t.guide_urls)
+            except Exception as exc:  # noqa: BLE001 - run on screen + objective only
+                self.cb.log(f"Guide for '{t.name}' could not be loaded: {exc}")
+            if t.guide is None:
+                self.cb.log(f"No guide for '{t.name}' - working from the screen and the objective.")
+            if t is self.target:
+                self.guide_excerpt = relevant_excerpt(t.guide or self.guide, objective)
+                if t.guide is not None:
+                    self.cb.log(f"Guide loaded for '{t.name}': {t.guide.title}")
+                    if self.recorder is not None:
+                        self.recorder.add_guide(t.guide.title, t.guide.url)
+        return self.brain.decide(jpeg, objective, self.guide_excerpt, telemetry, history)
+
+    # ---------------------------------------------------------------- targets
+    def _activate_next(self) -> bool:
+        """Move to the next pending target (skipping recorded ones). False when none is left."""
+        if self.queue is None:
+            return False
+        target, skipped = self.queue.advance(self.store)
+        for t in skipped:
+            self.cb.log(f"Skipping '{t.name}': already collected ({t.note}).")
+            if self.recorder is not None:
+                self.recorder.add("already_collected", t.name, t.note)
+        self.target = target
+        self._not_here = 0
+        self.cb.queue_changed()
+        if target is None:
+            return False
+        self.cfg.objective = target.objective
+        self.guide_excerpt = relevant_excerpt(target.guide or self.guide, target.objective)
+        if target.guide is not None and self.recorder is not None:
+            self.recorder.add_guide(target.guide.title, target.guide.url)
+        self.history.clear()
+        self.action = "wait"
+        self._action_until = 0.0
+        self.autodriving = False
+        self._autodrive_failed = False
+        self._cancel_macro()
+        self.pad.release_all()
+        done, total = sum(t.finished for t in self.queue.targets), len(self.queue)
+        self.cb.log(f"TARGET {done + 1}/{total}: {target.name}\n  {target.objective}")
+        return True
+
+    def _finish_target(self, status: str, note: str, jpeg: bytes | None) -> None:
+        """Close the current target (or the single objective) and move on / pause."""
+        name = self.target.name if self.target is not None else self.cfg.objective
+        kind = self.target.kind if self.target is not None else "collectible"
+        if self.store is not None:
+            how = {"collected": "agent", "already_collected": "already"}.get(status, "agent")
+            self.store.mark(name, status=status, how=how, kind=kind, note=note)
+        self._seen_toasts.add(normalize(name))
+        if self.recorder is not None:
+            self.recorder.add(status, name, note, jpeg)
+        label = {"collected": "COLLECTED", "already_collected": "ALREADY COLLECTED - moving on",
+                 "not_found": "NOT FOUND - giving up on it"}.get(status, status)
+        self.cb.log(f"{label}: {name}" + (f" ({note})" if note else ""))
+        if self.queue is None:
+            self.cb.log("Objective finished - pausing agent.")
+            self.set_paused(True)
+            return
+        self.queue.finish_active(status, note)
+        if not self._activate_next():
+            self.cb.log("All targets in the queue are finished - pausing agent.")
+            self.set_paused(True)
+
+    def _record_sightings(self, d: Decision, jpeg: bytes | None) -> bool:
+        """Log pickups/trophies read from on-screen toasts. Returns True if the current target was
+        among the pickups."""
+        current = normalize(self.target.name) if self.target is not None else None
+        hit_current = False
+        for name in d.pickups_seen:
+            key = normalize(name)
+            if not key or key in self._seen_toasts:
+                continue  # the same toast stays on screen for several frames
+            if current is not None and key == current:
+                hit_current = True
+                continue
+            self._seen_toasts.add(key)
+            is_new = True
+            if self.store is not None:
+                _, is_new = self.store.mark(name, "collected", how="incidental")
+            queued = self.queue.match_pending(name) if self.queue is not None else None
+            if queued is not None:
+                queued.status, queued.note = "collected", "picked up on the way"
+                self.cb.queue_changed()
+            if is_new:
+                self.cb.log(f"Picked up on the way: {name}" + (" (it was queued - will skip it)" if queued else ""))
+                if self.recorder is not None:
+                    self.recorder.add("incidental", name, "noticed while doing something else", jpeg)
+        for name in d.trophies_seen:
+            key = "trophy " + normalize(name)
+            if not normalize(name) or key in self._seen_toasts:
+                continue
+            self._seen_toasts.add(key)
+            is_new = True
+            if self.store is not None:
+                _, is_new = self.store.mark(name, "unlocked", how="agent", kind="trophy")
+            if is_new:
+                self.cb.log(f"TROPHY / ACHIEVEMENT: {name}")
+                if self.recorder is not None:
+                    self.recorder.add("trophy", name, "", jpeg)
+        return hit_current
 
     def _collect_planner(self) -> None:
         fut = self._pending
         if fut is None or not fut.done():
             return
         self._pending = None
+        jpeg, self._pending_jpeg = self._pending_jpeg, None
         try:
             res = fut.result()
         except Exception as exc:
@@ -322,7 +477,22 @@ class Agent:
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
                     + "\n"
-                    f"  NOTE:    {d.progress_note}")
+                    f"  NOTE:    {d.progress_note}"
+                    + (f"\n  TARGET:  {d.target_status}" if d.target_status != "working" else ""))
+        hit_current = self._record_sightings(d, jpeg)
+        if hit_current or d.target_status == "collected_now" or d.action == "complete":
+            self._finish_target("collected", "", jpeg)
+            return
+        if d.target_status == "already_collected":
+            self._finish_target("already_collected", d.observation[:200], jpeg)
+            return
+        if d.target_status == "not_here":
+            self._not_here += 1
+            if self._not_here >= NOT_HERE_CONFIRMATIONS:
+                self._finish_target("not_found", d.observation[:200], jpeg)
+                return
+        else:
+            self._not_here = 0
         if d.action == "autodrive" and self._autodrive_failed:
             self.cb.log("Autodrive already failed this run - following the GPS instead.")
             self.action = "follow_gps"
@@ -337,9 +507,6 @@ class Agent:
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
             self.pad.release_all()
             self.pad.tap(btn, 0.15)
-        elif d.action == "complete":
-            self.cb.log("Objective reported COMPLETE - pausing agent.")
-            self.set_paused(True)
 
     # --------------------------------------------------------------- actions
     def _apply(self, reading, compass, is_stuck: bool) -> None:

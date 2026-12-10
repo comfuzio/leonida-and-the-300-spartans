@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
-MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5")
+MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2")
 EFFORTS = ("low", "medium", "high")
 
 # USD per 1M tokens: (input, output, cache_read). Cache writes bill at 1.25x input.
@@ -29,15 +29,17 @@ PRICING: dict[str, tuple[float, float, float]] = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "claude-fable-5-2": (8.00, 40.00, 0.20),
 }
 # Models that accept server-side refusal fallbacks (fallbacks="default").
-_FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
+_FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "autodrive", "open_map", "map_cursor", "interact",
                  "unstuck_reverse", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
+TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
 
 
 class Decision(BaseModel):
@@ -52,6 +54,15 @@ class Decision(BaseModel):
     stick_y: float = Field(description="map_cursor only: cursor direction -1 (down) .. 1 (up); else 0.")
     zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
     progress_note: str = Field(description="Short memory for your next turn: progress, landmarks, next step.")
+    target_status: TargetStatus = Field(description="State of the CURRENT target: working (still going), "
+                                                    "collected_now (game just confirmed it), already_collected "
+                                                    "(you are at the spot and the game shows it was taken before), "
+                                                    "not_here (at the guide's exact spot, searched, nothing there).")
+    pickups_seen: list[str] = Field(description="Collectibles an on-screen notification shows as picked up in "
+                                                "this frame, with their number, e.g. 'Letter Scrap #7'. Include "
+                                                "ones that are not the current target. Empty list if none.")
+    trophies_seen: list[str] = Field(description="Trophy/achievement names shown as unlocked in this frame. "
+                                                 "Empty list if none.")
 
 
 SYSTEM_RULES_TEMPLATE = """\
@@ -84,7 +95,19 @@ collect it.
 You are called every few seconds with the latest frame, telemetry and your own previous notes. \
 Choose exactly ONE action. Read on-screen button prompts and use the matching button. Only choose \
 complete when the game visibly confirms the objective (pickup notification, counter increment, \
-mission passed).\
+mission passed).
+
+Targets and progress: the objective may be one step of a longer list. Report target_status every turn:
+- collected_now: the game just confirmed THIS target (toast, counter increment). Also choose complete.
+- already_collected: you reached the guide's spot and the game shows the item was taken before \
+(no item/glow/prompt where the guide puts it, a greyed or ticked map icon, a "collected" label, or a \
+counter that already includes it). The agent records it and moves to the next target - do not search \
+further.
+- not_here: you are at the exact spot the guide describes, have looked around, and there is no item and \
+no sign it was collected. Use sparingly; when unsure keep working.
+- working: anything else.
+Always list in pickups_seen / trophies_seen every pickup or trophy notification you can read in the \
+frame, even when it is not the current target (things picked up by chance count too).\
 """
 
 
@@ -111,6 +134,34 @@ class BrainResult:
     out_tokens: int
     served_by: str
     error: str | None = None
+
+
+def build_user_text(objective: str, telemetry: str, history: list[str]) -> str:
+    """Per-frame user message, shared by every AI provider."""
+    notes = "\n".join(f"- {h}" for h in history[-6:]) or "- (first turn)"
+    return (f"OBJECTIVE: {objective}\n\nTELEMETRY:\n{telemetry}\n\n"
+            f"YOUR PREVIOUS NOTES / ACTIONS (oldest first):\n{notes}\n\n"
+            "Decide the next action for this frame.")
+
+
+def clamp_decision(d: Decision) -> Decision:
+    """Keep model-chosen numbers inside safe ranges, whatever the provider returned."""
+    d.hold_seconds = min(15.0, max(0.3, d.hold_seconds))
+    d.speed = min(1.0, max(0.2, d.speed))
+    d.stick_x = min(1.0, max(-1.0, d.stick_x))
+    d.stick_y = min(1.0, max(-1.0, d.stick_y))
+    d.zoom = min(1.0, max(-1.0, d.zoom))
+    d.pickups_seen = d.pickups_seen[:10]
+    d.trophies_seen = d.trophies_seen[:5]
+    return d
+
+
+def estimate_cost(model: str, u) -> float:
+    """USD estimate for one response's ``usage`` (tokens only; web searches are billed separately)."""
+    p_in, p_out, p_cr = PRICING.get(model, (0.0, 0.0, 0.0))
+    cr = getattr(u, "cache_read_input_tokens", 0) or 0
+    cw = getattr(u, "cache_creation_input_tokens", 0) or 0
+    return (u.input_tokens * p_in + cw * p_in * 1.25 + cr * p_cr + u.output_tokens * p_out) / 1e6
 
 
 def verify_credentials(api_key: str | None) -> tuple[bool, str]:
@@ -151,10 +202,7 @@ class ClaudeBrain:
         self._lock = threading.Lock()
 
     def _cost(self, model: str, u) -> float:
-        p_in, p_out, p_cr = PRICING.get(model, PRICING.get(self.model, (0.0, 0.0, 0.0)))
-        cr = getattr(u, "cache_read_input_tokens", 0) or 0
-        cw = getattr(u, "cache_creation_input_tokens", 0) or 0
-        return (u.input_tokens * p_in + cw * p_in * 1.25 + cr * p_cr + u.output_tokens * p_out) / 1e6
+        return estimate_cost(model if model in PRICING else self.model, u)
 
     def decide(self, jpeg: bytes, objective: str, guide_excerpt: str, telemetry: str,
                history: list[str]) -> BrainResult:
@@ -163,10 +211,7 @@ class ClaudeBrain:
             system.append({"type": "text", "text": "WALKTHROUGH GUIDE (reference):\n" + guide_excerpt})
         system[-1]["cache_control"] = {"type": "ephemeral"}  # rules + guide are stable per objective
 
-        notes = "\n".join(f"- {h}" for h in history[-6:]) or "- (first turn)"
-        user_text = (f"OBJECTIVE: {objective}\n\nTELEMETRY:\n{telemetry}\n\n"
-                     f"YOUR PREVIOUS NOTES / ACTIONS (oldest first):\n{notes}\n\n"
-                     "Decide the next action for this frame.")
+        user_text = build_user_text(objective, telemetry, history)
         content = [
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                          "data": base64.standard_b64encode(jpeg).decode("ascii")}},
@@ -224,12 +269,7 @@ class ClaudeBrain:
         if decision is None:
             return BrainResult(None, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
                                served_by, "No parsable decision in response")
-        decision.hold_seconds = min(15.0, max(0.3, decision.hold_seconds))
-        decision.speed = min(1.0, max(0.2, decision.speed))
-        decision.stick_x = min(1.0, max(-1.0, decision.stick_x))
-        decision.stick_y = min(1.0, max(-1.0, decision.stick_y))
-        decision.zoom = min(1.0, max(-1.0, decision.zoom))
-        return BrainResult(decision, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
+        return BrainResult(clamp_decision(decision), latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
                            served_by)
 
     @staticmethod
