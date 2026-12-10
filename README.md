@@ -171,6 +171,8 @@ The same works from the command line, with the keys saved in the app:
 ## Caveats
 
 - HUD colours, the map button and the autodrive sequence are calibrated from footage. Expect to tune them.
+- The planner prompt asks the selected vision model to yield to visible traffic, pedestrians, animals and hostile NPCs.
+  This is model guidance, not a guaranteed object detector. Built-in autodrive remains controlled by the game.
 - Many guide sites (IGN, Fandom, PSNProfiles) answer scripts with HTTP 403. With an API key saved, Leonida then fetches the page through Claude's web_fetch tool on Claude Haiku 5.5 (about a cent per page). If that fails too, the agent runs on screen + objective only.
 - Single-player only. Using automation online may break the game's terms.
 

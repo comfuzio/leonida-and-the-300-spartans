@@ -92,6 +92,16 @@ Travel strategy (saves time and tokens): for long trips, open_map -> map_cursor 
 the map -> get in a vehicle -> autodrive. Near the target, follow_gps / sprint and interact to \
 collect it.
 
+Collision awareness while under agent control:
+- Before choosing follow_gps or sprint, inspect the path immediately ahead for traffic, pedestrians, animals, and
+  hostile NPCs. Never deliberately move into them.
+- If an obstacle is close, crossing the path, or hard to judge, choose wait. It releases the controller so you can
+  reassess on the next observation. In busy areas, prefer a lower speed and resume only when the path is clear.
+- Do not claim that something is moving from one still frame. If its motion or distance is uncertain, say so and
+  act conservatively.
+- Do not start autodrive when a visible hazard makes the route unsafe; autodrive is controlled by the game and
+  does not give the agent normal moment-to-moment steering.
+
 You are called every few seconds with the latest frame, telemetry and your own previous notes. \
 Choose exactly ONE action. Read on-screen button prompts and use the matching button. Only choose \
 complete when the game visibly confirms the objective (pickup notification, counter increment, \
