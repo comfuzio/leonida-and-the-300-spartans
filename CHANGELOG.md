@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
+
+## 0.4.0 - 2026-12-10
+
+- **About box** (header → About): version, author ([comfuzio](https://comfuzio.eu), [github.com/comfuzio](https://github.com/comfuzio)), license and source link.
+- **Updater**: checks GitHub Releases at start-up (once a day, can be turned off) or on demand. It offers to update and does so only after you confirm: it closes Leonida, updates it in a console window and starts it again. Git clones fast-forward to the release tag (refused with local changes or another branch). Downloaded copies get the release files, with every replaced file backed up to `%LOCALAPPDATA%\Leonida\update-backup\`. Requirements are installed automatically. "Skip this version" is available.
+
+## 0.3.0 - 2026-12-10
+
+- **Footage lab**: record what the AI saw and answered, label frames, replay recordings against any provider/model, and compare accuracy and cost in an HTML report. Also a `lab.py` command-line tool.
+
+## 0.2.0 - 2026-12-10
+
+- **Guides**: 17 guide sites, guide search, and fetching sites that block scripts through Claude's web_fetch.
+- **Achievements**: "Get me this achievement" plans a queue of steps from guides.
+- **Progress**: skips items you already have, records chance pickups and trophies, and writes session and all-time reports.
+- **AI providers**: Claude (default), OpenAI, Google Gemini, Hetzner Inference and any OpenAI-compatible server, with priced model lists.
+- All dependencies on their latest versions; tests added.
+
+## 0.1.0
+
+- Initial release: vision-guided controller agent with the GPS reflex loop, Claude planner, capture-card and window capture, DualShock 4 / Xbox 360 virtual pad, autodrive and dry run.

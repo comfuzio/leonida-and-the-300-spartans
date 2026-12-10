@@ -1,0 +1,286 @@
+"""Check GitHub Releases for a newer Leonida and update in place - only when the user says so.
+
+* ``check_latest()`` asks the GitHub API for the latest published release of comfuzio's repository
+  (no login, nothing about you is sent beyond a generic User-Agent).
+* ``launch_update()`` starts this file as a separate helper in its own console window and the app
+  quits. The helper waits for the app to close (Windows keeps loaded files such as PySide6 locked),
+  then updates:
+    - git checkout: ``git fetch --tags`` + fast-forward to the release tag (refused if you have local
+      changes or are not on main, so a developer's work is never touched);
+    - downloaded copy: downloads the release zip from GitHub, backs up every file it replaces to
+      %LOCALAPPDATA%\\Leonida\\update-backup\\<old version>\\, and copies the new files in
+      (``.venv`` and your data are never touched);
+  then installs the requirements into the same Python environment and starts Leonida again.
+  Every step is printed in the console and logged to %LOCALAPPDATA%\\Leonida\\logs\\update-*.log.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from version import APP_NAME, REPO, __version__, is_newer
+
+APP_DIR = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida"
+API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+_ALLOWED_HOSTS = ("api.github.com", "codeload.github.com", "github.com")
+_SKIP_DIRS = {".venv", "venv", ".git", "__pycache__", ".claude", ".pytest_cache"}
+_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": f"Leonida-Autopilot/{__version__}",
+            "X-GitHub-Api-Version": "2022-11-28"}
+
+
+@dataclass
+class Release:
+    version: str  # "0.5.0"
+    tag: str  # "v0.5.0"
+    name: str
+    notes: str
+    url: str  # release page
+    zip_url: str
+    published: str = ""
+
+    @property
+    def newer(self) -> bool:
+        return is_newer(self.version)
+
+
+class UpdateError(RuntimeError):
+    pass
+
+
+def _client(timeout: float = 20.0):
+    import httpx2
+    return httpx2.Client(headers=_HEADERS, follow_redirects=True, timeout=timeout)
+
+
+def check_latest(client=None) -> Release | None:
+    """The latest published (non-draft, non-prerelease) release, or None if there is none yet."""
+    import httpx2
+    own = client is None
+    client = client or _client()
+    try:
+        resp = client.get(API_LATEST)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code == 403 and resp.headers.get("x-ratelimit-remaining") == "0":
+            raise UpdateError("GitHub rate limit reached - try again in an hour")
+        resp.raise_for_status()
+        data = resp.json()
+    except httpx2.HTTPError as exc:
+        raise UpdateError(f"Could not reach GitHub: {exc}") from exc
+    finally:
+        if own:
+            client.close()
+    tag = data.get("tag_name") or ""
+    return Release(version=tag.lstrip("vV"), tag=tag, name=data.get("name") or tag, notes=data.get("body") or "",
+                   url=data.get("html_url") or "", zip_url=data.get("zipball_url") or "",
+                   published=(data.get("published_at") or "")[:10])
+
+
+# ------------------------------------------------------------- install kinds
+def install_kind(app_dir: Path = APP_DIR) -> str:
+    """'git' for a clone (updated with git), 'files' for a downloaded copy."""
+    has_git = bool(shutil.which("git")) or Path(_GIT_DEFAULT).exists()
+    return "git" if (app_dir / ".git").exists() and has_git else "files"
+
+
+_GIT_DEFAULT = r"C:\Program Files\Git\cmd\git.exe"
+
+
+def _git() -> str:
+    return shutil.which("git") or _GIT_DEFAULT
+
+
+def _run(cmd: list[str], cwd: Path, log) -> str:
+    log("$ " + " ".join(cmd))
+    env = {**os.environ, "GCM_INTERACTIVE": "never", "GIT_TERMINAL_PROMPT": "0"}
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
+    out = (p.stdout + p.stderr).strip()
+    if out:
+        log(out)
+    if p.returncode != 0:
+        raise UpdateError(f"{Path(cmd[0]).name} {' '.join(cmd[1:3])} failed (exit {p.returncode})")
+    return p.stdout.strip()
+
+
+def git_blocker(app_dir: Path = APP_DIR) -> str | None:
+    """Why a git checkout cannot be updated automatically, or None if it can."""
+    try:
+        branch = subprocess.run([_git(), "rev-parse", "--abbrev-ref", "HEAD"], cwd=app_dir, capture_output=True,
+                                text=True).stdout.strip()
+        dirty = subprocess.run([_git(), "status", "--porcelain", "--untracked-files=no"], cwd=app_dir,
+                               capture_output=True, text=True).stdout.strip()
+    except OSError as exc:
+        return f"git is not available ({exc})"
+    if branch != "main":
+        return f"you are on branch '{branch}', not main - update it yourself with git"
+    if dirty:
+        return "you have uncommitted changes - commit or stash them, then update with git"
+    return None
+
+
+def apply_git(tag: str, app_dir: Path, log) -> None:
+    blocker = git_blocker(app_dir)
+    if blocker:
+        raise UpdateError(blocker)
+    _run([_git(), "fetch", "--tags", "origin"], app_dir, log)
+    _run([_git(), "merge", "--ff-only", f"refs/tags/{tag}"], app_dir, log)
+
+
+def _check_url(url: str) -> None:
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme != "https" or u.hostname not in _ALLOWED_HOSTS:
+        raise UpdateError(f"Refusing to download from {u.hostname or url}")
+
+
+def download_zip(url: str, client=None) -> bytes:
+    _check_url(url)
+    own = client is None
+    client = client or _client(timeout=120.0)
+    try:
+        resp = client.get(url)
+        resp.raise_for_status()
+        _check_url(str(resp.url))  # after redirects too
+        return resp.content
+    finally:
+        if own:
+            client.close()
+
+
+def apply_zip(data: bytes, app_dir: Path, backup_dir: Path, log) -> list[str]:
+    """Copy the release files over ``app_dir``; replaced files are backed up first. Returns changed paths.
+    Files that exist only locally are left alone (nothing is deleted)."""
+    changed: list[str] = []
+    root = app_dir.resolve()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        members = [m for m in zf.infolist() if not m.is_dir()]
+        if not members:
+            raise UpdateError("The downloaded release is empty")
+        for m in members:
+            parts = Path(m.filename).parts[1:]  # strip GitHub's "<owner>-<repo>-<sha>/" folder
+            if ".." in parts or Path(m.filename).is_absolute():
+                raise UpdateError(f"Unsafe path in release: {m.filename}")
+            if not parts or parts[0] in _SKIP_DIRS:
+                continue
+            dest = (root / Path(*parts)).resolve()
+            if root not in dest.parents:  # zip-slip guard
+                raise UpdateError(f"Unsafe path in release: {m.filename}")
+            new = zf.read(m)
+            if dest.exists():
+                if dest.read_bytes() == new:
+                    continue
+                bak = backup_dir / Path(*parts)
+                bak.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, bak)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(new)
+            changed.append("/".join(parts))
+    log(f"{len(changed)} file(s) updated" + (f"; previous versions saved in {backup_dir}" if changed else ""))
+    return changed
+
+
+# -------------------------------------------------------- launch from the app
+def launch_update(release: Release, python: str = sys.executable, app_dir: Path = APP_DIR) -> None:
+    """Start the helper in its own console window; the caller must then quit the app."""
+    plan = {"tag": release.tag, "version": release.version, "zip_url": release.zip_url,
+            "kind": install_kind(app_dir), "app_dir": str(app_dir), "python": python, "parent_pid": os.getpid(),
+            "from_version": __version__}
+    plan_path = DATA_DIR / "update-plan.json"
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    plan_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    subprocess.Popen([python, str(app_dir / "updater.py"), "--apply", str(plan_path)], cwd=str(app_dir),
+                     creationflags=flags, close_fds=True)
+
+
+# ------------------------------------------------------------------- helper
+def _wait_for_exit(pid: int, timeout: float = 60.0) -> bool:
+    if os.name != "nt":
+        time.sleep(2)
+        return True
+    import ctypes
+    SYNCHRONIZE = 0x00100000
+    h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+    if not h:
+        return True  # already gone
+    try:
+        return ctypes.windll.kernel32.WaitForSingleObject(h, int(timeout * 1000)) == 0
+    finally:
+        ctypes.windll.kernel32.CloseHandle(h)
+
+
+def _message(text: str, title: str = f"{APP_NAME} update") -> None:
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)
+
+
+def run_plan(plan: dict, log) -> None:
+    app_dir = Path(plan["app_dir"])
+    log(f"{APP_NAME}: updating {plan['from_version']} -> {plan['version']} ({plan['kind']} install)")
+    if not _wait_for_exit(int(plan.get("parent_pid", 0))):
+        raise UpdateError("Leonida is still running - close it and try again")
+    if plan["kind"] == "git":
+        apply_git(plan["tag"], app_dir, log)
+    else:
+        log(f"Downloading {plan['zip_url']}")
+        data = download_zip(plan["zip_url"])
+        apply_zip(data, app_dir, DATA_DIR / "update-backup" / plan["from_version"], log)
+    req = app_dir / "requirements.txt"
+    if req.exists():
+        _run([plan["python"], "-m", "pip", "install", "--disable-pip-version-check", "-r", str(req)], app_dir, log)
+    log("Update finished.")
+
+
+def helper_main(plan_path: str) -> int:
+    log_dir = DATA_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    logf = open(log_dir / f"update-{time.strftime('%Y%m%d-%H%M%S')}.log", "a", encoding="utf-8")
+
+    def log(msg: str) -> None:
+        print(msg, flush=True)
+        logf.write(f"{time.strftime('%H:%M:%S')}  {msg}\n")
+        logf.flush()
+
+    plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
+    ok = True
+    try:
+        run_plan(plan, log)
+    except Exception as exc:  # noqa: BLE001 - report anything, then restart the old version
+        ok = False
+        log(f"UPDATE FAILED: {exc}")
+        _message(f"The update to {plan.get('version')} did not complete:\n\n{exc}\n\n"
+                 f"Leonida will start the version you had. Details: {log_dir}")
+    finally:
+        logf.close()
+        try:
+            Path(plan_path).unlink()
+        except OSError:
+            pass
+    app_dir = Path(plan["app_dir"])
+    subprocess.Popen([plan["python"], str(app_dir / "app.py")], cwd=str(app_dir),
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), close_fds=True)
+    if ok:
+        time.sleep(1.5)  # let the user read "Update finished."
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--apply":
+        sys.exit(helper_main(sys.argv[2]))
+    rel = check_latest()
+    if rel is None:
+        print(f"{APP_NAME} {__version__}: no published release yet.")
+    else:
+        print(f"{APP_NAME} {__version__}: latest release {rel.version} "
+              f"({'newer - update from the About box' if rel.newer else 'you are up to date'})")

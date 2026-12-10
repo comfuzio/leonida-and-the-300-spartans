@@ -48,6 +48,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
 | `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
 | `app.py` | PySide6 GUI |
+| `about.py`, `version.py` | About box, version number and project links |
+| `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 
 ## Setup
 
@@ -176,6 +178,22 @@ Ground rules:
 - Keep it **screen + controller only**. No memory reading, game-file mods or online cheating.
 - **Never commit API keys.** The app keeps keys in Windows Credential Manager, so they never belong in the repo.
 - Test with **Dry run** on, and never send inputs to a session someone else is playing.
+
+## Updates
+
+Leonida checks [GitHub Releases](https://github.com/comfuzio/leonida-and-the-300-spartans/releases) once a day at start-up; you can turn this off or check now under **About**. When a newer version is out, it shows the release notes and asks before doing anything.
+
+**Update now** closes Leonida, installs the new version in a console window and starts it again. Your settings, API keys, records and footage are stored outside the program folder and are kept.
+
+- **Git clone**: fast-forwards to the release tag. If you have local changes or are on another branch, it leaves your checkout alone and tells you to update with git.
+- **Downloaded copy**: downloads the release from GitHub (only github.com addresses are accepted). Each file it replaces is saved first to `%LOCALAPPDATA%\Leonida\update-backup\<old version>\`.
+- Then it installs the requirements into the same environment. A log is written to `%LOCALAPPDATA%\Leonida\logs\update-*.log`. If anything fails, the version you had starts again.
+
+Check from the command line with `.venv\Scripts\python updater.py`. Changes per version are in [CHANGELOG.md](CHANGELOG.md).
+
+## About
+
+Leonida and the 300 Spartans is made by **comfuzio**: [comfuzio.eu](https://comfuzio.eu) · [github.com/comfuzio](https://github.com/comfuzio). The app's **About** box shows the version and these links.
 
 ## Support the project
 
