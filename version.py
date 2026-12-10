@@ -4,7 +4,7 @@ Bump ``__version__`` and add a CHANGELOG.md entry for every release; tag the rel
 on GitHub so the updater finds it.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 APP_NAME = "Leonida Autopilot"
 AUTHOR = "comfuzio"

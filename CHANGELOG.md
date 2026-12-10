@@ -2,7 +2,7 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.0 - 2026-12-10
 
 - **Local PC games**:
   - New game profiles for **GTA V (Enhanced / Legacy)** and **Cyberpunk 2077**, played in their own window with a virtual Xbox pad. Picking a PC-only game switches the platform for you.
