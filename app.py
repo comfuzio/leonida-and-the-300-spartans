@@ -40,6 +40,9 @@ from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
 from guide_sources import SOURCES
 from ign_scraper import Guide, GuideError, combine_guides, fetch_guide
 import lab as labmod
+import updater
+from about import AboutDialog
+from version import AUTHOR, __version__
 from footage import FootageRecorder, Label, Recording, list_recordings, split_list
 from missions import MissionQueue, Target
 from progress import ProgressStore
@@ -64,6 +67,7 @@ class Bridge(QObject):
     models_done = Signal(list, str)
     lab_progress = Signal(str)
     lab_done = Signal(object, str)
+    update_checked = Signal(object, str, bool)  # release or None, error, manual
     plan_progress = Signal(str)
     queue_changed = Signal()
 
@@ -178,7 +182,7 @@ class MainWindow(QMainWindow):
         dot.setStyleSheet(f"color: {ui.ACCENT}; font-size: 16pt;")
         title = QLabel("Leonida Autopilot")
         title.setObjectName("appTitle")
-        subtitle = QLabel("Vision-guided controller agent")
+        subtitle = QLabel(f"Vision-guided controller agent  ·  v{__version__}  ·  by {AUTHOR}")
         subtitle.setObjectName("appSubtitle")
         titles = QVBoxLayout()
         titles.setSpacing(0)
@@ -194,6 +198,10 @@ class MainWindow(QMainWindow):
         for p in (self.capture_pill, self.mode_pill, self.state_pill):
             header.addWidget(p)
             header.addSpacing(6)
+        self.about_btn = _button("About", "ghost", 30)
+        self.about_btn.setToolTip(f"Made by {AUTHOR} · version, links and updates")
+        header.addSpacing(4)
+        header.addWidget(self.about_btn)
         outer.addLayout(header)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -599,6 +607,12 @@ class MainWindow(QMainWindow):
         self.bridge.lab_done.connect(self.on_lab_done)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self._refresh_recordings()
+        self._about: AboutDialog | None = None
+        self.about_btn.clicked.connect(self.on_about)
+        self.bridge.update_checked.connect(self.on_update_checked)
+        last = float(self.settings.value("update_last_check", 0) or 0)
+        if self.settings.value("update_auto_check", True, type=bool) and time.time() - last > 24 * 3600:
+            QTimer.singleShot(4000, lambda: self.check_for_updates(manual=False))
         self._refresh_queue()
         self.key_save_btn.clicked.connect(self.on_key_save)
         self.key_edit.returnPressed.connect(self.on_key_save)
@@ -1063,6 +1077,96 @@ class MainWindow(QMainWindow):
         self.store.load()
         path = progress_report(self.store)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    # ------------------------------------------------------------ about / updates
+    def on_about(self) -> None:
+        dlg = self._about = AboutDialog(self, self.settings.value("update_auto_check", True, type=bool),
+                                        updater.install_kind())
+        dlg.check_btn.clicked.connect(lambda: self.check_for_updates(manual=True))
+        dlg.exec()
+        self.settings.setValue("update_auto_check", dlg.auto.isChecked())
+        self._about = None
+
+    def check_for_updates(self, manual: bool) -> None:
+        if self._about is not None:
+            self._about.check_btn.setEnabled(False)
+            self._about.set_status("Checking GitHub for a newer version…")
+
+        def work() -> None:
+            try:
+                self.bridge.update_checked.emit(updater.check_latest(), "", manual)
+            except Exception as exc:  # noqa: BLE001 - network problems must never bother the user
+                self.bridge.update_checked.emit(None, str(exc), manual)
+
+        threading.Thread(target=work, name="UpdateCheck", daemon=True).start()
+
+    @Slot(object, str, bool)
+    def on_update_checked(self, rel, err: str, manual: bool) -> None:
+        dlg = self._about
+        if dlg is not None:
+            dlg.check_btn.setEnabled(True)
+        if err:
+            if dlg is not None:
+                dlg.set_status(f"Could not check: {err}", ui.WARN)
+            if manual:
+                self._log(f"Update check failed: {err}")
+            return
+        self.settings.setValue("update_last_check", time.time())
+        if rel is None or not rel.newer:
+            text = (f"You have the latest version (v{__version__})." if rel is not None
+                    else f"No release has been published yet (you have v{__version__}).")
+            if dlg is not None:
+                dlg.set_status("✓ " + text, ui.SUCCESS)
+            if manual and dlg is None:
+                self._log(text)
+            return
+        link = f'<a style="color:{ui.ACCENT}" href="{rel.url}">release notes</a>'
+        if dlg is not None:
+            dlg.set_status(f"Version {rel.version} is available ({link}).", ui.INFO)
+        if not manual and self.settings.value("update_skip", "") == rel.version:
+            self._log(f"Version {rel.version} is available (skipped). Update from About when you want it.")
+            return
+        self._log(f"UPDATE: version {rel.version} is available (you have {__version__}).")
+        self._offer_update(rel, manual)
+
+    def _offer_update(self, rel, manual: bool) -> None:
+        notes = rel.notes.strip()
+        if len(notes) > 1200:
+            notes = notes[:1200].rsplit("\n", 1)[0] + "\n…"
+        box = QMessageBox(QMessageBox.Icon.Information, "Update available",
+                          f"Leonida {rel.version} is available - you have {__version__}.", parent=self)
+        box.setInformativeText((notes or "No release notes.") + "\n\nUpdating closes Leonida, installs the new "
+                               "version in a console window and starts it again. Your settings, keys, records "
+                               "and footage are kept.")
+        update = box.addButton("Update now", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        skip = None if manual else box.addButton("Skip this version", QMessageBox.ButtonRole.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is update:
+            self.start_update(rel)
+        elif skip is not None and box.clickedButton() is skip:
+            self.settings.setValue("update_skip", rel.version)
+            self._log(f"Version {rel.version} skipped - you can still update from About.")
+
+    def start_update(self, rel) -> None:
+        if self.agent is not None:
+            QMessageBox.information(self, "Update", "Stop the agent before updating.")
+            return
+        kind = updater.install_kind()
+        if kind == "git":
+            blocker = updater.git_blocker()
+            if blocker:
+                QMessageBox.information(self, "Update", f"Leonida can't update this git checkout by itself: "
+                                        f"{blocker}.\n\nRelease page: {rel.url}")
+                return
+        try:
+            updater.launch_update(rel)
+        except OSError as exc:
+            QMessageBox.critical(self, "Update", f"Could not start the updater:\n{exc}")
+            return
+        self._log(f"Updating to {rel.version} - Leonida will restart.")
+        self._save_settings()
+        self.close()
 
     # ------------------------------------------------------------- footage lab
     def _refresh_recordings(self) -> None:

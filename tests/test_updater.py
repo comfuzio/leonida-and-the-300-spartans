@@ -1,0 +1,124 @@
+"""Version comparison, release check, zip and git update paths (local only, no network)."""
+
+import io
+import subprocess
+import zipfile
+from types import SimpleNamespace as NS
+
+import pytest
+
+import updater
+from version import __version__, is_newer, parse_version
+
+
+def test_versions():
+    assert parse_version("v0.4.0") == (0, 4, 0) == parse_version("0.4")
+    assert parse_version("1.2.3-beta") == (1, 2, 3)
+    assert parse_version("nonsense") == (0,)
+    assert is_newer("v99.0.0") and not is_newer(__version__) and not is_newer("0.0.1")
+    assert is_newer("0.10.0", "0.9.9")
+
+
+class FakeClient:
+    def __init__(self, status, payload=None, headers=None):
+        self.resp = NS(status_code=status, headers=headers or {}, json=lambda: payload,
+                       raise_for_status=lambda: None)
+
+    def get(self, url):
+        assert url == updater.API_LATEST
+        return self.resp
+
+
+def test_check_latest():
+    rel = updater.check_latest(FakeClient(200, {"tag_name": "v99.1.0", "name": "Big one", "body": "notes",
+                                                "html_url": "https://github.com/x", "published_at": "2027-01-02T00:00:00Z",
+                                                "zipball_url": "https://api.github.com/repos/x/zipball/v99.1.0"}))
+    assert rel.version == "99.1.0" and rel.newer and rel.published == "2027-01-02"
+    assert updater.check_latest(FakeClient(404)) is None
+    with pytest.raises(updater.UpdateError, match="rate limit"):
+        updater.check_latest(FakeClient(403, headers={"x-ratelimit-remaining": "0"}))
+
+
+def _zip(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr("comfuzio-leonida-abc123/" + name, data)
+    return buf.getvalue()
+
+
+def test_apply_zip_backs_up_and_skips_venv(tmp_path):
+    app, bak = tmp_path / "app", tmp_path / "bak"
+    (app / ".venv").mkdir(parents=True)
+    (app / "app.py").write_text("old")
+    (app / "same.py").write_text("same")
+    (app / "local_only.txt").write_text("mine")
+    changed = updater.apply_zip(_zip({"app.py": b"new", "same.py": b"same", "pkg/new.py": b"x",
+                                      ".venv/evil.py": b"no"}), app, bak, lambda m: None)
+    assert sorted(changed) == ["app.py", "pkg/new.py"]
+    assert (app / "app.py").read_text() == "new" and (bak / "app.py").read_text() == "old"
+    assert not (app / ".venv" / "evil.py").exists() and (app / "local_only.txt").exists()
+
+
+def test_apply_zip_rejects_path_escape(tmp_path):
+    with pytest.raises(updater.UpdateError, match="Unsafe"):
+        updater.apply_zip(_zip({"../../escape.py": b"x"}), tmp_path / "app", tmp_path / "bak", lambda m: None)
+    assert not (tmp_path / "escape.py").exists()
+
+
+def test_download_only_from_github():
+    with pytest.raises(updater.UpdateError, match="Refusing"):
+        updater.download_zip("https://evil.example/x.zip")
+    with pytest.raises(updater.UpdateError, match="Refusing"):
+        updater.download_zip("http://github.com/x.zip")
+
+
+def _git(cwd, *args):
+    subprocess.run([updater._git(), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                   cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def clone(tmp_path):
+    origin, work, clone = tmp_path / "origin.git", tmp_path / "work", tmp_path / "clone"
+    _git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", str(origin), str(work))
+    (work / "app.py").write_text("v1")
+    _git(work, "add", ".")
+    _git(work, "commit", "-m", "v1")
+    _git(work, "push", "origin", "HEAD:main")
+    _git(tmp_path, "clone", str(origin), str(clone))
+    (work / "app.py").write_text("v2")
+    _git(work, "commit", "-am", "v2")
+    _git(work, "tag", "v9.0.0")
+    _git(work, "push", "origin", "HEAD:main", "--tags")
+    return clone
+
+
+def test_git_update_fast_forwards_to_tag(clone):
+    assert updater.install_kind(clone) == "git" and updater.git_blocker(clone) is None
+    updater.apply_git("v9.0.0", clone, lambda m: None)
+    assert (clone / "app.py").read_text() == "v2"
+
+
+def test_git_update_refuses_local_changes(clone):
+    (clone / "app.py").write_text("my edit")
+    assert "uncommitted" in updater.git_blocker(clone)
+    with pytest.raises(updater.UpdateError):
+        updater.apply_git("v9.0.0", clone, lambda m: None)
+    assert (clone / "app.py").read_text() == "my edit"
+
+
+def test_run_plan_files_install(tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "app.py").write_text("old")
+    monkeypatch.setattr(updater, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(updater, "download_zip", lambda url: _zip({"app.py": b"new"}))
+    monkeypatch.setattr(updater, "_wait_for_exit", lambda pid: True)
+    logs = []
+    updater.run_plan({"tag": "v9.0.0", "version": "9.0.0", "zip_url": "https://api.github.com/z", "kind": "files",
+                      "app_dir": str(app), "python": "python", "parent_pid": 0, "from_version": "0.4.0"},
+                     logs.append)
+    assert (app / "app.py").read_text() == "new" and logs[-1] == "Update finished."
+    assert (tmp_path / "data" / "update-backup" / "0.4.0" / "app.py").read_text() == "old"
