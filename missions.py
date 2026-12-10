@@ -27,6 +27,7 @@ class Target:
     guide_urls: list[str] = field(default_factory=list)
     status: str = "pending"
     note: str = ""
+    character: str = ""  # playable character this step needs ("" = any)
     guide: Guide | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

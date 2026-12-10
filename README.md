@@ -4,6 +4,16 @@
 
 > ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
 
+## Screenshots
+
+![Leonida working through an achievement queue: the minimap route and compass pin are tracked on the video](docs/screenshots/main.png)
+
+| AI providers and models | Behaviour | Footage lab | About |
+|---|---|---|---|
+| ![AI tab](docs/screenshots/ai-providers.png) | ![Behaviour tab](docs/screenshots/behaviour.png) | ![Lab tab](docs/screenshots/lab.png) | ![About box](docs/screenshots/about.png) |
+
+The video in these screenshots is a generated demo frame (no game footage is included). Regenerate them with `.venv\Scripts\python docs\make_screenshots.py`.
+
 The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
 
 - A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
@@ -36,9 +46,11 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
-| `profiles.py` | Platform profiles (PlayStation / PC): window titles, button legend, map button, autodrive sequence |
+| `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
+| `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
+| `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
 | `guide_sources.py` | The guide sites Leonida reads (IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
 | `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
@@ -117,7 +129,8 @@ Tests (no game, capture card or API calls needed):
   - **DualShock 4** for Sony's PS Remote Play app (the default; it ignores Xbox pads).
   - **Xbox 360** for third-party clients such as Asobi (via Steam) or chiaki-ng, and for the PC game.
   - Use **Test input → START → Press once**: if the pause menu opens, input works. All Remote Play apps use Sony's Remote Play service, so keep more than one working option.
-- **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It sets the window titles, the button legend Claude is given, and the default control sequences.
+- **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It selects the video/input path, the viewer window titles and the controller-button legend the AI is given.
+- **Game** selects the game-specific parts: the game's window title (PC), the map button, the autodrive sequence, and what the AI is told about the HUD. The built-in profile is GTA VI. Other games need their own calibrated profile in `profiles.py` before Leonida can make navigation assumptions about them.
 - **Capture device: Elgato 4K X** reads the card directly. You don't need a viewer app and no overlay can get in the way. Only one program can use the card at a time, so **close Elgato Studio** first. The app shows the picture itself.
 - **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the PC game. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
 
@@ -151,13 +164,25 @@ Claude is the default and the most tested brain. You can switch to another provi
 | **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.2-astra, plus older 6.x/5.x | Can also search for guides |
 | **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
 | **Hetzner Inference** (EU, prices in €) | Inference Token from Hetzner Console / `HETZNER_INFERENCE_TOKEN` | GLM 5.3 Flash (only one with vision), GLM 5.3, Kolibri 1 | The text-only models can plan achievements but cannot drive |
-| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | e.g. a local Ollama / LM Studio server at `http://localhost:11434/v1` |
+| **Local model: Ollama** | none | the vision models you pulled (**Refresh** lists them) | Runs on this computer: no fees, nothing leaves the PC. Ollama's native API with structured outputs, at `http://localhost:11434` |
+| **Local model: LM Studio** | none | the models loaded in LM Studio | Same, through LM Studio's server at `http://localhost:1234/v1` |
+| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | Any other server or gateway, also on another machine (e.g. `http://192.168.1.5:8000/v1`) |
 
 - Each model in the dropdown shows its price per 1M tokens (input / output) and a tier label, so you can trade cost for quality. Prices are from each provider's pricing page as of December 2026; the log and the Spend tile use them for estimates.
 - **Refresh** lists every model your key can use; models not in Leonida's price list show "price unknown".
 - **Effort** maps to each provider's own setting: OpenAI `reasoning.effort`, Gemini `thinking_level`, Hetzner `reasoning_effort`.
 - Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
+- **Local models**: start Ollama or LM Studio, load a *vision* model (e.g. a Qwen-VL, Gemma or Llama vision variant), pick it after **Refresh**, and press **Vision check**. Leonida sends a small random test image (shape, colour, background) and only passes the model if it reads it correctly and answers in Leonida's JSON format, so a model that cannot see is caught before it drives. Local servers are accepted only on this computer (localhost / 127.0.0.1); use *Other OpenAI-compatible API* for a server elsewhere. Small local models are slower and less accurate than the cloud ones: compare them in the [footage lab](#footage-lab-lab-tab-test-and-compare-models-without-the-console) first.
 - Cheaper models misread the screen more often. Try a new model with Dry run on first.
+
+## Behaviour (Behaviour tab)
+
+Everything here is optional and off until you tick it, and Leonida does not assume your game has these mechanics: the AI acts only on what the screen shows.
+
+- **Greet NPCs politely**: when a pedestrian is close and the game shows a greet / talk prompt, the AI may greet them once with the button you choose, then carries on. It never insults, pushes or attacks anyone.
+- **De-escalate conflicts** (on by default): never start or join a fight or draw a weapon. If an NPC turns hostile or police appear, it calmly walks or drives away and resumes when it is calm.
+- **Care: sleep, eat, gym**: each has a tick box, the instruction the AI gets for the detour (edit it to match your game), and a timer. *when shown* means only when the game visibly shows the need (a meter or icon, a message, or the character's animation); a number of minutes also triggers it on a schedule. A detour pauses the current guide step and resumes it afterwards with its notes, without ticking anything off. The same detour won't repeat within 10 minutes.
+- **Characters**: list the playable characters and the button sequence that switches to each, e.g. `Jason = DPAD_DOWN:0.6, DPAD_LEFT; Lucia = DPAD_DOWN:0.6, DPAD_RIGHT` (same format as Autodrive; check your game's controls). Set who you're *playing as*. With **Auto-switch**, a planned achievement step that names a character (the planner takes this from the guide) switches to them before starting. Without a sequence for that character, Leonida asks you in the log to switch yourself.
 
 ## Achievements, the queue and reports (Mission tab)
 

@@ -22,7 +22,8 @@ import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QSlider,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout,
+    QScrollArea, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -35,7 +36,8 @@ from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devi
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
 from claude_brain import estimate_cost, system_rules
 from controller import BUTTONS
-from profiles import DEFAULT_PROFILE, PROFILES, parse_combo
+from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, game_profile, parse_combo,
+                      platform_profile, window_titles_for)
 from controller import Controller, PadState
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
 from guide_sources import SOURCES
@@ -44,6 +46,7 @@ import lab as labmod
 import updater
 from about import AboutDialog
 from version import AUTHOR, __version__
+from behaviours import BehaviourConfig
 from footage import FootageRecorder, Label, Recording, list_recordings, split_list
 from missions import MissionQueue, Target
 from progress import ProgressStore
@@ -69,6 +72,7 @@ class Bridge(QObject):
     lab_progress = Signal(str)
     lab_done = Signal(object, str)
     update_checked = Signal(object, str, bool)  # release or None, error, manual
+    vision_checked = Signal(bool, str, object, str)  # ok, message, models, model checked
     update_staged = Signal(object, str, str)  # release, staged folder, error
     plan_progress = Signal(str)
     queue_changed = Signal()
@@ -147,7 +151,8 @@ class MainWindow(QMainWindow):
                   context=Qt.ShortcutContext.ApplicationShortcut)
         self._log("Dry run is ON by default: the agent watches and plans but sends no controller input.")
         prov = self._prov()
-        if prov != "custom" and secrets_store.load_key(prov) is None and not secrets_store.env_key_present(prov):
+        if (prov != "custom" and not PROVIDERS[prov].local and secrets_store.load_key(prov) is None
+                and not secrets_store.env_key_present(prov)):
             self.tabs.setCurrentWidget(self.claude_tab)
             self._log(f"WARNING: No {PROVIDERS[prov].name} key yet - paste it in the AI tab "
                       "(Claude is the default; OpenAI, Gemini, Hetzner or any OpenAI-compatible server also work).")
@@ -314,9 +319,14 @@ class MainWindow(QMainWindow):
         sf = _form()
         setup.setLayout(sf)
         self.platform = QComboBox()
-        for prof in PROFILES.values():
+        for prof in PLATFORM_PROFILES.values():
             self.platform.addItem(prof.name, prof.key)
-        self.platform.setCurrentIndex(max(0, self.platform.findData(self.settings.value("platform", DEFAULT_PROFILE))))
+        self.platform.setCurrentIndex(max(0, self.platform.findData(self.settings.value("platform", DEFAULT_PLATFORM))))
+        self.game = QComboBox()
+        for g in GAME_PROFILES.values():
+            self.game.addItem(g.name, g.key)
+        self.game.setCurrentIndex(max(0, self.game.findData(self.settings.value("game", DEFAULT_GAME))))
+        self.game.setToolTip("Game-specific window matches, map/autodrive controls and HUD notes for the AI")
         self.source = QComboBox()
         self.source.addItem("Viewer / game window", "window")
         for name in list_capture_devices():
@@ -326,8 +336,8 @@ class MainWindow(QMainWindow):
         self.source_hint = QLabel()
         self.source_hint.setObjectName("hint")
         self.source_hint.setWordWrap(True)
-        prof = self._profile()
-        self.windows = QLineEdit(self.settings.value("windows", ", ".join(prof.window_titles)))
+        plat, game = self._profile(), self._game()
+        self.windows = QLineEdit(self.settings.value("windows", ", ".join(window_titles_for(plat.key, game.key))))
         self.windows.setToolTip("Comma-separated window-title substrings, tried in order")
         self.video_area = QLineEdit(self.settings.value("video_area", "auto"))
         self.video_area.setToolTip("Game video inside the capture window: 'auto' or x0, y0, x1, y1 "
@@ -335,6 +345,7 @@ class MainWindow(QMainWindow):
         self.roi = QLineEdit(self.settings.value("roi_v2", ", ".join(str(v) for v in MinimapConfig().roi)))
         self.roi.setToolTip("Minimap box as fractions of the video area: x0, y0, x1, y1")
         sf.addRow("Platform", self.platform)
+        sf.addRow("Game", self.game)
         sf.addRow("Video source", self.source)
         sf.addRow("", self.source_hint)
         sf.addRow("Window title", self.windows)
@@ -347,8 +358,8 @@ class MainWindow(QMainWindow):
         controls.setLayout(cf)
         self.open_map_btn = QComboBox()
         self.open_map_btn.addItems(sorted(BUTTONS))
-        self.open_map_btn.setCurrentText(self.settings.value("open_map", prof.open_map))
-        self.combo = QLineEdit(self.settings.value("autodrive_combo", prof.autodrive_combo))
+        self.open_map_btn.setCurrentText(self.settings.value("open_map", game.open_map))
+        self.combo = QLineEdit(self.settings.value("autodrive_combo", game.autodrive_combo))
         self.combo.setToolTip("Buttons in order, comma-separated; ':seconds' = hold time. "
                               "Example: DPAD_DOWN:1.2, START, B:1.2")
         combo_hint = QLabel("Autodrive = the game's own drive-to-destination. Format: BUTTON or BUTTON:hold "
@@ -358,7 +369,7 @@ class MainWindow(QMainWindow):
         self.pad_kind = QComboBox()
         self.pad_kind.addItem("DualShock 4  ·  Sony PS Remote Play", "ds4")
         self.pad_kind.addItem("Xbox 360  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
-        saved_pad = self.settings.value("pad_type", prof.pad_type)
+        saved_pad = self.settings.value("pad_type", plat.pad_type)
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
         self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. Sony's Remote Play app only "
                                  "accepts PlayStation controllers; Asobi (via Steam) and chiaki-ng accept "
@@ -388,6 +399,84 @@ class MainWindow(QMainWindow):
         self.test_combo_btn.clicked.connect(self._test_combo)
         tabs.addTab(controls, "Controls")
 
+        # ---- Behaviour: polite interactions, de-escalation, character care, character switching
+        beh = QWidget()
+        beh.setObjectName("behaviourPage")
+        beh.setStyleSheet("#behaviourPage { background: transparent; }")
+        bf = _form()
+        beh.setLayout(bf)
+        bcfg = BehaviourConfig.from_json(self.settings.value("behaviour", ""))
+        self.bh_polite = QCheckBox("Greet NPCs politely")
+        self.bh_polite.setToolTip("When a pedestrian is close and the game shows a greet / talk prompt, the AI may "
+                                  "greet them once with this button, then carry on. It never insults or attacks.")
+        self.bh_polite.setChecked(bcfg.polite)
+        self.bh_greet = QComboBox()
+        self.bh_greet.addItems(sorted(BUTTONS))
+        self.bh_greet.setCurrentText(bcfg.greet_button)
+        self.bh_greet.setToolTip("The button your game uses to greet / talk to a pedestrian")
+        greet_row = QHBoxLayout()
+        greet_row.addWidget(self.bh_polite, 1)
+        greet_row.addWidget(QLabel("with"))
+        greet_row.addWidget(self.bh_greet)
+        self.bh_defuse = QCheckBox("De-escalate conflicts (never fight)")
+        self.bh_defuse.setToolTip("Never start or join a fight or draw a weapon; if an NPC turns hostile or police "
+                                  "appear, calmly walk or drive away and resume once it is calm.")
+        self.bh_defuse.setChecked(bcfg.defuse)
+        bf.addRow("NPCs", greet_row)
+        bf.addRow("", self.bh_defuse)
+        self.bh_care: dict[str, tuple[QCheckBox, QLineEdit, QDoubleSpinBox]] = {}
+        for key, rule in bcfg.care.items():
+            on = QCheckBox(rule.label)
+            on.setChecked(rule.enabled)
+            text = QLineEdit(rule.objective)
+            text.setToolTip("What the AI is asked to do on this detour - edit it to match your game")
+            text.setCursorPosition(0)
+            every = QDoubleSpinBox()
+            every.setRange(0, 600)
+            every.setDecimals(0)
+            every.setSingleStep(15)
+            every.setSuffix(" min")
+            every.setSpecialValueText("when shown")
+            every.setValue(rule.every_min)
+            every.setToolTip("'when shown' = only when the game visibly shows the need (meter, message, "
+                             "animation). A number = also every N minutes of play.")
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(on, 1)
+            row.addWidget(every)
+            bf.addRow("Care" if key == "sleep" else "", row)
+            bf.addRow("", text)
+            self.bh_care[key] = (on, text, every)
+        self.bh_chars = QLineEdit(BehaviourConfig.format_characters(bcfg.characters))
+        self.bh_chars.setPlaceholderText("Name = switch buttons; ...  e.g.  Jason = DPAD_DOWN:0.6, DPAD_LEFT; "
+                                         "Lucia = DPAD_DOWN:0.6, DPAD_RIGHT")
+        self.bh_chars.setToolTip("Playable characters and the button sequence that switches to each one "
+                                 "(same format as Autodrive). Check your game's controls.")
+        self.bh_current = QComboBox()
+        self.bh_current.setEditable(True)
+        self.bh_current.setToolTip("Who you are playing as right now")
+        self.bh_switch = QCheckBox("Auto-switch")
+        self.bh_switch.setToolTip("Switch automatically when a guide step needs another character")
+        self.bh_switch.setChecked(bcfg.auto_switch)
+        cur_row = QHBoxLayout()
+        cur_row.addWidget(QLabel("Playing as"))
+        cur_row.addWidget(self.bh_current, 1)
+        cur_row.addWidget(self.bh_switch)
+        bf.addRow("Characters", self.bh_chars)
+        bf.addRow("", cur_row)
+        bh_hint = QLabel("All optional. The AI acts only on what the screen shows; a detour pauses the current "
+                         "guide step and resumes it afterwards. 'when shown' = only when the game shows the need.")
+        bh_hint.setObjectName("hint")
+        bh_hint.setWordWrap(True)
+        bf.addRow("", bh_hint)
+        self._fill_characters(bcfg.current_character)
+        scroll = self.behaviour_tab = QScrollArea()  # taller than the other tabs: scroll instead of growing
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(beh)
+        scroll.viewport().setAutoFillBackground(False)
+        tabs.addTab(scroll, "Behaviour")
+
         ai = self.claude_tab = QWidget()
         af = _form()
         ai.setLayout(af)
@@ -408,8 +497,12 @@ class MainWindow(QMainWindow):
         model_row.setSpacing(8)
         model_row.addWidget(self.model, 1)
         model_row.addWidget(self.models_btn)
-        self.base_url = QLineEdit(self.settings.value("custom_base_url", ""))
-        self.base_url.setPlaceholderText("http://localhost:11434/v1  (any OpenAI-compatible server)")
+        self.vision_btn = _button("Vision check", "", 36)
+        self.vision_btn.setToolTip("Send a small random test image to the local model and check that it sees it "
+                                   "and answers in Leonida's JSON format (nothing leaves this computer)")
+        model_row.addWidget(self.vision_btn)
+        self.base_url = QLineEdit()
+        self._url_prov: str | None = None  # provider whose address the Server URL field holds
         self.effort = QComboBox()
         self.effort.addItems(EFFORTS)
         self.effort.setCurrentText(self.settings.value("effort", "low"))
@@ -451,6 +544,7 @@ class MainWindow(QMainWindow):
         af.addRow("API key", key_row)
         af.addRow("", key_btns)
         af.addRow("", self.get_key)
+        self._key_row, self._key_btns = key_row, key_btns
         af.addRow("Server URL", self.base_url)
         af.addRow("Model", model_row)
         af.addRow("Effort", self.effort)
@@ -631,6 +725,8 @@ class MainWindow(QMainWindow):
         self.bridge.key_test.connect(self.on_key_tested)
         self.bridge.models_done.connect(self.on_models_done)
         self.models_btn.clicked.connect(self.on_refresh_models)
+        self.vision_btn.clicked.connect(self.on_vision_check)
+        self.bridge.vision_checked.connect(self.on_vision_checked)
         self.provider.currentIndexChanged.connect(self._on_provider_changed)
         self.model.currentIndexChanged.connect(
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
@@ -642,6 +738,8 @@ class MainWindow(QMainWindow):
         self.dry_run.toggled.connect(self._update_mode_pill)
         self._update_mode_pill()
         self.platform.currentIndexChanged.connect(self._on_platform_changed)
+        self.game.currentIndexChanged.connect(self._on_game_changed)
+        self.bh_chars.editingFinished.connect(lambda: self._fill_characters())
         self.source.currentIndexChanged.connect(self._on_source_changed)
         self._on_source_changed(restart=False)
         for field in (self.windows, self.video_area):
@@ -692,12 +790,21 @@ class MainWindow(QMainWindow):
             if not m.vision:
                 self.model.setItemData(self.model.count() - 1, "Text only: can plan achievements but cannot "
                                        "see the screen, so it cannot drive", Qt.ItemDataRole.ToolTipRole)
+        unknown = "local · free" if info.local else "price unknown"
+
+        def add_plain(mid: str) -> None:  # editable boxes show the item text, so keep it to the id
+            if self.model.isEditable():
+                self.model.addItem(mid, mid)
+                self.model.setItemData(self.model.count() - 1, unknown, Qt.ItemDataRole.ToolTipRole)
+            else:
+                self.model.addItem(f"{mid}   ·   {unknown}", mid)
+
         for mid in extra or []:
             if mid not in known:
-                self.model.addItem(f"{mid}   ·   price unknown", mid)
+                add_plain(mid)
         idx = self.model.findData(want)
         if idx < 0 and want and not self.model.isEditable():  # e.g. a model chosen after Refresh earlier
-            self.model.addItem(f"{want}   ·   price unknown", want)
+            add_plain(want)
             idx = self.model.count() - 1
         if idx >= 0:
             self.model.setCurrentIndex(idx)
@@ -714,8 +821,15 @@ class MainWindow(QMainWindow):
             self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
             self.model.lineEdit().setPlaceholderText("model name, or press Refresh")
         self._fill_models()
+        self._load_base_url(info)
         self.base_url.setEnabled(info.custom_url)
         self._ai_form.setRowVisible(self.base_url, info.custom_url)
+        for row in (self._key_row, self.get_key):  # local models need no key
+            self._ai_form.setRowVisible(row, not info.local)
+        for b in (self.key_test_btn, self.key_remove_btn):  # the status line stays: it shows check results
+            b.setVisible(not info.local)
+        self._ai_form.setRowVisible(self.effort, not info.local)
+        self.vision_btn.setVisible(info.local)
         link = (f'<a style="color:{ui.ACCENT}; text-decoration:none" href="{info.keys_url}">Get a key ↗</a>  ·  '
                 if info.keys_url else "")
         extra = "" if info.can_search else ("<br>Guide search needs a Claude or OpenAI key; with only this "
@@ -723,12 +837,48 @@ class MainWindow(QMainWindow):
         self.get_key.setText(f"{link}kept in {KEY_STORE_NAME}{extra}")
         self._refresh_key_status()
 
+    def _load_base_url(self, info) -> None:
+        """Server URL per provider (Ollama, LM Studio and custom servers each keep their own)."""
+        if self._url_prov is not None and PROVIDERS[self._url_prov].custom_url:
+            self.settings.setValue(f"base_url/{self._url_prov}", self.base_url.text().strip())
+        self._url_prov = info.key
+        legacy = self.settings.value("custom_base_url", "") if info.key == "custom" else ""
+        self.base_url.setText(self.settings.value(f"base_url/{info.key}", "") or legacy or (info.base_url or ""))
+        self.base_url.setPlaceholderText(info.base_url or "http://localhost:8000/v1  (any OpenAI-compatible server)")
+
+    def on_vision_check(self) -> None:
+        prov = self._prov()
+        url, model = self.base_url.text().strip(), self._model_id()
+        self.vision_btn.setEnabled(False)
+        self.key_status.setText("Checking: listing models, then sending a random test image…")
+        self._log(f"{PROVIDERS[prov].name}: vision check" + (f" of {model}" if model else "") + "…")
+
+        def work() -> None:
+            from local_ai import verify_local_vision
+            self.bridge.vision_checked.emit(*verify_local_vision(url, model, prov))
+
+        threading.Thread(target=work, name="VisionCheck", daemon=True).start()
+
+    @Slot(bool, str, object, str)
+    def on_vision_checked(self, ok: bool, msg: str, models, selected: str) -> None:
+        self.vision_btn.setEnabled(True)
+        if models:
+            self.settings.setValue(f"model/{self._prov()}", selected)
+            self._fill_models(list(models))
+        self.key_status.setText(("✓ " if ok else "✗ ") + msg)
+        self.key_status.setStyleSheet(f"color: {ui.SUCCESS if ok else ui.DANGER};")
+        self._log(f"Vision check: {msg}" if ok else f"WARNING: vision check failed - {msg}")
+
     def _refresh_key_status(self) -> None:
         prov = self._prov()
         info = PROVIDERS[prov]
         stored = secrets_store.load_key(prov)
         hint = f"Paste your {info.name.split(' (')[0]} key" + (f" ({info.key_prefix}…)" if info.key_prefix else "")
-        if stored:
+        if info.local:
+            self.key_status.setText("Runs on this computer: no key, no fees. Start the server, load a vision "
+                                    "model, then press Vision check.")
+            self.key_status.setStyleSheet(f"color: {ui.MUTED};")
+        elif stored:
             self.key_edit.setPlaceholderText(f"Saved {secrets_store.mask(stored)} · paste to replace")
             self.key_status.setText("✓ Key saved")
             self.key_status.setStyleSheet(f"color: {ui.SUCCESS};")
@@ -891,10 +1041,12 @@ class MainWindow(QMainWindow):
                 if client is None:
                     continue
                 model = self._model_id() if self._prov() == "claude" else "claude-sonnet-5-5"
-                return (lambda q: find_guides(client, q, model=model, pricing=estimate_cost)), "Claude"
+                game = self._game().search_name
+                return (lambda q: find_guides(client, q, game=game, model=model, pricing=estimate_cost)), "Claude"
             import openai
             client = openai.OpenAI(api_key=secrets_store.resolve_key("openai"), max_retries=1, timeout=120.0)
-            return (lambda q: find_guides_openai(client, q)), "OpenAI"
+            game = self._game().search_name
+            return (lambda q: find_guides_openai(client, q, game=game)), "OpenAI"
         return None, ""
 
     def _make_brain(self, rules: str | None = None):
@@ -903,7 +1055,7 @@ class MainWindow(QMainWindow):
         info = PROVIDERS[prov]
         key = secrets_store.resolve_key(prov)
         # Claude may also use an `ant auth login` profile; a local OpenAI-compatible server may need no key.
-        if key is None and prov not in ("claude", "custom"):
+        if key is None and prov not in ("claude", "custom") and not info.local:
             QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.")
             self.tabs.setCurrentWidget(self.claude_tab)
             self.key_edit.setFocus()
@@ -975,12 +1127,14 @@ class MainWindow(QMainWindow):
         if llm is None:
             return
         guides = [self.guide] if self.guide is not None else []
+        game_name = self._game().search_name
         fetch_client = self._claude_client()
         self._busy(True)
         self.queue_status.setText("Planning… (" + (f"searching guides with {via}, " if searcher else "")
                                   + f"building steps with {llm.model})")
         threading.Thread(target=lambda: self.bridge.plan_done.emit(plan_achievement(
-            llm, request, searcher=searcher, guides=guides, fetch_client=fetch_client, pricing=estimate_cost,
+            llm, request, searcher=searcher, game=game_name, guides=guides, fetch_client=fetch_client,
+            pricing=estimate_cost,
             progress=self.bridge.plan_progress.emit)), name="Planner", daemon=True).start()
 
     @Slot(object)
@@ -1432,8 +1586,35 @@ class MainWindow(QMainWindow):
         text = self.video_area.text().strip().lower()
         return None if text in ("", "auto") else self._parse_rect(text, "Video area")
 
+    def _fill_characters(self, current: str | None = None) -> None:
+        names = [c.name for c in BehaviourConfig.parse_characters(self.bh_chars.text())]
+        keep = current if current is not None else self.bh_current.currentText()
+        self.bh_current.blockSignals(True)
+        self.bh_current.clear()
+        self.bh_current.addItems(names)
+        self.bh_current.setCurrentText(keep)
+        self.bh_current.blockSignals(False)
+
+    def _behaviour(self) -> BehaviourConfig:
+        """The Behaviour tab as a config (also what is saved)."""
+        cfg = BehaviourConfig(polite=self.bh_polite.isChecked(), greet_button=self.bh_greet.currentText(),
+                              defuse=self.bh_defuse.isChecked(),
+                              characters=BehaviourConfig.parse_characters(self.bh_chars.text()),
+                              current_character=self.bh_current.currentText().strip(),
+                              auto_switch=self.bh_switch.isChecked())
+        for key, (on, text, every) in self.bh_care.items():
+            rule = cfg.care[key]
+            rule.enabled, rule.every_min = on.isChecked(), every.value()
+            rule.objective = text.text().strip() or rule.objective
+        return cfg
+
     def _profile(self):
-        return PROFILES.get(self.platform.currentData(), PROFILES[DEFAULT_PROFILE])
+        """The selected platform profile (how video and input travel)."""
+        return platform_profile(self.platform.currentData())
+
+    def _game(self):
+        """The selected game profile (window, controls and HUD notes)."""
+        return game_profile(self.game.currentData())
 
     def _source(self) -> str:
         return self.source.currentData() or "window"
@@ -1443,13 +1624,19 @@ class MainWindow(QMainWindow):
 
     def _on_platform_changed(self) -> None:
         prof = self._profile()
-        self.windows.setText(", ".join(prof.window_titles))
-        self.open_map_btn.setCurrentText(prof.open_map)
-        self.combo.setText(prof.autodrive_combo)
+        self.windows.setText(", ".join(window_titles_for(prof.key, self._game().key)))
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(prof.pad_type)))
-        if prof.key == "pc":
+        if prof.captures_game_window:
             self.source.setCurrentIndex(0)  # PC: capture the game window itself
         self._log(f"Platform: {prof.name}. {prof.note}")
+        self._on_source_changed()
+
+    def _on_game_changed(self) -> None:
+        game = self._game()
+        self.windows.setText(", ".join(window_titles_for(self._profile().key, game.key)))
+        self.open_map_btn.setCurrentText(game.open_map)
+        self.combo.setText(game.autodrive_combo)
+        self._log(f"Game: {game.name}.")
         self._on_source_changed()
 
     def _on_source_changed(self, restart: bool = True) -> None:
@@ -1620,7 +1807,19 @@ class MainWindow(QMainWindow):
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=MinimapConfig(roi=roi))
-        rules = system_rules(prof.button_legend, open_map, self.combo.text().strip())
+        game = self._game()
+        bcfg = self._behaviour()
+        for ch in bcfg.characters:
+            if ch.switch_combo:
+                try:
+                    parse_combo(ch.switch_combo)
+                except ValueError as exc:
+                    QMessageBox.warning(self, "Characters", f"Switch sequence for {ch.name}: {exc}")
+                    self.tabs.setCurrentWidget(self.behaviour_tab)
+                    return
+        rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
+                             game_name=game.name, game_context=game.prompt_context,
+                             behaviour=bcfg.prompt_section())
         prov = self._prov()
         info = PROVIDERS[prov]
         m = info.model(self._model_id())
@@ -1664,14 +1863,19 @@ class MainWindow(QMainWindow):
                 self.footage = FootageRecorder({
                     "provider": prov, "model": brain.model, "effort": brain.effort, "rules": rules,
                     "objective": self.queue.title if use_queue and self.queue.title else objective,
-                    "platform": prof.key, "pad_type": self._pad_type(), "dry_run": pad.dry_run,
+                    "platform": prof.key, "game": game.key, "pad_type": self._pad_type(), "dry_run": pad.dry_run,
                     "minimap_roi": list(roi), "video_area": list(video_area) if video_area else None})
                 self._log(f"Recording footage for the Lab -> {self.footage.folder}")
             except OSError as exc:
                 self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
-                           guide_loader=self._load_guides, footage=self.footage)
+                           guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg)
+        self._live_behaviour = bcfg
+        on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
+            ["de-escalate"] if bcfg.defuse else [])
+        if on:
+            self._log("Behaviour: " + ", ".join(on))
         if self.guide is None and not use_queue:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
@@ -1709,6 +1913,10 @@ class MainWindow(QMainWindow):
     def on_agent_stopped(self) -> None:
         self._release()
         self.agent = None
+        live = getattr(self, "_live_behaviour", None)
+        if live is not None and live.current_character:  # switches made during the run
+            self.bh_current.setCurrentText(live.current_character)
+            self._live_behaviour = None
         if self.recorder is not None:
             try:
                 self._last_report = self.recorder.write(self.store)
@@ -1767,13 +1975,13 @@ class MainWindow(QMainWindow):
     def _save_settings(self) -> None:
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
                      ("windows", self.windows.text()), ("provider", self._prov()),
-                     (f"model/{self._prov()}", self._model_id()), ("custom_base_url", self.base_url.text()),
+                     (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
                      ("roi_v2", self.roi.text()),
-                     ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
+                     ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
-                     ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked())):
+                     ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
     def closeEvent(self, event) -> None:

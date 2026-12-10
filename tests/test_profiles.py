@@ -1,0 +1,43 @@
+"""Platform/game profile separation (from PR #4) on top of the per-OS defaults."""
+
+import sys
+
+from capture import DEFAULT_WINDOW_TITLES
+from claude_brain import system_rules
+from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, game_profile,
+                      platform_profile, window_titles_for)
+
+
+def test_default_pair_uses_the_console_viewer_windows():
+    assert (DEFAULT_PLATFORM, DEFAULT_GAME) == ("playstation", "gta_vi")
+    assert window_titles_for(DEFAULT_PLATFORM, DEFAULT_GAME) == PLATFORM_PROFILES["playstation"].viewer_window_titles
+    assert PLATFORM_PROFILES["playstation"].viewer_window_titles == DEFAULT_WINDOW_TITLES  # per OS
+
+
+def test_pc_window_matches_come_from_the_selected_game():
+    assert window_titles_for("pc", "gta_vi") == GAME_PROFILES["gta_vi"].window_titles
+
+
+def test_console_windows_do_not_depend_on_the_game():
+    assert window_titles_for("playstation", "gta_vi") == window_titles_for("playstation", "missing-game")
+
+
+def test_unknown_keys_fall_back_to_defaults():
+    assert platform_profile("missing").key == DEFAULT_PLATFORM and platform_profile(None).key == DEFAULT_PLATFORM
+    assert game_profile("missing").key == DEFAULT_GAME
+    assert window_titles_for("missing", "gta_vi") == PLATFORM_PROFILES[DEFAULT_PLATFORM].viewer_window_titles
+
+
+def test_per_os_controller_default():
+    pad = PLATFORM_PROFILES["playstation"].pad_type
+    assert pad == ("ds4" if sys.platform == "win32" else "xbox")  # PS Remote Play vs chiaki-ng
+    assert PLATFORM_PROFILES["pc"].pad_type == "xbox"
+
+
+def test_game_reaches_the_ai_prompt():
+    game = GAME_PROFILES["gta_vi"]
+    rules = system_rules(PLATFORM_PROFILES["pc"].button_legend, game.open_map, game.autodrive_combo,
+                         game_name=game.name, game_context=game.prompt_context)
+    assert "playing Grand Theft Auto VI" in rules and "minimap" in rules and "BACK=View" in rules
+    assert game.search_name == "GTA VI"
+    assert "open-world driving/action game" in system_rules("legend", "BACK", "B")  # old 3-argument call

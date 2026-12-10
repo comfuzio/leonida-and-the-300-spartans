@@ -40,6 +40,7 @@ Action = Literal["follow_gps", "sprint", "autodrive", "open_map", "map_cursor", 
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
+Need = Literal["tired", "hungry", "low_fitness"]
 
 
 class Decision(BaseModel):
@@ -63,11 +64,15 @@ class Decision(BaseModel):
                                                 "ones that are not the current target. Empty list if none.")
     trophies_seen: list[str] = Field(description="Trophy/achievement names shown as unlocked in this frame. "
                                                  "Empty list if none.")
+    needs_seen: list[Need] = Field(description="Character needs the game VISIBLY shows right now (status meter, "
+                                               "message, animation): tired, hungry, low_fitness. Empty list if "
+                                               "none or unsure - never guess.")
 
 
 SYSTEM_RULES_TEMPLATE = """\
-You are the high-level strategist for an autonomous agent playing a single-player open-world \
-driving/action game through a virtual controller. {legend}
+You are the high-level strategist for an autonomous agent playing {game_name}, a single-player \
+open-world game, through a virtual controller. {legend}
+{game_context}
 
 A fast local reflex loop handles moment-to-moment control. Your actions:
 - follow_gps: steers along the GPS route line on the minimap, falling back to the waypoint pin on the \
@@ -123,8 +128,12 @@ frame, even when it is not the current target (things picked up by chance count 
 """
 
 
-def system_rules(button_legend: str, open_map: str, autodrive_combo: str) -> str:
-    return SYSTEM_RULES_TEMPLATE.format(legend=button_legend, open_map=open_map, autodrive=autodrive_combo)
+def system_rules(button_legend: str, open_map: str, autodrive_combo: str,
+                 game_name: str = "an open-world driving/action game", game_context: str = "",
+                 behaviour: str = "") -> str:
+    rules = SYSTEM_RULES_TEMPLATE.format(legend=button_legend, open_map=open_map, autodrive=autodrive_combo,
+                                         game_name=game_name, game_context=game_context)
+    return rules + ("\n\n" + behaviour if behaviour else "")
 
 
 @dataclass
@@ -165,6 +174,7 @@ def clamp_decision(d: Decision) -> Decision:
     d.zoom = min(1.0, max(-1.0, d.zoom))
     d.pickups_seen = d.pickups_seen[:10]
     d.trophies_seen = d.trophies_seen[:5]
+    d.needs_seen = list(dict.fromkeys(d.needs_seen))[:3]
     return d
 
 
