@@ -2021,8 +2021,24 @@ def self_test() -> dict[str, str]:
     for mod in ("anthropic", "openai", "google.genai", "httpx2", "pydantic", "cv2", "numpy", "lxml.etree", "bs4",
                 "mss", *plat, "cv2_enumerate_cameras", "capture", "lab", "footage", "updater"):
         check(mod, lambda m=mod: getattr(importlib.import_module(m), "__version__", ""))
-    check("vgamepad (ViGEmClient.dll)" if sys.platform == "win32" else "vgamepad (uinput backend)",
-          lambda: importlib.import_module("vgamepad") and "")
+    if sys.platform == "win32":
+        def vigem() -> str:
+            # The build must bundle and load ViGEmClient.dll; whether the ViGEmBus driver is installed
+            # is this PC's business (importing vgamepad connects to it), so it is reported, not required.
+            import ctypes
+            import importlib.util
+            spec = importlib.util.find_spec("vgamepad")
+            base = Path(next(iter(spec.submodule_search_locations)))
+            arch = "x64" if sys.maxsize > 2**32 else "x86"
+            ctypes.WinDLL(str(base / "win" / "vigem" / "client" / arch / "ViGEmClient.dll"))
+            try:
+                importlib.import_module("vgamepad")
+                return "driver connected"
+            except Exception as exc:  # noqa: BLE001
+                return "ViGEmBus driver not installed" if "BUS_NOT_FOUND" in str(exc) else f"driver: {exc}"
+        check("vgamepad (ViGEmClient.dll)", vigem)
+    else:
+        check("vgamepad (uinput backend)", lambda: importlib.import_module("vgamepad") and "")
     check("keyring backend", lambda: type(__import__("keyring").get_keyring()).__name__)
     check("guide parser", lambda: len(__import__("ign_scraper").parse_guide(
         "<article><h2>X</h2><p>" + "text " * 60 + "</p></article>", "https://www.ign.com/x").sections))
