@@ -61,7 +61,15 @@ class Callbacks:
     queue_changed: Callable[[], None] = lambda: None
 
 
-NOT_HERE_CONFIRMATIONS = 2  # consecutive "not_here" reports before a target is given up
+NOT_HERE_CONFIRMATIONS = 2
+
+_PROVIDER_LABELS = {"claude": "Claude", "openai": "OpenAI", "gemini": "Gemini", "hetzner": "Hetzner",
+                    "ollama": "Ollama", "lmstudio": "LM Studio", "custom": "AI"}
+
+
+def provider_label(brain) -> str:
+    """Log label for whoever answers: [Claude], [OpenAI], [Ollama]... (idea from PR #7)."""
+    return _PROVIDER_LABELS.get(getattr(brain, "provider", "claude"), "AI")  # consecutive "not_here" reports before a target is given up
 
 
 class Agent:
@@ -556,13 +564,15 @@ class Agent:
         except Exception as exc:
             self.cb.log(f"Planner crashed: {exc!r}")
             return
-        cost = f"${res.call_cost_usd:.4f} ({res.in_tokens} in / {res.out_tokens} out, {res.latency_s:.1f}s)"
+        cur = getattr(self.brain, "currency", "$")
+        cost = f"{cur}{res.call_cost_usd:.4f} ({res.in_tokens} in / {res.out_tokens} out, {res.latency_s:.1f}s)"
+        who = provider_label(self.brain)
         if res.decision is None:
-            self.cb.log(f"[Claude] no decision - {res.error}  {cost}")
+            self.cb.log(f"[{who}] no decision - {res.error}  {cost}")
             return
         d = res.decision
         if self._paused.is_set() or self._stop.is_set():
-            self.cb.log(f"[Claude] decision '{d.action}' discarded (paused).")
+            self.cb.log(f"[{who}] decision '{d.action}' discarded (paused).")
             return
         self.decision = d
         if d.action in ("follow_gps", "sprint") and self.action != d.action:
@@ -575,7 +585,7 @@ class Agent:
         self.history.append(f"{d.action}: {d.progress_note}")
         self.history[:] = self.history[-12:]
         served = f" via {res.served_by}" if res.served_by and res.served_by != self.brain.model else ""
-        self.cb.log(f"[Claude{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
+        self.cb.log(f"[{who}{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
                     + "\n"
