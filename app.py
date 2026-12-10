@@ -15,24 +15,33 @@ from pathlib import Path
 import threading
 import time
 
+import anthropic
 import cv2
 import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMainWindow, QMessageBox, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 import secrets_store
 import ui
+from achievement_planner import PlanResult, plan_achievement
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, GlobalHotkey, list_capture_devices, make_capture
-from claude_brain import DEFAULT_MODEL, EFFORTS, MODELS, ClaudeBrain, system_rules, verify_credentials
+from claude_brain import (DEFAULT_MODEL, EFFORTS, MODELS, ClaudeBrain, estimate_cost, system_rules,
+                          verify_credentials)
 from controller import BUTTONS
 from profiles import DEFAULT_PROFILE, PROFILES, parse_combo
 from controller import Controller, PadState
-from ign_scraper import Guide, GuideError, fetch_guide
+from guide_finder import GuideHit, fetch_many, find_guides
+from guide_sources import SOURCES
+from ign_scraper import Guide, GuideError, combine_guides, fetch_guide
+from missions import MissionQueue, Target
+from progress import ProgressStore
+from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
 
 log = logging.getLogger("leonida")
@@ -49,6 +58,9 @@ class Bridge(QObject):
     guide_done = Signal(object, str)
     key_test = Signal(bool, str)
     hotkey = Signal()
+    plan_done = Signal(object)
+    plan_progress = Signal(str)
+    queue_changed = Signal()
 
 
 class QtLogHandler(logging.Handler):
@@ -91,6 +103,11 @@ class MainWindow(QMainWindow):
         self.controller: Controller | None = None  # created at START, per the dry-run box
         self.agent: Agent | None = None
         self.guide: Guide | None = None
+        self.store = ProgressStore()
+        self.queue = MissionQueue.from_json(self.settings.value("queue", "") or "{}")
+        self.recorder: SessionRecorder | None = None
+        self._fetch_client: anthropic.Anthropic | None = None
+        self._last_report = None
         self._last_preview = 0.0
         self._state = "idle"
 
@@ -220,17 +237,55 @@ class MainWindow(QMainWindow):
         self.objective.setPlaceholderText("What should the agent achieve?")
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
-        self.fetch_btn = _button("Fetch guide", "", 36)
+        self.fetch_btn = _button("Fetch", "", 36)
+        self.find_btn = _button("Find guides", "", 36)
+        self.find_btn.setToolTip("Search " + ", ".join(s.name for s in SOURCES[:8]) + " and more for the "
+                                 "objective, and load the best matches (one Claude call + a few web searches).")
         url_row = QHBoxLayout()
         url_row.setSpacing(8)
         url_row.addWidget(self.url, 1)
         url_row.addWidget(self.fetch_btn)
+        url_row.addWidget(self.find_btn)
         self.guide_status = QLabel("No guide loaded")
         self.guide_status.setObjectName("hint")
         self.guide_status.setWordWrap(True)
+        self.achievement = QLineEdit(self.settings.value("achievement", ""))
+        self.achievement.setPlaceholderText("Get me this achievement… e.g. a trophy name or 'all Letter Scraps'")
+        self.plan_btn = _button("Plan it", "", 36)
+        self.plan_btn.setToolTip("Finds guides for it, reads them and fills the queue with one step per "
+                                 "item/step. Items in your records are skipped automatically.")
+        ach_row = QHBoxLayout()
+        ach_row.setSpacing(8)
+        ach_row.addWidget(self.achievement, 1)
+        ach_row.addWidget(self.plan_btn)
+        self.queue_list = QListWidget()
+        self.queue_list.setMinimumHeight(96)
+        self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.queue_list.setToolTip("Targets the agent works through in order. ✓ collected · ↷ already had it "
+                                   "· ✗ not found · ▶ current")
+        self.q_add_btn = _button("+ Add", "", 30)
+        self.q_add_btn.setToolTip("Add the Objective above (and the loaded guide) to the queue")
+        self.q_have_btn = _button("Have it", "", 30)
+        self.q_have_btn.setToolTip("Mark the selected targets as already collected (saved to your records)")
+        self.q_reset_btn = _button("Retry", "", 30)
+        self.q_reset_btn.setToolTip("Set the selected targets back to pending")
+        self.q_remove_btn = _button("Remove", "", 30)
+        self.q_clear_btn = _button("Clear", "", 30)
+        q_row = QHBoxLayout()
+        q_row.setSpacing(6)
+        for b in (self.q_add_btn, self.q_have_btn, self.q_reset_btn, self.q_remove_btn, self.q_clear_btn):
+            b.setStyleSheet("padding: 4px 6px;")
+            q_row.addWidget(b)
+        self.queue_status = QLabel()
+        self.queue_status.setObjectName("hint")
+        self.queue_status.setWordWrap(True)
+        mf.addRow("Achievement", ach_row)
         mf.addRow("Objective", self.objective)
         mf.addRow("Guide", url_row)
         mf.addRow("", self.guide_status)
+        mf.addRow("Queue", self.queue_list)
+        mf.addRow("", q_row)
+        mf.addRow("", self.queue_status)
         tabs.addTab(mission, "Mission")
 
         setup = QWidget()
@@ -387,7 +442,15 @@ class MainWindow(QMainWindow):
         log_card.body.addWidget(self.log_view, 1)
         self.logs_btn = _button("Open log folder", "", 32)
         self.logs_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_DIR))))
-        log_card.body.addWidget(self.logs_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self.report_btn = _button("Session report", "", 32)
+        self.report_btn.setToolTip("Open the report of the last session (finds, skips, trophies, cost)")
+        self.progress_btn = _button("Progress report", "", 32)
+        self.progress_btn.setToolTip("All-time list of what is recorded as collected / unlocked")
+        log_btns = QHBoxLayout()
+        log_btns.addStretch(1)
+        for b in (self.report_btn, self.progress_btn, self.logs_btn):
+            log_btns.addWidget(b)
+        log_card.body.addLayout(log_btns)
         rl.addWidget(log_card, 1)
 
         split.addWidget(right)
@@ -397,6 +460,20 @@ class MainWindow(QMainWindow):
 
     def _wire(self) -> None:
         self.fetch_btn.clicked.connect(self.on_fetch)
+        self.find_btn.clicked.connect(self.on_find_guides)
+        self.plan_btn.clicked.connect(self.on_plan)
+        self.achievement.returnPressed.connect(self.on_plan)
+        self.q_add_btn.clicked.connect(self.on_queue_add)
+        self.q_have_btn.clicked.connect(self.on_queue_have)
+        self.q_reset_btn.clicked.connect(self.on_queue_reset)
+        self.q_remove_btn.clicked.connect(self.on_queue_remove)
+        self.q_clear_btn.clicked.connect(self.on_queue_clear)
+        self.report_btn.clicked.connect(self.on_open_report)
+        self.progress_btn.clicked.connect(self.on_progress_report)
+        self.bridge.plan_done.connect(self.on_plan_done)
+        self.bridge.plan_progress.connect(self._log)
+        self.bridge.queue_changed.connect(self._refresh_queue)
+        self._refresh_queue()
         self.key_save_btn.clicked.connect(self.on_key_save)
         self.key_edit.returnPressed.connect(self.on_key_save)
         self.key_test_btn.clicked.connect(self.on_key_test)
@@ -524,10 +601,11 @@ class MainWindow(QMainWindow):
             return
         self.fetch_btn.setEnabled(False)
         self.guide_status.setText("Fetching...")
+        client = self._client(quiet=True)
 
         def work() -> None:
             try:
-                self.bridge.guide_done.emit(fetch_guide(url), "")
+                self.bridge.guide_done.emit(fetch_guide(url, client=client, pricing=estimate_cost), "")
             except GuideError as exc:
                 self.bridge.guide_done.emit(None, str(exc))
             except Exception as exc:
@@ -537,7 +615,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str)
     def on_guide_done(self, guide: Guide | None, err: str) -> None:
-        self.fetch_btn.setEnabled(True)
+        self._busy(False)
         if guide is None:
             self.guide_status.setText(f"Fetch failed: {err}")
             self._log(f"Guide fetch failed: {err}")
@@ -545,6 +623,200 @@ class MainWindow(QMainWindow):
         self.guide = guide
         self.guide_status.setText(f"{guide.title} · {len(guide.sections)} sections · {guide.char_count:,} chars")
         self._log(f"Guide loaded: {guide.title} ({len(guide.sections)} sections)")
+
+    # ------------------------------------------- guides search, plans, queue
+    def _client(self, quiet: bool = False) -> anthropic.Anthropic | None:
+        """Claude client for searches/plans/fetches; ``quiet`` returns None instead of asking."""
+        key = secrets_store.load_key()
+        if key is None and not secrets_store.env_key_present():
+            if quiet:
+                return None
+            QMessageBox.information(self, "Claude API key", "This needs your Claude API key - add it in the "
+                                    "Claude tab first.")
+            self.tabs.setCurrentWidget(self.claude_tab)
+            return None
+        try:
+            return anthropic.Anthropic(api_key=key, max_retries=1, timeout=120.0) if key \
+                else anthropic.Anthropic(max_retries=1, timeout=120.0)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Claude client", f"Could not create the Claude client:\n{exc}")
+            return None
+
+    def _busy(self, busy: bool) -> None:
+        for b in (self.plan_btn, self.find_btn, self.fetch_btn):
+            b.setEnabled(not busy)
+
+    def on_find_guides(self) -> None:
+        objective = self.objective.text().strip()
+        if not objective:
+            self._log("Enter an objective first, then Find guides.")
+            return
+        client = self._client()
+        if client is None:
+            return
+        model = self.model.currentText().strip()
+        self._busy(True)
+        self.guide_status.setText("Searching guide sites…")
+
+        def work() -> None:
+            try:
+                res = find_guides(client, objective, model=model, pricing=estimate_cost)
+                for h in res.hits:
+                    self.bridge.log.emit(f"  found [{h.site}] {h.title}\n    {h.url}")
+                if not res.hits:
+                    self.bridge.guide_done.emit(None, res.note)
+                    return
+                guides, errors = fetch_many(res.hits, limit=2, client=client, pricing=estimate_cost)
+                for e in errors:
+                    self.bridge.log.emit(f"  could not read {e}")
+                self.bridge.log.emit(f"Guide search: {res.searches} search(es), est. ${res.cost_usd:.3f}")
+                g = combine_guides(guides)
+                self.bridge.guide_done.emit(g, "" if g else "found guides but none could be read")
+            except anthropic.APIError as exc:
+                self.bridge.guide_done.emit(None, f"search failed: {exc}")
+            except Exception as exc:  # noqa: BLE001
+                self.bridge.guide_done.emit(None, repr(exc))
+
+        threading.Thread(target=work, name="GuideSearch", daemon=True).start()
+
+    def on_plan(self) -> None:
+        request = self.achievement.text().strip()
+        if not request:
+            self._log("Type the achievement / trophy you want first.")
+            return
+        if self.agent is not None:
+            QMessageBox.information(self, "Plan", "Stop the agent before planning a new achievement.")
+            return
+        unfinished = [t for t in self.queue.targets if not t.finished]
+        if unfinished and QMessageBox.question(
+                self, "Replace queue?", f"The queue still has {len(unfinished)} unfinished target(s).\n\n"
+                "Replace it with the new plan?") != QMessageBox.StandardButton.Yes:
+            return
+        client = self._client()
+        if client is None:
+            return
+        model = self.model.currentText().strip()
+        self._busy(True)
+        self.queue_status.setText("Planning… (searching guides, reading them, building steps)")
+        threading.Thread(target=lambda: self.bridge.plan_done.emit(plan_achievement(
+            client, request, model=model, pricing=estimate_cost, progress=self.bridge.plan_progress.emit)),
+            name="Planner", daemon=True).start()
+
+    @Slot(object)
+    def on_plan_done(self, res: PlanResult) -> None:
+        self._busy(False)
+        if res.error or res.plan is None:
+            self._log(f"Plan failed: {res.error}")
+            self.queue_status.setText(f"Plan failed: {res.error}")
+            return
+        plan = res.plan
+        self.queue = res.queue
+        self._log(f"PLAN '{plan.achievement}': {plan.summary}"
+                  + (f"\n  CAVEATS: {plan.caveats}" if plan.caveats else "")
+                  + ("" if plan.autopilot_suitable else "\n  WARNING: parts of this probably need you to play.")
+                  + "".join(f"\n  {i}. {t.name}" for i, t in enumerate(self.queue.targets, 1)))
+        have = [t.name for t in self.queue.targets if self.store.is_done(t.name)]
+        if have:
+            self._log(f"  {len(have)} of these are already in your records and will be skipped.")
+        if res.guides:
+            g = res.guides[0]
+            self.guide = combine_guides(res.guides)
+            self.url.setText(g.url)
+            self.guide_status.setText(f"{len(res.guides)} guide(s): " + ", ".join(x.source for x in res.guides))
+        if self.queue.targets:
+            self.objective.setText(self.queue.targets[0].objective)
+        self._refresh_queue()
+        self._save_settings()
+
+    def _selected_targets(self) -> list[Target]:
+        rows = sorted({i.row() for i in self.queue_list.selectedIndexes()})
+        return [self.queue.targets[r] for r in rows if r < len(self.queue.targets)]
+
+    def on_queue_add(self) -> None:
+        text = self.objective.text().strip()
+        if not text:
+            return
+        self.queue.add(Target(objective=text, guide_urls=[self.url.text().strip()] if self.url.text().strip() else []))
+        if self.guide is not None:
+            self.queue.targets[-1].guide = self.guide
+        self._refresh_queue()
+
+    def on_queue_have(self) -> None:
+        for t in self._selected_targets():
+            t.status, t.note = "already_collected", "marked by you"
+            self.store.mark(t.name, "already_collected", how="manual", kind=t.kind)
+        self._refresh_queue()
+
+    def on_queue_reset(self) -> None:
+        for t in self._selected_targets():
+            t.status, t.note = "pending", ""
+            rec = self.store.get(t.name)
+            if rec is not None and rec.how == "manual":
+                self.store.remove(t.name)
+        self._refresh_queue()
+
+    def on_queue_remove(self) -> None:
+        for t in self._selected_targets():
+            self.queue.targets.remove(t)
+        self._refresh_queue()
+
+    def on_queue_clear(self) -> None:
+        if self.queue.targets and QMessageBox.question(self, "Clear queue", "Remove every target from the "
+                                                       "queue? (Your collected records are kept.)") \
+                == QMessageBox.StandardButton.Yes:
+            self.queue = MissionQueue()
+            self._refresh_queue()
+
+    @Slot()
+    def _refresh_queue(self) -> None:
+        self.queue_list.clear()
+        for t in self.queue.targets:
+            self.queue_list.addItem(t.label())
+            self.queue_list.item(self.queue_list.count() - 1).setToolTip(t.objective)
+        c = self.queue.counts()
+        rec = self.store.summary()
+        if self.queue.targets:
+            text = (f"{len(self.queue)} targets · {c.get('pending', 0) + c.get('active', 0)} to do · "
+                    f"{c.get('collected', 0)} collected · {c.get('already_collected', 0)} already had · "
+                    f"{c.get('not_found', 0)} not found")
+        else:
+            text = "Empty: Start runs the single objective above. Plan an achievement or Add objective to queue."
+        text += f"\nYour records: {sum(rec.values())} done (" + (", ".join(f"{v} {k}" for k, v in rec.items())
+                                                                 or "none yet") + ")"
+        self.queue_status.setText(text)
+        running = self.agent is not None
+        for b in (self.q_add_btn, self.q_have_btn, self.q_reset_btn, self.q_remove_btn, self.q_clear_btn,
+                  self.plan_btn):
+            b.setEnabled(not running)
+
+    def on_open_report(self) -> None:
+        path = self._last_report
+        if path is None:
+            reports = sorted(REPORTS_DIR.glob("*/report.html")) if REPORTS_DIR.exists() else []
+            path = reports[-1] if reports else None
+        if path is None:
+            self._log("No session report yet - one is written every time the agent stops.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def on_progress_report(self) -> None:
+        self.store.load()
+        path = progress_report(self.store)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _load_guides(self, urls: list[str]) -> Guide | None:
+        """Agent's guide loader (planner worker thread): direct fetch, Claude web_fetch if blocked."""
+        guides, errors = fetch_many([GuideHit(u, u) for u in urls], limit=2, client=self._fetch_client,
+                                    pricing=self._track_cost)
+        for e in errors:
+            self.bridge.log.emit(f"  could not read {e}")
+        return combine_guides(guides)
+
+    def _track_cost(self, model: str, usage) -> float:
+        cost = estimate_cost(model, usage)
+        if self.recorder is not None:
+            self.recorder.cost_usd += cost
+        return cost
 
     @staticmethod
     def _parse_rect(text: str, name: str) -> tuple[float, float, float, float]:
@@ -723,7 +995,10 @@ class MainWindow(QMainWindow):
             self._set_state("running")
             self._log("Resumed.")
             return
+        use_queue = any(not t.finished for t in self.queue.targets)
         objective = self.objective.text().strip()
+        if use_queue:
+            objective = next(t for t in self.queue.targets if not t.finished).objective
         if not objective:
             QMessageBox.warning(self, "Objective", "Enter an objective first.")
             return
@@ -773,12 +1048,24 @@ class MainWindow(QMainWindow):
         pad = self._ensure_controller()
         self.dry_run.setEnabled(False)  # mode is fixed while the agent runs
         cb = Callbacks(frame=self._emit_frame, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
-                       stopped=self.bridge.stopped.emit)
-        self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap)
-        if self.guide is None:
+                       stopped=self.bridge.stopped.emit, queue_changed=self.bridge.queue_changed.emit)
+        self.store.load()
+        self._fetch_client = self._client(quiet=True)
+        self.recorder = SessionRecorder(title=self.queue.title if use_queue and self.queue.title else objective,
+                                        model=brain.model, dry_run=pad.dry_run)
+        if self.guide is not None:
+            self.recorder.add_guide(self.guide.title, self.guide.url)
+        self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
+                           queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
+                           guide_loader=self._load_guides)
+        if self.guide is None and not use_queue:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
-        self._log(f"START: '{objective}' with {brain.model} (effort {brain.effort})")
+        what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
+        self._log(f"START: {what} with {brain.model} (effort {brain.effort})")
+        self._refresh_queue()
         self.agent.start()
+        if self.agent is None:  # nothing left to do: start() already reported stopped
+            return
         self._set_state("running")
         self.start_btn.setText("Resume")
         self.pause_btn.setEnabled(True)
@@ -808,6 +1095,18 @@ class MainWindow(QMainWindow):
     def on_agent_stopped(self) -> None:
         self._release()
         self.agent = None
+        if self.recorder is not None:
+            try:
+                self._last_report = self.recorder.write(self.store)
+                c = self.recorder.counts()
+                self._log(f"Session report: {c.get('collected', 0)} collected, {c.get('already_collected', 0)} "
+                          f"already had, {c.get('incidental', 0)} picked up on the way, {c.get('trophy', 0)} "
+                          f"trophies -> {self._last_report}")
+            except OSError as exc:
+                self._log(f"Could not write the session report: {exc}")
+            self.recorder = None
+        self._refresh_queue()
+        self._save_settings()
         self.dry_run.setEnabled(True)
         self.start_btn.setText("Start")
         self.pause_btn.setEnabled(False)
@@ -853,7 +1152,8 @@ class MainWindow(QMainWindow):
                      ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
-                     ("autodrive_combo", self.combo.text())):
+                     ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
+                     ("queue", self.queue.to_json())):
             self.settings.setValue(k, v)
 
     def closeEvent(self, event) -> None:

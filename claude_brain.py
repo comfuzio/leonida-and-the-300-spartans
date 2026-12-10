@@ -38,6 +38,7 @@ Action = Literal["follow_gps", "sprint", "autodrive", "open_map", "map_cursor", 
                  "unstuck_reverse", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
+TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
 
 
 class Decision(BaseModel):
@@ -52,6 +53,15 @@ class Decision(BaseModel):
     stick_y: float = Field(description="map_cursor only: cursor direction -1 (down) .. 1 (up); else 0.")
     zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
     progress_note: str = Field(description="Short memory for your next turn: progress, landmarks, next step.")
+    target_status: TargetStatus = Field(description="State of the CURRENT target: working (still going), "
+                                                    "collected_now (game just confirmed it), already_collected "
+                                                    "(you are at the spot and the game shows it was taken before), "
+                                                    "not_here (at the guide's exact spot, searched, nothing there).")
+    pickups_seen: list[str] = Field(description="Collectibles an on-screen notification shows as picked up in "
+                                                "this frame, with their number, e.g. 'Letter Scrap #7'. Include "
+                                                "ones that are not the current target. Empty list if none.")
+    trophies_seen: list[str] = Field(description="Trophy/achievement names shown as unlocked in this frame. "
+                                                 "Empty list if none.")
 
 
 SYSTEM_RULES_TEMPLATE = """\
@@ -84,7 +94,19 @@ collect it.
 You are called every few seconds with the latest frame, telemetry and your own previous notes. \
 Choose exactly ONE action. Read on-screen button prompts and use the matching button. Only choose \
 complete when the game visibly confirms the objective (pickup notification, counter increment, \
-mission passed).\
+mission passed).
+
+Targets and progress: the objective may be one step of a longer list. Report target_status every turn:
+- collected_now: the game just confirmed THIS target (toast, counter increment). Also choose complete.
+- already_collected: you reached the guide's spot and the game shows the item was taken before \
+(no item/glow/prompt where the guide puts it, a greyed or ticked map icon, a "collected" label, or a \
+counter that already includes it). The agent records it and moves to the next target - do not search \
+further.
+- not_here: you are at the exact spot the guide describes, have looked around, and there is no item and \
+no sign it was collected. Use sparingly; when unsure keep working.
+- working: anything else.
+Always list in pickups_seen / trophies_seen every pickup or trophy notification you can read in the \
+frame, even when it is not the current target (things picked up by chance count too).\
 """
 
 
@@ -111,6 +133,14 @@ class BrainResult:
     out_tokens: int
     served_by: str
     error: str | None = None
+
+
+def estimate_cost(model: str, u) -> float:
+    """USD estimate for one response's ``usage`` (tokens only; web searches are billed separately)."""
+    p_in, p_out, p_cr = PRICING.get(model, (0.0, 0.0, 0.0))
+    cr = getattr(u, "cache_read_input_tokens", 0) or 0
+    cw = getattr(u, "cache_creation_input_tokens", 0) or 0
+    return (u.input_tokens * p_in + cw * p_in * 1.25 + cr * p_cr + u.output_tokens * p_out) / 1e6
 
 
 def verify_credentials(api_key: str | None) -> tuple[bool, str]:
@@ -151,10 +181,7 @@ class ClaudeBrain:
         self._lock = threading.Lock()
 
     def _cost(self, model: str, u) -> float:
-        p_in, p_out, p_cr = PRICING.get(model, PRICING.get(self.model, (0.0, 0.0, 0.0)))
-        cr = getattr(u, "cache_read_input_tokens", 0) or 0
-        cw = getattr(u, "cache_creation_input_tokens", 0) or 0
-        return (u.input_tokens * p_in + cw * p_in * 1.25 + cr * p_cr + u.output_tokens * p_out) / 1e6
+        return estimate_cost(model if model in PRICING else self.model, u)
 
     def decide(self, jpeg: bytes, objective: str, guide_excerpt: str, telemetry: str,
                history: list[str]) -> BrainResult:

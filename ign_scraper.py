@@ -14,6 +14,8 @@ from urllib.parse import urlparse
 import httpx2 as httpx
 from bs4 import BeautifulSoup
 
+from guide_sources import source_for, source_name
+
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0 Safari/537.36"
@@ -27,7 +29,8 @@ _STOPWORDS = {"the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "wit
 
 
 class GuideError(RuntimeError):
-    pass
+    status: int | None = None  # HTTP status when the site refused
+    empty: bool = False  # page fetched but no readable text (JS-rendered / interstitial)
 
 
 @dataclass
@@ -54,9 +57,64 @@ class Guide:
     def char_count(self) -> int:
         return sum(len(s.text) for s in self.sections)
 
+    @property
+    def source(self) -> str:
+        return source_name(self.url) if self.url else "guide"
+
+
+def combine_guides(guides: list[Guide]) -> Guide | None:
+    """Merge several guides (e.g. IGN + PowerPyx for the same item) into one sectioned guide.
+    Section headings are prefixed with the site so Claude can weigh sources."""
+    guides = [g for g in guides if g is not None]
+    if not guides:
+        return None
+    if len(guides) == 1:
+        return guides[0]
+    sections = [GuideSection(f"[{g.source}] {s.heading}".strip(), list(s.lines))
+                for g in guides for s in g.sections]
+    return Guide(url=guides[0].url, title=" + ".join(f"{g.source}: {g.title}" for g in guides),
+                 sections=sections)
+
 
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
+
+
+_FAQ_HEADING = re.compile(r"^(?:[=\-*#~]{3,}\s*)?(?:\[?[A-Z0-9.]{1,6}\]?\s+)?[A-Z][A-Z0-9 '&:#/().,-]{3,}$")
+
+
+def _parse_plain_text(text: str) -> list[GuideSection]:
+    """GameFAQs-style ``<pre>`` FAQ: headings are ALL-CAPS lines or lines framed by ===/---."""
+    sections: list[GuideSection] = [GuideSection("")]
+    para: list[str] = []
+
+    def flush() -> None:
+        if para:
+            sections[-1].lines.append(_clean(" ".join(para)))
+            para.clear()
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or re.fullmatch(r"[=\-*#~_ ]{3,}", line):
+            flush()
+            continue
+        if len(line) <= 70 and _FAQ_HEADING.match(line) and any(c.isalpha() for c in line):
+            flush()
+            sections.append(GuideSection(_clean(line.strip("=-*#~ "))))
+        else:
+            para.append(line)
+    flush()
+    return [s for s in sections if s.lines]
+
+
+def _densest_block(soup: BeautifulSoup):
+    """Fallback for unknown layouts: the element whose direct <p> children hold the most text."""
+    best, best_len = None, 0
+    for el in soup.find_all(["div", "section", "article", "main"]):
+        n = sum(len(p.get_text(strip=True)) for p in el.find_all("p", recursive=False))
+        if n > best_len:
+            best, best_len = el, n
+    return best if best_len > 200 else None
 
 
 def parse_guide(html: str, url: str = "") -> Guide:
@@ -66,11 +124,27 @@ def parse_guide(html: str, url: str = "") -> Guide:
     if h1:
         title = _clean(h1.get_text())
 
+    src = source_for(url) if url else None
+    if src is not None and src.plain_text:
+        for sel in src.selectors:
+            el = soup.select_one(sel)
+            if el is not None and len(el.get_text(strip=True)) > 200:
+                pre = el.find("pre") or el
+                sections = _parse_plain_text(pre.get_text("\n"))
+                if sections:
+                    return Guide(url=url, title=title, sections=sections)
+
+    selectors = (src.selectors if src else ()) + _CONTENT_SELECTORS
     root = None
-    for sel in _CONTENT_SELECTORS:
-        root = soup.select_one(sel)
-        if root is not None and len(root.get_text(strip=True)) > 200:
-            break
+    for sel in selectors:
+        cand = soup.select_one(sel)
+        if cand is not None and len(cand.get_text(strip=True)) > 200:
+            root = cand
+            if sel != "body":
+                break
+    dense = _densest_block(soup)
+    if root is None or (root.name == "body" and dense is not None):
+        root = dense or root
     if root is None:
         raise GuideError("No readable content found on page")
     for tag in root.find_all(_STRIP_TAGS):
@@ -96,7 +170,87 @@ def parse_guide(html: str, url: str = "") -> Guide:
     return Guide(url=url, title=title, sections=sections)
 
 
-def fetch_guide(url: str, timeout: float = 20.0) -> Guide:
+def parse_text_guide(text: str, url: str = "", title: str = "") -> Guide:
+    """Guide from plain/markdown text (what Claude's web_fetch returns): '#' lines are headings."""
+    if not any(ln.lstrip().startswith("#") for ln in text.splitlines()):
+        sections = _parse_plain_text(text)
+    else:
+        sections = [GuideSection("")]
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("#"):
+                head = _clean(line.lstrip("#"))
+                if head:
+                    sections.append(GuideSection(head))
+                    title = title or head
+                continue
+            if re.match(r"^[-*•]\s+", line):
+                line = "- " + line[2:].strip()
+            elif re.match(r"^\d+[.)]\s+", line):
+                line = "- " + line
+            sections[-1].lines.append(_clean(line))
+        sections = [s for s in sections if s.lines]
+    if not sections:
+        raise GuideError("Fetched page contained no walkthrough text")
+    return Guide(url=url, title=title or url, sections=sections)
+
+
+# Statuses that usually mean "bot protection", where fetching through Claude still works.
+_BLOCKED = {401, 403, 406, 429, 451, 503}
+WEB_FETCH_TOOL = "web_fetch_20260318"
+FETCH_MODEL = "claude-haiku-5-5"  # the page text is input tokens; Haiku keeps a fetch to ~a cent
+
+
+def fetch_guide_via_claude(client, url: str, model: str = FETCH_MODEL, max_content_tokens: int = 40000,
+                           pricing=None) -> tuple[Guide, float]:
+    """Fetch a page with Claude's server-side web_fetch tool (runs on Anthropic's side, so sites that
+    block scripts usually still answer). Returns (guide, estimated USD)."""
+    import anthropic  # local: keeps the scraper importable without the SDK in tests
+
+    tool = {"type": WEB_FETCH_TOOL, "name": "web_fetch", "max_uses": 1, "max_content_tokens": max_content_tokens}
+    messages = [{"role": "user", "content": f"Use the web_fetch tool to fetch {url} . After it returns, "
+                                            "reply with the single word DONE."}]
+    cost = 0.0
+    try:
+        for _ in range(3):  # pause_turn continuations
+            resp = client.messages.create(model=model, max_tokens=1024, messages=messages, tools=[tool])
+            if pricing is not None:
+                cost += pricing(resp.model or model, resp.usage)
+            for block in resp.content:
+                if block.type != "web_fetch_tool_result":
+                    continue
+                result = block.content
+                if getattr(result, "type", "") != "web_fetch_result":
+                    raise GuideError(f"Claude web fetch failed ({getattr(result, 'error_code', 'error')})")
+                doc = result.content
+                src = doc.source
+                if getattr(src, "type", "") != "text":
+                    raise GuideError("Claude web fetch returned a non-text document (PDF?)")
+                return parse_text_guide(src.data, url, doc.title or ""), cost
+            if resp.stop_reason != "pause_turn":
+                break
+            messages = [messages[0], {"role": "assistant", "content": resp.content}]
+    except anthropic.APIError as exc:
+        raise GuideError(f"Claude web fetch error: {exc}") from exc
+    raise GuideError("Claude did not fetch the page")
+
+
+def fetch_guide(url: str, timeout: float = 20.0, client=None, pricing=None) -> Guide:
+    """Fetch and parse a guide. With an Anthropic ``client``, pages that block scripts (HTTP 403 etc.)
+    or that render with JavaScript are fetched through Claude's web_fetch tool instead."""
+    try:
+        return _fetch_direct(url, timeout)
+    except GuideError as exc:
+        status = getattr(exc, "status", None)
+        if client is None or not (status in _BLOCKED or getattr(exc, "empty", False)):
+            raise
+        guide, _ = fetch_guide_via_claude(client, url.strip(), pricing=pricing)
+        return guide
+
+
+def _fetch_direct(url: str, timeout: float = 20.0) -> Guide:
     parsed = urlparse(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise GuideError("Enter a full http(s) URL")
@@ -107,10 +261,16 @@ def fetch_guide(url: str, timeout: float = 20.0) -> Guide:
             resp = client.get(url.strip())
             resp.raise_for_status()
     except httpx.HTTPStatusError as exc:
-        raise GuideError(f"HTTP {exc.response.status_code} fetching guide") from exc
+        err = GuideError(f"HTTP {exc.response.status_code} fetching guide")
+        err.status = exc.response.status_code
+        raise err from exc
     except httpx.HTTPError as exc:
         raise GuideError(f"Network error fetching guide: {exc}") from exc
-    return parse_guide(resp.text, str(resp.url))
+    try:
+        return parse_guide(resp.text, str(resp.url))
+    except GuideError as exc:
+        exc.empty = True  # JS-rendered / interstitial page
+        raise
 
 
 def _keywords(objective: str) -> tuple[set[str], set[str]]:

@@ -36,7 +36,13 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
 | `profiles.py` | Platform profiles (PlayStation / PC): window titles, button legend, map button, autodrive sequence |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
-| `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective |
+| `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
+| `guide_sources.py` | The guide sites Leonida reads (IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
+| `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
+| `achievement_planner.py` | "Get me this achievement": finds guides, reads them, returns an ordered step list for the queue |
+| `missions.py` | The target queue the agent works through |
+| `progress.py` | Your collected/unlocked records (`%LOCALAPPDATA%\Leonida\progress.json`), used to skip what you already have |
+| `reports.py` | Session report (HTML + Markdown + screenshots of each find) and the all-time progress report |
 | `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
 | `app.py` | PySide6 GUI |
 
@@ -53,6 +59,15 @@ python -m venv .venv
 
 ```powershell
 .venv\Scripts\python app.py
+```
+
+Tests (no game, capture card or API calls needed):
+
+```powershell
+.venv\Scripts\python -m pip install -U -r requirements-dev.txt
+```
+```powershell
+.venv\Scripts\python -m pytest -q
 ```
 
 ## Video source (Capture tab)
@@ -85,6 +100,15 @@ The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using
 
 Env `LEONIDA_DRY_RUN=1` forces dry run regardless of the checkbox.
 
+## Achievements, the queue and reports (Mission tab)
+
+- **Get me this achievement**: type a trophy name or a goal ("all Letter Scraps") and press **Plan it**. Leonida searches the guide sites, reads the best two or three guides, and fills the **Queue** with one step per item, in travel order, with location hints. Missable warnings and parts that need you to play are shown in the log. Planning costs one search call plus one planning call (a few cents with Sonnet).
+- **Find guides** searches the same sites for the current Objective and loads the best matches. **Fetch** still takes any URL you paste.
+- **Queue**: Start works through it target by target. With an empty queue, Start runs the single Objective as before. **+ Add** queues the Objective, **Have it** marks targets you already own, **Retry** sets them back to pending.
+- **Items you already have are skipped.** Before each target, Leonida checks your records. At the spot, if the game shows the item was taken before (no item where the guide puts it, a ticked map icon, a counter that already includes it), Claude reports `already_collected` and the agent moves on. If it sees nothing and no sign of collection twice in a row, the target is marked *not found* and skipped.
+- **Picked up by chance**: every pickup or trophy notification Claude reads on screen is recorded, even when it is not the current target. If that item is queued, it is ticked off and skipped later.
+- **Reports**: each time the agent stops, a session report is written to `%LOCALAPPDATA%\Leonida\reports\<time>\report.html`. It lists everything collected, already owned, picked up on the way and unlocked, with screenshots, guides used and Claude cost. **Progress report** opens the all-time list.
+
 ## Tuning
 
 - **Minimap box** is given as frame fractions `x0, y0, x1, y1`. HSV ranges, the steering annulus and the player-arrow centre are in `MinimapConfig`. The compass strip is in `CompassConfig`. PD gains are in `SteeringController`.
@@ -93,7 +117,7 @@ Env `LEONIDA_DRY_RUN=1` forces dry run regardless of the checkbox.
 ## Caveats
 
 - HUD colours, the map button and the autodrive sequence are calibrated from footage. Expect to tune them.
-- Sites can block scrapers. If the guide fetch fails, the agent runs on screen + objective only.
+- Many guide sites (IGN, Fandom, PSNProfiles) answer scripts with HTTP 403. With an API key saved, Leonida then fetches the page through Claude's web_fetch tool on Claude Haiku 5.5 (about a cent per page). If that fails too, the agent runs on screen + objective only.
 - Single-player only. Using automation online may break the game's terms.
 
 ## Contributing
