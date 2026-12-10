@@ -1,60 +1,43 @@
-"""Window capture from the Windows desktop framebuffer + a global F12 hotkey.
+"""Video capture: a viewer/game window or the capture card, plus the global F12 hotkey.
 
-We never open the Elgato UVC device ourselves: Elgato Studio / 4K Capture Utility
-(or the PS Remote Play window) already renders the feed, and we just copy that
-window's client area with ``mss`` at a capped rate.
+Platform specifics live in ``capture_win`` (Win32, Windows Graphics Capture) and ``capture_x11``
+(Linux/X11); this module picks one and holds the shared logic (video-area detection, card reader).
 """
 
 from __future__ import annotations
 
-import ctypes
 import logging
+import sys
 import threading
-from collections.abc import Callable, Iterable
-from ctypes import wintypes
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import cv2
 import mss
 import numpy as np
 
+if sys.platform == "win32":
+    import capture_win as _plat
+else:
+    import capture_x11 as _plat
+
 log = logging.getLogger(__name__)
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-# Per-monitor DPI awareness v2 so window rects are in physical pixels (matches mss).
-try:
-    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-except Exception:  # pragma: no cover
-    pass
-
-DEFAULT_WINDOW_TITLES = ("Elgato Studio", "4K Capture Utility", "PS Remote Play", "Asobi")
+DEFAULT_WINDOW_TITLES = _plat.DEFAULT_WINDOW_TITLES
+KEY_STORE_NAME = _plat.KEY_STORE_NAME
+GlobalHotkey = _plat.GlobalHotkey
 MAX_WIDTH = 1024
 
 
 # --------------------------------------------------------------------- windows
 @dataclass(frozen=True)
 class WindowInfo:
-    hwnd: int
+    hwnd: int  # Win32 HWND or X11 window id
     title: str
 
 
 def list_windows() -> list[WindowInfo]:
-    out: list[WindowInfo] = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def _cb(hwnd, _lparam):
-        if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
-            n = user32.GetWindowTextLengthW(hwnd)
-            if n:
-                buf = ctypes.create_unicode_buffer(n + 1)
-                user32.GetWindowTextW(hwnd, buf, n + 1)
-                out.append(WindowInfo(int(hwnd), buf.value))
-        return True
-
-    user32.EnumWindows(_cb, 0)
-    return out
+    return [WindowInfo(h, t) for h, t in _plat.list_windows()]
 
 
 def find_window(title_substrings: Iterable[str]) -> WindowInfo | None:
@@ -70,19 +53,7 @@ def find_window(title_substrings: Iterable[str]) -> WindowInfo | None:
     return None
 
 
-def client_rect_on_screen(hwnd: int) -> tuple[int, int, int, int] | None:
-    """(left, top, width, height) of the window's client area in screen pixels."""
-    rc = wintypes.RECT()
-    if not user32.GetClientRect(hwnd, ctypes.byref(rc)):
-        return None
-    pt = wintypes.POINT(0, 0)
-    if not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
-        return None
-    w, h = rc.right - rc.left, rc.bottom - rc.top
-    if w <= 0 or h <= 0:
-        return None
-    return pt.x, pt.y, w, h
-
+client_rect_on_screen = _plat.client_rect_on_screen
 
 # --------------------------------------------------------------------- capture
 def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarray:
@@ -144,54 +115,11 @@ def encode_jpeg(frame_bgr: np.ndarray, quality: int = 75) -> bytes:
     return buf.tobytes()
 
 
-try:
-    from windows_capture import WindowsCapture as _WGC
-except Exception:  # pragma: no cover
-    _WGC = None
-
-
-class _WgcStream:
-    """Windows Graphics Capture of one window: works while the window is covered by
-    other windows (not while minimised). Frames arrive on a native thread; we keep
-    only the latest, already resized."""
-
-    def __init__(self, hwnd: int, max_width: int, fps: int = 30) -> None:
-        self._lock = threading.Lock()
-        self._latest: np.ndarray | None = None
-        self.closed = False
-        self.crop: Rect | None = None  # applied at full resolution, before resizing
-        cap = _WGC(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
-                   minimum_update_interval=max(1, 1000 // fps))
-
-        @cap.event
-        def on_frame_arrived(frame, control):  # buffer is only valid inside this callback
-            bgr = cv2.cvtColor(crop_frac(frame.frame_buffer, self.crop), cv2.COLOR_BGRA2BGR)
-            bgr = resize_max_width(bgr, max_width)
-            with self._lock:
-                self._latest = bgr
-
-        @cap.event
-        def on_closed():
-            self.closed = True
-
-        self._control = cap.start_free_threaded()
-
-    def latest(self) -> np.ndarray | None:
-        with self._lock:
-            return self._latest
-
-    def stop(self) -> None:
-        try:
-            self._control.stop()
-        except Exception:
-            pass
-
-
 class WindowCapture:
     """Grabs a target window's pixels without touching the capture device.
 
-    Prefers Windows Graphics Capture (window may be behind other windows); falls back
-    to copying the visible screen area with mss (window must be uncovered).
+    Windows: prefers Windows Graphics Capture (the window may be behind others). Elsewhere, and as
+    the fallback, it copies the visible screen area with mss (the window must be uncovered).
     """
 
     def __init__(self, title_substrings: Iterable[str], max_width: int = MAX_WIDTH,
@@ -207,7 +135,7 @@ class WindowCapture:
         self.crop: Rect | None = crop
         self.crop_detected = crop is not None
         self._detect_failures = 0
-        self._wgc: _WgcStream | None = None
+        self._wgc = None  # background window stream (Windows Graphics Capture), if available
         self._sct = None
 
     @property
@@ -219,16 +147,17 @@ class WindowCapture:
         self.window = find_window(self.title_substrings)
         if self.window is None:
             return False
-        if _WGC is not None:
-            try:
-                self._wgc = _WgcStream(self.window.hwnd, self.max_width)
-                self.crop = self.fixed_crop  # re-detect after the window changed
-                self.crop_detected = self.fixed_crop is not None
-                self._detect_failures = 0
+        self.crop = self.fixed_crop  # re-detect after the window changed
+        self.crop_detected = self.fixed_crop is not None
+        self._detect_failures = 0
+        try:
+            self._wgc = _plat.open_stream(self.window.hwnd, self.max_width, crop_frac, resize_max_width)
+            if self._wgc is not None:
                 self._wgc.crop = self.crop
-                self.backend = "Windows Graphics Capture"
-            except Exception as exc:
-                log.warning("Windows Graphics Capture failed (%s); using screen copy", exc)
+                self.backend = self._wgc.name
+        except Exception as exc:
+            self._wgc = None
+            log.warning("Window stream failed (%s); using screen copy", exc)
         if self._wgc is None:
             self._sct = mss.MSS()
             self.backend = "screen copy (keep the window uncovered)"
@@ -237,11 +166,11 @@ class WindowCapture:
 
     def grab(self) -> np.ndarray | None:
         """Latest BGR frame resized to ``max_width``; None if the window is gone/minimised."""
-        if (self.window is None or not user32.IsWindow(self.window.hwnd)
+        if (self.window is None or not _plat.window_alive(self.window.hwnd)
                 or (self._wgc is not None and self._wgc.closed)):
             if not self._open():
                 return None
-        if user32.IsIconic(self.window.hwnd):
+        if _plat.window_minimised(self.window.hwnd):
             return None
         if self._wgc is not None:
             frame = self._wgc.latest()
@@ -290,11 +219,11 @@ class WindowCapture:
 
 # ------------------------------------------------------------- capture card
 def list_capture_devices() -> list[str]:
-    """Names of video capture devices (Media Foundation). Does not open any device."""
+    """Names of video capture devices (Media Foundation on Windows, V4L2 on Linux). Opens nothing."""
     try:
         from cv2_enumerate_cameras import enumerate_cameras
 
-        return [c.name for c in enumerate_cameras(cv2.CAP_MSMF)]
+        return [c.name for c in enumerate_cameras(_plat.CARD_BACKEND)]
     except Exception as exc:  # pragma: no cover
         log.warning("Could not list capture devices: %s", exc)
         return []
@@ -311,7 +240,7 @@ class CardCapture:
         self.device_name = device_name
         self.max_width = max_width
         self.size = (width, height, fps)
-        self.backend = "capture card (Media Foundation)"
+        self.backend = f"capture card ({_plat.CARD_BACKEND_NAME})"
         self.crop: Rect | None = (0.0, 0.0, 1.0, 1.0)  # the card delivers only the game picture
         self.crop_detected = True
         self.error: str | None = None
@@ -328,14 +257,16 @@ class CardCapture:
     def _open(self) -> bool:
         from cv2_enumerate_cameras import enumerate_cameras
 
-        dev = next((c for c in enumerate_cameras(cv2.CAP_MSMF) if c.name == self.device_name), None)
+        dev = next((c for c in enumerate_cameras(_plat.CARD_BACKEND) if c.name == self.device_name), None)
         if dev is None:
             self.error = f"Capture device '{self.device_name}' not found"
             return False
         w, h, fps = self.size
         for _ in range(5):  # the previous user (preview) may still be releasing it
-            cap = cv2.VideoCapture(dev.index, dev.backend,
-                                   [cv2.CAP_PROP_FRAME_WIDTH, w, cv2.CAP_PROP_FRAME_HEIGHT, h, cv2.CAP_PROP_FPS, fps])
+            params = [cv2.CAP_PROP_FRAME_WIDTH, w, cv2.CAP_PROP_FRAME_HEIGHT, h, cv2.CAP_PROP_FPS, fps]
+            if _plat.CARD_BACKEND == cv2.CAP_V4L2:  # UVC cards need MJPG for 1080p60 over USB
+                params = [cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"), *params]
+            cap = cv2.VideoCapture(dev.index, dev.backend, params)
             if cap.isOpened():
                 ok, _ = cap.read()
                 if ok:
@@ -386,85 +317,3 @@ def make_capture(source: str, window_titles: Iterable[str], crop: Rect | None = 
     if source.startswith(CARD_PREFIX):
         return CardCapture(source[len(CARD_PREFIX):])
     return WindowCapture(window_titles, crop=crop)
-
-
-# ---------------------------------------------------------------------- hotkey
-VK_F12 = 0x7B
-WH_KEYBOARD_LL = 13
-WM_KEYDOWN = 0x0100
-WM_SYSKEYDOWN = 0x0104
-WM_QUIT = 0x0012
-LRESULT = ctypes.c_ssize_t
-
-
-class KBDLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
-                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-
-_HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-user32.SetWindowsHookExW.argtypes = (ctypes.c_int, _HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
-user32.SetWindowsHookExW.restype = wintypes.HHOOK
-user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-user32.CallNextHookEx.restype = LRESULT
-user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
-kernel32.GetModuleHandleW.restype = wintypes.HMODULE
-
-
-class GlobalHotkey:
-    """System-wide key watcher via a low-level keyboard hook.
-
-    RegisterHotKey cannot be used: Windows reserves F12 for the debugger. The hook
-    only observes the key (the event is passed on) and works while the capture or
-    game window has focus.
-    """
-
-    def __init__(self, callback: Callable[[], None], vk: int = VK_F12) -> None:
-        self._callback = callback
-        self._vk = vk
-        self._thread_id = 0
-        self._ready = threading.Event()
-        self._down = False
-        self.registered = False
-        self._proc = _HOOKPROC(self._hook)  # keep a reference: GC would crash the hook
-        self._thread = threading.Thread(target=self._run, name="GlobalHotkey", daemon=True)
-
-    def start(self) -> bool:
-        self._thread.start()
-        self._ready.wait(2.0)
-        return self.registered
-
-    def _hook(self, n_code: int, w_param: int, l_param: int) -> int:
-        if n_code == 0:
-            kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-            if kb.vkCode == self._vk:
-                if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                    if not self._down:  # ignore auto-repeat
-                        self._down = True
-                        try:
-                            self._callback()
-                        except Exception:
-                            log.exception("Hotkey callback failed")
-                else:
-                    self._down = False
-        return user32.CallNextHookEx(None, n_code, w_param, l_param)
-
-    def _run(self) -> None:
-        self._thread_id = kernel32.GetCurrentThreadId()
-        hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
-        self.registered = bool(hook)
-        if not self.registered:
-            log.error("SetWindowsHookExW failed (WinError %d)", ctypes.get_last_error())
-        self._ready.set()
-        if not self.registered:
-            return
-        msg = wintypes.MSG()
-        try:
-            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                pass  # the hook runs inside GetMessageW
-        finally:
-            user32.UnhookWindowsHookEx(hook)
-
-    def stop(self) -> None:
-        if self._thread_id:
-            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)

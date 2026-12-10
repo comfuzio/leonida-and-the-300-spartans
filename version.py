@@ -4,7 +4,7 @@ Bump ``__version__`` and add a CHANGELOG.md entry for every release; tag the rel
 on GitHub so the updater finds it.
 """
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 APP_NAME = "Leonida Autopilot"
 AUTHOR = "comfuzio"
@@ -25,9 +25,18 @@ def platform_tag() -> tuple[str, str]:
 
 
 def asset_name(version: str = __version__, os_name: str | None = None, cpu: str | None = None) -> str:
-    """Release asset file name of a packaged build, e.g. Leonida-0.4.1-windows-x64.zip."""
+    """Release asset file name of a packaged build, e.g. Leonida-0.4.1-windows-x64.zip or
+    Leonida-0.5.0-linux-x64.tar.gz (tar keeps the executable bit, zip does not)."""
     d_os, d_cpu = platform_tag()
-    return f"Leonida-{version}-{os_name or d_os}-{cpu or d_cpu}.zip"
+    os_name = os_name or d_os
+    ext = "zip" if os_name == "windows" else "tar.gz"
+    return f"Leonida-{version}-{os_name}-{cpu or d_cpu}.{ext}"
+
+
+def exe_name() -> str:
+    """File name of the packaged program."""
+    import sys
+    return "Leonida.exe" if sys.platform == "win32" else "Leonida"
 
 
 def parse_version(text: str) -> tuple[int, ...]:

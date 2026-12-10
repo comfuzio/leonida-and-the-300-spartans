@@ -1,0 +1,203 @@
+"""Windows side of capture: window list (Win32), Windows Graphics Capture, global F12 hook."""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import threading
+from collections.abc import Callable
+from ctypes import wintypes
+
+import cv2
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# Per-monitor DPI awareness v2 so window rects are in physical pixels (matches mss).
+try:
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+except Exception:  # pragma: no cover
+    pass
+
+DEFAULT_WINDOW_TITLES = ("Elgato Studio", "4K Capture Utility", "PS Remote Play", "Asobi")
+CARD_BACKEND = cv2.CAP_MSMF
+CARD_BACKEND_NAME = "Media Foundation"
+KEY_STORE_NAME = "Windows Credential Manager"
+
+
+def list_windows() -> list[tuple[int, str]]:
+    """(handle, title) of visible, non-minimised top-level windows."""
+    out: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                out.append((int(hwnd), buf.value))
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return out
+
+
+def client_rect_on_screen(hwnd: int) -> tuple[int, int, int, int] | None:
+    """(left, top, width, height) of the window's client area in screen pixels."""
+    rc = wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rc)):
+        return None
+    pt = wintypes.POINT(0, 0)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+        return None
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    if w <= 0 or h <= 0:
+        return None
+    return pt.x, pt.y, w, h
+
+
+def window_alive(hwnd: int) -> bool:
+    return bool(user32.IsWindow(hwnd))
+
+
+def window_minimised(hwnd: int) -> bool:
+    return bool(user32.IsIconic(hwnd))
+
+
+# ------------------------------------------------------- Windows Graphics Capture
+try:
+    from windows_capture import WindowsCapture as _WGC
+except Exception:  # pragma: no cover
+    _WGC = None
+
+
+class WgcStream:
+    """Windows Graphics Capture of one window: works while the window is covered by
+    other windows (not while minimised). Frames arrive on a native thread; we keep
+    only the latest, already resized."""
+
+    name = "Windows Graphics Capture"
+
+    def __init__(self, hwnd: int, max_width: int, crop_frac, resize_max_width, fps: int = 30) -> None:
+        self._lock = threading.Lock()
+        self._latest: np.ndarray | None = None
+        self.closed = False
+        self.crop = None  # applied at full resolution, before resizing
+        cap = _WGC(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
+                   minimum_update_interval=max(1, 1000 // fps))
+
+        @cap.event
+        def on_frame_arrived(frame, control):  # buffer is only valid inside this callback
+            bgr = cv2.cvtColor(crop_frac(frame.frame_buffer, self.crop), cv2.COLOR_BGRA2BGR)
+            bgr = resize_max_width(bgr, max_width)
+            with self._lock:
+                self._latest = bgr
+
+        @cap.event
+        def on_closed():
+            self.closed = True
+
+        self._control = cap.start_free_threaded()
+
+    def latest(self) -> np.ndarray | None:
+        with self._lock:
+            return self._latest
+
+    def stop(self) -> None:
+        try:
+            self._control.stop()
+        except Exception:
+            pass
+
+
+def open_stream(hwnd: int, max_width: int, crop_frac, resize_max_width):
+    """A background capture stream for the window, or None to fall back to screen copies."""
+    if _WGC is None:
+        return None
+    return WgcStream(hwnd, max_width, crop_frac, resize_max_width)
+
+
+# ---------------------------------------------------------------------- hotkey
+VK_F12 = 0x7B
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+WM_QUIT = 0x0012
+LRESULT = ctypes.c_ssize_t
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+_HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.argtypes = (ctypes.c_int, _HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
+user32.SetWindowsHookExW.restype = wintypes.HHOOK
+user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.CallNextHookEx.restype = LRESULT
+user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+
+class GlobalHotkey:
+    """System-wide key watcher via a low-level keyboard hook.
+
+    RegisterHotKey cannot be used: Windows reserves F12 for the debugger. The hook
+    only observes the key (the event is passed on) and works while the capture or
+    game window has focus.
+    """
+
+    def __init__(self, callback: Callable[[], None], vk: int = VK_F12) -> None:
+        self._callback = callback
+        self._vk = vk
+        self._thread_id = 0
+        self._ready = threading.Event()
+        self._down = False
+        self.registered = False
+        self._proc = _HOOKPROC(self._hook)  # keep a reference: GC would crash the hook
+        self._thread = threading.Thread(target=self._run, name="GlobalHotkey", daemon=True)
+
+    def start(self) -> bool:
+        self._thread.start()
+        self._ready.wait(2.0)
+        return self.registered
+
+    def _hook(self, n_code: int, w_param: int, l_param: int) -> int:
+        if n_code == 0:
+            kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            if kb.vkCode == self._vk:
+                if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                    if not self._down:  # ignore auto-repeat
+                        self._down = True
+                        try:
+                            self._callback()
+                        except Exception:
+                            log.exception("Hotkey callback failed")
+                else:
+                    self._down = False
+        return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+    def _run(self) -> None:
+        self._thread_id = kernel32.GetCurrentThreadId()
+        hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
+        self.registered = bool(hook)
+        if not self.registered:
+            log.error("SetWindowsHookExW failed (WinError %d)", ctypes.get_last_error())
+        self._ready.set()
+        if not self.registered:
+            return
+        msg = wintypes.MSG()
+        try:
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                pass  # the hook runs inside GetMessageW
+        finally:
+            user32.UnhookWindowsHookEx(hook)
+
+    def stop(self) -> None:
+        if self._thread_id:
+            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)

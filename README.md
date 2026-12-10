@@ -4,7 +4,7 @@
 
 > ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
 
-The Windows desktop app has two parts:
+The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
 
 - A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
 - Claude vision, as a slow planner, picks the next high-level action every few seconds. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
@@ -31,6 +31,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 
 | File | Role |
 |---|---|
+| `capture_win.py`, `capture_x11.py` | Platform parts of capture: Win32 + Windows Graphics Capture + F12 hook; X11 window list + pynput F12 |
+| `paths.py` | Per-OS data folder (`%LOCALAPPDATA%\Leonida`, `~/.local/share/Leonida`) |
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
@@ -58,7 +60,32 @@ The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip
 
 - Windows may show a SmartScreen warning because the app is not code-signed yet: choose **More info → Run anyway**.
 - The packaged app updates itself from **About** (see [Updates](#updates)).
-- To build it yourself: `.venv\Scripts\python -m pip install -U -r requirements-dev.txt`, then `.venv\Scripts\python build.py`. The output in `dist\` is self-tested before it is zipped.
+- To build it yourself: `.venv\Scripts\python -m pip install -U -r requirements-dev.txt`, then `.venv\Scripts\python build.py`. The output in `dist\` is self-tested before it is zipped. Official packages for Windows and Linux are built by GitHub Actions (`.github/workflows/build.yml`) and attached to each release automatically.
+
+## Linux
+
+Download `Leonida-<version>-linux-x64.tar.gz` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unpack it (`tar -xzf Leonida-*-linux-x64.tar.gz`) and run `./Leonida/Leonida`. It is built on Ubuntu 22.04, so it runs on that and newer distributions; a normal desktop already has the libraries it uses. On a minimal system, install them (Debian/Ubuntu names): `libgl1 libegl1 libfontconfig1 libdbus-1-3 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libevdev2`.
+
+**Virtual controller (uinput)**: Leonida creates its Xbox / DualShock 4 pad through the kernel's `/dev/uinput`, which needs a one-time setup:
+
+```sh
+sudo modprobe uinput
+echo uinput | sudo tee /etc/modules-load.d/uinput.conf
+echo 'KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-leonida-uinput.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo usermod -aG input "$USER"   # then log out and back in
+```
+
+Check it with `python packaging/linux/uinput_check.py` from a source checkout: it plugs in both pads and reads them back from the kernel. Without uinput access, Leonida stays in dry run and says why.
+
+- **Remote Play**: use [chiaki-ng](https://streetpea.github.io/chiaki-ng/). It accepts the virtual Xbox pad, which is the Linux default for the PlayStation profile.
+- **Video**: the capture card works directly (V4L2). Window capture needs an **X11 session**, or a window running under XWayland on Wayland (e.g. `QT_QPA_PLATFORM=xcb chiaki-ng`): Wayland does not let apps copy other native Wayland windows. The window must be visible (not covered).
+- **F12** works system-wide on X11. On Wayland it works while Leonida has focus; the on-screen button always works.
+- **API keys** are stored in your desktop keyring (GNOME Keyring / KWallet via Secret Service). Without one, set `ANTHROPIC_API_KEY` (or the other providers' variables) instead.
+- **Data** (logs, records, reports, footage) lives in `~/.local/share/Leonida`.
+- **From source**: as below, plus a C compiler and the kernel headers for `evdev` (`sudo apt install gcc python3-dev linux-libc-dev libevdev2`). A Docker image that runs the tests, an X11 capture check and the build is in `packaging/linux/` (`docker build -f packaging/linux/Dockerfile -t leonida-linux . && docker run --rm leonida-linux`).
+
+macOS isn't supported: it has no virtual-gamepad driver like ViGEmBus or uinput.
 
 ## Setup (from source)
 
@@ -66,9 +93,9 @@ The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip
 python -m venv .venv
 ```
 ```powershell
-.venv\Scripts\python -m pip install -U -r requirements.txt
+$env:VGAMEPAD_SKIP_VIGEMBUS_INSTALL = "true"; .venv\Scripts\python -m pip install -U -r requirements.txt
 ```
-- **ViGEmBus driver**: install or upgrade it to the latest release with `winget install --id ViGEm.ViGEmBus` (or `winget upgrade --id ViGEm.ViGEmBus`). The installer that vgamepad offers during `pip install` is an older version (1.17), so prefer winget. Close Leonida first; a reboot may be needed.
+- **ViGEmBus driver** (1.22 or newer): `winget install --id ViGEm.ViGEmBus`, or `winget upgrade --id ViGEm.ViGEmBus` to stay current. The driver comes from winget only, which is why `pip install` is told to leave drivers alone. Close Leonida first; a reboot may be needed.
 - **Claude API key**: create one at https://platform.claude.com/settings/keys. Paste it in the app's **AI** tab and press **Save**. It is stored in Windows Credential Manager, never in the project folder, settings or logs. **Test** checks it with a free call. `ANTHROPIC_API_KEY` also works. To use OpenAI, Gemini, Hetzner or another server instead, see [Choosing the AI](#choosing-the-ai-ai-tab).
 
 ```powershell

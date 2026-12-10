@@ -15,7 +15,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida"
+from paths import DATA_DIR  # noqa: E402 - per-OS data folder
 PROGRESS_FILE = DATA_DIR / "progress.json"
 
 DONE_STATUSES = {"collected", "already_collected", "unlocked"}

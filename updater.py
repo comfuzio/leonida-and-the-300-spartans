@@ -27,11 +27,11 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from version import APP_NAME, REPO, __version__, asset_name, is_newer
+from version import APP_NAME, REPO, __version__, asset_name, exe_name, is_newer
 
 # Packaged build: the folder holding Leonida.exe. Source install: the folder holding this file.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida"
+from paths import DATA_DIR  # noqa: E402 - per-OS data folder
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 _ALLOWED_HOSTS = ("api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
                   "release-assets.githubusercontent.com")
@@ -101,7 +101,7 @@ def install_kind(app_dir: Path = APP_DIR) -> str:
     downloaded source copy."""
     if getattr(sys, "frozen", False):
         return "frozen"
-    has_git = bool(shutil.which("git")) or Path(_GIT_DEFAULT).exists()
+    has_git = bool(shutil.which("git")) or (sys.platform == "win32" and Path(_GIT_DEFAULT).exists())
     return "git" if (app_dir / ".git").exists() and has_git else "files"
 
 
@@ -109,7 +109,7 @@ _GIT_DEFAULT = r"C:\Program Files\Git\cmd\git.exe"
 
 
 def _git() -> str:
-    return shutil.which("git") or _GIT_DEFAULT
+    return shutil.which("git") or (_GIT_DEFAULT if sys.platform == "win32" else "git")
 
 
 def _run(cmd: list[str], cwd: Path, log) -> str:
@@ -210,9 +210,20 @@ def launch_update(release: Release, python: str = sys.executable, app_dir: Path 
     plan_path = DATA_DIR / "update-plan.json"
     plan_path.parent.mkdir(parents=True, exist_ok=True)
     plan_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
-    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    subprocess.Popen([python, str(app_dir / "updater.py"), "--apply", str(plan_path)], cwd=str(app_dir),
-                     creationflags=flags, close_fds=True)
+    _spawn([python, str(app_dir / "updater.py"), "--apply", str(plan_path)], cwd=app_dir)
+
+
+def _spawn(cmd: list[str], cwd: Path | None = None) -> None:
+    """Start a helper that outlives Leonida: its own console on Windows, its own session elsewhere
+    (output goes to the update log there)."""
+    if sys.platform == "win32":
+        subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, close_fds=True,
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    else:
+        (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
+        out = open(DATA_DIR / "logs" / "update-helper.log", "a", encoding="utf-8")  # noqa: SIM115 - child owns it
+        subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, close_fds=True, start_new_session=True,
+                         stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 
 
 # ----------------------------------------------------- packaged (frozen) build
@@ -220,11 +231,11 @@ def launch_update(release: Release, python: str = sys.executable, app_dir: Path 
 
 def stage_build(release: Release, app_dir: Path = APP_DIR, log=lambda m: None, client=None) -> Path:
     """Download and unpack the release's build for this PC next to the data folder.
-    Returns the staged folder (the one holding Leonida.exe). Runs inside the app, before it quits."""
+    Returns the staged folder (the one holding the program). Runs inside the app, before it quits."""
     url = release.build_url()
     if not url:
         raise UpdateError(f"Release {release.version} has no {asset_name(release.version)} download for this PC")
-    if not (app_dir / "_internal").is_dir() or not (app_dir / "Leonida.exe").exists():
+    if not (app_dir / "_internal").is_dir() or not (app_dir / exe_name()).exists():
         raise UpdateError(f"{app_dir} does not look like a Leonida build folder - update it by hand")
     log(f"Downloading {asset_name(release.version)}…")
     data = download_zip(url, client)
@@ -232,17 +243,75 @@ def stage_build(release: Release, app_dir: Path = APP_DIR, log=lambda m: None, c
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     root = staging.resolve()
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        for m in zf.infolist():
-            dest = (root / m.filename).resolve()
-            if root not in dest.parents and dest != root:
-                raise UpdateError(f"Unsafe path in build: {m.filename}")
-        zf.extractall(root)
+    _extract(data, root)
     new = root / "Leonida"
-    if not (new / "Leonida.exe").exists():
-        raise UpdateError("The downloaded build has no Leonida.exe")
+    if not (new / exe_name()).exists():
+        raise UpdateError(f"The downloaded build has no {exe_name()}")
     log(f"Unpacked to {new}")
     return new
+
+
+def _extract(data: bytes, root: Path) -> None:
+    """Unpack a .zip (Windows builds) or .tar.gz (Linux builds, keeps permissions) into ``root``,
+    refusing any entry that would land outside it."""
+    def check(name: str) -> None:
+        dest = (root / name).resolve()
+        if root not in dest.parents and dest != root:
+            raise UpdateError(f"Unsafe path in build: {name}")
+
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for m in zf.infolist():
+                check(m.filename)
+            zf.extractall(root)
+        return
+    import tarfile
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+            for m in tf.getmembers():
+                check(m.name)
+                if m.issym() or m.islnk():
+                    check(str(Path(m.name).parent / m.linkname))
+            tf.extractall(root, filter="tar")
+    except tarfile.TarError as exc:
+        raise UpdateError(f"The downloaded build is not a valid archive: {exc}") from exc
+
+
+def frozen_update_script_sh(app_dir: Path, new_dir: Path, backup_dir: Path, pid: int, log_file: Path,
+                            start_app: bool = True) -> str:
+    """Linux/macOS version of ``frozen_update_script``: same steps, with cp."""
+    import shlex
+    q = shlex.quote
+    exe = q(str(app_dir / exe_name()))
+    start = f"nohup {exe} >/dev/null 2>&1 &" if start_app else ": no restart"
+    return f"""#!/bin/sh
+exec >>{q(str(log_file))} 2>&1
+echo "Leonida update: waiting for Leonida to close..."
+i=0; while [ {pid} -gt 0 ] && kill -0 {pid} 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+install_new() {{
+  rm -rf {q(str(app_dir / '_internal'))} &&
+  cp -a {q(str(new_dir / '_internal'))} {q(str(app_dir / '_internal'))} &&
+  find {q(str(new_dir))} -maxdepth 1 -type f -exec cp -a {{}} {q(str(app_dir))}/ \\;
+}}
+restore_old() {{
+  rm -rf {q(str(app_dir / '_internal'))}
+  cp -a {q(str(backup_dir / '_internal'))} {q(str(app_dir / '_internal'))}
+  find {q(str(backup_dir))} -maxdepth 1 -type f -exec cp -a {{}} {q(str(app_dir))}/ \\;
+}}
+echo "Backing up the current version..."
+rm -rf {q(str(backup_dir))} && mkdir -p {q(str(backup_dir.parent))} && cp -a {q(str(app_dir))} {q(str(backup_dir))}
+if [ $? -ne 0 ]; then
+  echo "Backup failed - nothing was changed."; ok=1
+else
+  echo "Installing the new version..."
+  if install_new; then ok=0; else echo "Install failed - restoring the previous version."; restore_old; ok=1; fi
+fi
+if [ $ok -eq 0 ]; then rm -rf {q(str(new_dir.parent))}; echo "Update finished."
+else command -v notify-send >/dev/null && notify-send "Leonida update" "The update did not complete; the previous version was kept."
+fi
+{start}
+exit $ok
+"""
 
 
 def frozen_update_script(app_dir: Path, new_dir: Path, backup_dir: Path, pid: int, log_file: Path,
@@ -258,7 +327,8 @@ Write-Host 'Leonida update: waiting for Leonida to close...'
 Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 function Copy-Tree($from, $to, $mirror) {{
-    $flags = @('/R:3', '/W:1', '/NFL', '/NDL', '/NJH', '/NP')
+    # /IS /IT: copy even files robocopy thinks are unchanged (same size and time), so nothing is skipped
+    $flags = @('/R:3', '/W:1', '/NFL', '/NDL', '/NJH', '/NP', '/IS', '/IT')
     if ($mirror) {{ $flags += '/MIR' }} else {{ $flags += '/LEV:1' }}
     robocopy $from $to @flags | Out-Host
     return ($LASTEXITCODE -lt 8)
@@ -288,20 +358,35 @@ def launch_frozen_update(release: Release, new_dir: Path, app_dir: Path = APP_DI
     """Write and start the swap script in its own window; the caller must then quit the app."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = DATA_DIR / "update-backup" / __version__
-    script = DATA_DIR / f"update-{release.version}.ps1"
     log_file = DATA_DIR / "logs" / f"update-{stamp}.log"
     log_file.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(frozen_update_script(app_dir, new_dir, backup, os.getpid(), log_file), encoding="utf-8-sig")
-    subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
+    if sys.platform == "win32":
+        script = DATA_DIR / f"update-{release.version}.ps1"
+        script.write_text(frozen_update_script(app_dir, new_dir, backup, os.getpid(), log_file), encoding="utf-8-sig")
+        _spawn(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)])
+    else:
+        script = DATA_DIR / f"update-{release.version}.sh"
+        script.write_text(frozen_update_script_sh(app_dir, new_dir, backup, os.getpid(), log_file), encoding="utf-8")
+        script.chmod(0o755)
+        _spawn(["/bin/sh", str(script)])
     return script
 
 
 # ------------------------------------------------------------------- helper
 def _wait_for_exit(pid: int, timeout: float = 60.0) -> bool:
-    if os.name != "nt":
-        time.sleep(2)
+    if pid <= 0:
         return True
+    if os.name != "nt":
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)  # POSIX: signal 0 only checks that the process exists
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                pass
+            time.sleep(0.25)
+        return False
     import ctypes
     SYNCHRONIZE = 0x00100000
     h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
@@ -317,6 +402,8 @@ def _message(text: str, title: str = f"{APP_NAME} update") -> None:
     if os.name == "nt":
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)
+    elif shutil.which("notify-send"):
+        subprocess.run(["notify-send", title, text], check=False)
 
 
 def run_plan(plan: dict, log) -> None:
@@ -362,8 +449,8 @@ def helper_main(plan_path: str) -> int:
         except OSError:
             pass
     app_dir = Path(plan["app_dir"])
-    subprocess.Popen([plan["python"], str(app_dir / "app.py")], cwd=str(app_dir),
-                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), close_fds=True)
+    subprocess.Popen([plan["python"], str(app_dir / "app.py")], cwd=str(app_dir), close_fds=True,
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), start_new_session=os.name != "nt")
     if ok:
         time.sleep(1.5)  # let the user read "Update finished."
     return 0 if ok else 1

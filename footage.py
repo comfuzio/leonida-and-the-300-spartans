@@ -24,7 +24,9 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-FOOTAGE_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida" / "footage"
+from paths import DATA_DIR
+
+FOOTAGE_DIR = DATA_DIR / "footage"
 
 
 # ------------------------------------------------------------------ recorder

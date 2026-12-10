@@ -2,6 +2,8 @@
 
 import io
 import subprocess
+import sys
+import tarfile
 import zipfile
 from types import SimpleNamespace as NS
 
@@ -80,6 +82,8 @@ def _git(cwd, *args):
 
 @pytest.fixture
 def clone(tmp_path):
+    if not (__import__("shutil").which("git") or sys.platform == "win32"):
+        pytest.skip("git not installed")
     origin, work, clone = tmp_path / "origin.git", tmp_path / "work", tmp_path / "clone"
     _git(tmp_path, "init", "--bare", "-b", "main", str(origin))
     _git(tmp_path, "clone", str(origin), str(work))
@@ -121,8 +125,9 @@ def test_release_assets_and_build_url():
 
 
 def _fake_build(folder, marker: str):
+    from version import exe_name
     (folder / "_internal").mkdir(parents=True)
-    (folder / "Leonida.exe").write_text(f"exe {marker}")
+    (folder / exe_name()).write_text(f"exe {marker}")
     (folder / "_internal" / "core.dll").write_text(f"core {marker}")
     return folder
 
@@ -133,19 +138,19 @@ def test_stage_build(tmp_path, monkeypatch):
     app = _fake_build(tmp_path / "app" / "Leonida", "old")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("Leonida/Leonida.exe", "exe new")
+        zf.writestr("Leonida/" + __import__("version").exe_name(), "exe new")
         zf.writestr("Leonida/_internal/core.dll", "core new")
     monkeypatch.setattr(updater, "download_zip", lambda url, client=None: buf.getvalue())
     rel = updater.Release("9.0.0", "v9.0.0", "", "", "", "", assets={asset_name("9.0.0"): "https://github.com/a"})
     new = updater.stage_build(rel, app)
-    assert (new / "Leonida.exe").read_text() == "exe new"
+    assert (new / __import__("version").exe_name()).read_text() == "exe new"
     with pytest.raises(updater.UpdateError, match="does not look like"):
         updater.stage_build(rel, tmp_path)  # not a build folder: never touched
-    with pytest.raises(updater.UpdateError, match="no Leonida"):
+    with pytest.raises(updater.UpdateError, match="no Leonida|has no"):
         updater.stage_build(updater.Release("9.0.0", "v9.0.0", "", "", "", ""), app)
 
 
-@pytest.mark.skipif(not __import__("shutil").which("powershell.exe"), reason="Windows PowerShell needed")
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell swap script")
 def test_frozen_swap_script_really_runs(tmp_path):
     app = _fake_build(tmp_path / "Leonida", "old")
     (app / "_internal" / "stale.dll").write_text("removed upstream")
@@ -179,3 +184,40 @@ def test_run_plan_files_install(tmp_path, monkeypatch):
                      logs.append)
     assert (app / "app.py").read_text() == "new" and logs[-1] == "Update finished."
     assert (tmp_path / "data" / "update-backup" / "0.4.0" / "app.py").read_text() == "old"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell swap script")
+def test_frozen_swap_script_sh_really_runs(tmp_path):
+    app = _fake_build(tmp_path / "Leonida", "old")
+    (app / "_internal" / "stale.so").write_text("removed upstream")
+    (app / "notes-the-user-kept.txt").write_text("keep me")
+    new = _fake_build(tmp_path / "staging" / "9.0.0" / "Leonida", "new")
+    (new / "Leonida").chmod(0o755)
+    backup, log = tmp_path / "backup", tmp_path / "update.log"
+    script = tmp_path / "u.sh"
+    script.write_text(updater.frozen_update_script_sh(app, new, backup, 0, log, start_app=False))
+    p = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, log.read_text()
+    assert (app / "Leonida").read_text() == "exe new" and (app / "Leonida").stat().st_mode & 0o111
+    assert not (app / "_internal" / "stale.so").exists() and (app / "notes-the-user-kept.txt").exists()
+    assert (backup / "Leonida").read_text() == "exe old" and "Update finished" in log.read_text()
+
+
+def test_extract_tar_keeps_exec_bit_and_blocks_escape(tmp_path):
+    def tgz(entries):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            for name, data, mode in entries:
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), mode
+                tf.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    root = (tmp_path / "x").resolve()
+    root.mkdir()
+    updater._extract(tgz([("Leonida/Leonida", b"bin", 0o755)]), root)
+    assert (root / "Leonida" / "Leonida").read_bytes() == b"bin"
+    if sys.platform != "win32":
+        assert (root / "Leonida" / "Leonida").stat().st_mode & 0o100
+    with pytest.raises(updater.UpdateError, match="Unsafe"):
+        updater._extract(tgz([("../evil", b"x", 0o644)]), root)

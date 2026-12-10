@@ -1,11 +1,12 @@
-"""Build a portable Leonida for this PC's platform (Windows x64 or ARM64) with PyInstaller.
+"""Build a portable Leonida for this machine (Windows or Linux, x64 or ARM64) with PyInstaller.
 
-    .venv\\Scripts\\python -m pip install -U -r requirements-dev.txt
-    .venv\\Scripts\\python build.py            # build + self-test + zip
-    .venv\\Scripts\\python build.py --no-test  # skip the self-test (e.g. on CI without a display)
+    python -m pip install -U -r requirements-dev.txt
+    python build.py            # build + self-test + package
+    python build.py --no-test  # skip the self-test
 
-Output: dist\\Leonida\\Leonida.exe (folder build) and dist\\Leonida-<version>-windows-<arch>.zip, the file
-attached to GitHub releases. The updater looks for that exact asset name.
+Output: dist/Leonida/ (Leonida.exe or Leonida) and dist/Leonida-<version>-<os>-<arch>.zip (Windows) or
+.tar.gz (Linux, keeps the executable bit), the file attached to GitHub releases. The updater looks for
+that exact asset name. Without a display (CI, containers) the self-test uses Qt's offscreen platform.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from version import __version__, asset_name  # noqa: E402
+from version import __version__, asset_name, exe_name  # noqa: E402
 
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
@@ -47,8 +48,7 @@ def pyinstaller() -> Path:
         str(ROOT / "app.py"), "--name", "Leonida", "--windowed", "--onedir", "--noconfirm", "--clean",
         "--distpath", str(DIST), "--workpath", str(BUILD), "--specpath", str(BUILD),
         "--icon", str(ICON),
-        "--collect-all", "vgamepad",  # ViGEmClient.dll
-        "--collect-all", "windows_capture",
+        "--collect-all", "vgamepad",  # ViGEmClient.dll / Linux uinput backend
         "--collect-submodules", "google.genai",
         "--collect-submodules", "keyring.backends",
         "--copy-metadata", "keyring", "--copy-metadata", "anthropic", "--copy-metadata", "openai",
@@ -56,15 +56,23 @@ def pyinstaller() -> Path:
         "--exclude-module", "pytest", "--exclude-module", "tkinter", "--exclude-module", "google.genai.tests",
         "--exclude-module", "PyInstaller",
     ]
+    if sys.platform == "win32":
+        args += ["--collect-all", "windows_capture"]
+    else:  # loaded dynamically at run time
+        args += ["--collect-submodules", "Xlib", "--collect-submodules", "libevdev"]
+        # pynput picks its backend when imported and refuses to import without a display, so name the
+        # X11 backend explicitly instead of collecting submodules.
+        for mod in ("pynput.keyboard._xorg", "pynput.mouse._xorg", "pynput._util.xorg", "pynput._util.xorg_keysyms"):
+            args += ["--hidden-import", mod]
     for qt in ("QtQml", "QtQuick", "QtQuickWidgets", "QtPdf", "QtPdfWidgets", "QtWebEngineCore",
                "QtWebEngineWidgets", "QtWebChannel", "QtMultimedia", "Qt3DCore", "QtCharts", "QtSql", "QtTest"):
         args += ["--exclude-module", f"PySide6.{qt}"]
     for name in ("README.md", "LICENSE", "CHANGELOG.md"):
         args += ["--add-data", f"{ROOT / name}{sep}."]
     PyInstaller.__main__.run(args)
-    exe = DIST / "Leonida" / "Leonida.exe"
+    exe = DIST / "Leonida" / exe_name()
     if not exe.exists():
-        raise SystemExit("Build failed: Leonida.exe not found")
+        raise SystemExit(f"Build failed: {exe_name()} not found")
     return exe
 
 
@@ -76,13 +84,18 @@ PRUNE = (
     "_internal/PySide6/Qt6Quick*.dll", "_internal/PySide6/Qt6Qml*.dll", "_internal/PySide6/Qt6Pdf*.dll",
     "_internal/PySide6/Qt6VirtualKeyboard*.dll", "_internal/PySide6/qml",
     "_internal/PySide6/translations",
+    # Linux wheel layout (PySide6/Qt/lib, PySide6/Qt/qml, ...)
+    "_internal/**/libQt6Quick*.so*", "_internal/**/libQt6Qml*.so*", "_internal/**/libQt6Pdf*.so*",
+    "_internal/**/libQt6VirtualKeyboard*.so*", "_internal/PySide6/Qt/qml", "_internal/PySide6/Qt/translations",
 )
 
 
 def prune(folder: Path) -> int:
     freed = 0
     for pattern in PRUNE:
-        for p in folder.glob(pattern):
+        for p in list(folder.glob(pattern)):
+            if not p.exists():
+                continue
             if p.is_dir():
                 freed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
                 shutil.rmtree(p)
@@ -94,10 +107,14 @@ def prune(folder: Path) -> int:
 
 
 def self_test(exe: Path) -> bool:
-    report = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida" / "logs" / "self-test.json"
+    from paths import LOG_DIR
+    report = LOG_DIR / "self-test.json"
     report.unlink(missing_ok=True)
     print(f"Self-test: {exe} --self-test")
-    code = subprocess.run([str(exe), "--self-test"], timeout=180).returncode
+    env = dict(os.environ)
+    if sys.platform != "win32" and not env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY"):
+        env["QT_QPA_PLATFORM"] = "offscreen"  # headless CI / container
+    code = subprocess.run([str(exe), "--self-test"], timeout=180, env=env).returncode
     if not report.exists():
         print("Self-test wrote no report (the app did not start)")
         return False
@@ -113,17 +130,22 @@ def package() -> Path:
     out = DIST / asset_name()
     out.unlink(missing_ok=True)
     folder = DIST / "Leonida"
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for p in sorted(folder.rglob("*")):
-            if p.is_file():
-                zf.write(p, Path("Leonida") / p.relative_to(folder))
+    if out.suffix == ".zip":
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            for p in sorted(folder.rglob("*")):
+                if p.is_file():
+                    zf.write(p, Path("Leonida") / p.relative_to(folder))
+    else:
+        import tarfile
+        with tarfile.open(out, "w:gz", compresslevel=9) as tf:
+            tf.add(folder, arcname="Leonida")
     print(f"Package: {out} ({out.stat().st_size / 1e6:.1f} MB)")
     return out
 
 
 def main() -> int:
-    if sys.platform != "win32":
-        raise SystemExit("Leonida currently runs on Windows only (ViGEmBus controller + Windows capture).")
+    if sys.platform not in ("win32", "linux"):
+        raise SystemExit("Leonida builds for Windows and Linux only (no virtual gamepad on macOS yet).")
     make_icon()
     shutil.rmtree(DIST / "Leonida", ignore_errors=True)
     exe = pyinstaller()
