@@ -343,10 +343,14 @@ class MainWindow(QMainWindow):
         self.video_area = QLineEdit(self.settings.value("video_area", "auto"))
         self.video_area.setToolTip("Game video inside the capture window: 'auto' or x0, y0, x1, y1 "
                                    "(fractions). The detected value is shown in the log.")
-        self.roi = QLineEdit(self.settings.value("roi_v2", ", ".join(str(v) for v in MinimapConfig().roi)))
+        self.roi = QLineEdit(self._saved_roi(self._game_from_settings()))
         self.roi.setToolTip("Minimap box as fractions of the video area: x0, y0, x1, y1")
         sf.addRow("Platform", self.platform)
         sf.addRow("Game", self.game)
+        self.game_hint = QLabel()
+        self.game_hint.setObjectName("hint")
+        self.game_hint.setWordWrap(True)
+        sf.addRow("", self.game_hint)
         sf.addRow("Video source", self.source)
         sf.addRow("", self.source_hint)
         sf.addRow("Window title", self.windows)
@@ -750,6 +754,8 @@ class MainWindow(QMainWindow):
         self._update_mode_pill()
         self.platform.currentIndexChanged.connect(self._on_platform_changed)
         self.game.currentIndexChanged.connect(self._on_game_changed)
+        self._roi_game = self._game().key
+        self._update_game_hint()
         self.bh_chars.editingFinished.connect(lambda: self._fill_characters())
         self.source.currentIndexChanged.connect(self._on_source_changed)
         self._on_source_changed(restart=False)
@@ -1422,12 +1428,11 @@ class MainWindow(QMainWindow):
         s = rec.samples[max(0, min(i, len(rec.samples) - 1))]
         frame = cv2.imdecode(np.frombuffer(rec.frame_bytes(s), np.uint8), cv2.IMREAD_COLOR)
         if frame is not None and self.tabs.currentWidget() is self.lab_tab:
-            try:
-                tracker = GpsTracker(MinimapConfig(roi=self._parse_roi()))
-            except ValueError:
-                tracker = GpsTracker()
-            # The overlay uses the Capture tab's minimap box, so the box can be tuned on recorded frames.
-            out = draw_overlay(frame, tracker.analyze(frame), CompassTracker().analyze(frame))
+            # The overlay uses the selected game and the Capture tab's minimap box, so both can be tuned on
+            # recorded frames.
+            minimap_cfg, compass_cfg = self._vision()
+            compass = CompassTracker(compass_cfg).analyze(frame) if compass_cfg.enabled else None
+            out = draw_overlay(frame, GpsTracker(minimap_cfg).analyze(frame), compass)
             rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
             h, w = rgb.shape[:2]
             self.video.set_image(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
@@ -1637,6 +1642,33 @@ class MainWindow(QMainWindow):
         """The selected game profile (window, controls and HUD notes)."""
         return game_profile(self.game.currentData())
 
+    def _game_from_settings(self):
+        return game_profile(self.settings.value("game", DEFAULT_GAME))
+
+    def _saved_roi(self, game) -> str:
+        """Minimap box for a game: what you tuned for it, else the profile's default."""
+        saved = self.settings.value(f"roi/{game.key}", "") or (
+            self.settings.value("roi_v2", "") if game.key == DEFAULT_GAME else "")
+        return saved or ", ".join(f"{v:g}" for v in game.minimap_roi)
+
+    def _vision(self):
+        """(MinimapConfig, CompassConfig) for the selected game with the Capture tab's minimap box."""
+        try:
+            roi = self._parse_roi()
+        except ValueError:
+            roi = None
+        return self._game().vision(roi)
+
+    def _update_game_hint(self) -> None:
+        game = self._game()
+        notes = []
+        if not game.calibrated:
+            notes.append("HUD values are estimates: check the overlay, tune the Minimap box")
+        if not game.has_autodrive:
+            notes.append("no autodrive")
+        self.game_hint.setText(" · ".join(notes))
+        self.game_hint.setVisible(bool(notes))
+
     def _source(self) -> str:
         return self.source.currentData() or "window"
 
@@ -1654,10 +1686,19 @@ class MainWindow(QMainWindow):
 
     def _on_game_changed(self) -> None:
         game = self._game()
+        prev = getattr(self, "_roi_game", None)
+        if prev is not None and prev != game.key:  # keep what you tuned for the previous game
+            self.settings.setValue(f"roi/{prev}", self.roi.text())
+        self._roi_game = game.key
+        self.roi.setText(self._saved_roi(game))
+        if self._profile().key not in game.platforms:  # e.g. a PC-only game: capture its own window
+            self.platform.setCurrentIndex(max(0, self.platform.findData(game.platforms[0])))
         self.windows.setText(", ".join(window_titles_for(self._profile().key, game.key)))
         self.open_map_btn.setCurrentText(game.open_map)
         self.combo.setText(game.autodrive_combo)
-        self._log(f"Game: {game.name}.")
+        self._update_game_hint()
+        self._log(f"Game: {game.name}." + ("" if game.calibrated else " (HUD settings are estimates: check the "
+                                                                       "overlay and tune the Minimap box)"))
         self._on_source_changed()
 
     def _on_source_changed(self, restart: bool = True) -> None:
@@ -1668,8 +1709,12 @@ class MainWindow(QMainWindow):
             self.source_hint.setText("Reads the card directly - close Elgato Studio first (only one app can use "
                                      "the card). No viewer overlay can cover the picture.")
         else:
-            self.source_hint.setText("Captures a window even when it is behind others (not minimised). Keep the "
-                                     "mouse out of Elgato Studio - its overlay covers the minimap.")
+            if self._profile().captures_game_window:
+                self.source_hint.setText("Captures the game window, even behind others. Use borderless or "
+                                         "windowed mode.")
+            else:
+                self.source_hint.setText("Captures a window even when it is behind others (not minimised). Keep the "
+                                         "mouse out of Elgato Studio - its overlay covers the minimap.")
         if restart and self.agent is None:
             self._start_preview()
 
@@ -1720,16 +1765,13 @@ class MainWindow(QMainWindow):
             how = "detected" if cap.crop_detected else "not detected - using full window"
             self.capture_pill.set(cap.source_name, "ok")
             self._log(f"Preview: '{cap.source_name}' via {cap.backend}; video area {area} ({how})")
-        try:
-            tracker = GpsTracker(MinimapConfig(roi=self._parse_roi()))
-        except ValueError:
-            tracker = GpsTracker()
-        reading = tracker.analyze(frame)
-        compass = self._compass.analyze(frame)
+        minimap_cfg, compass_cfg = self._vision()
+        reading = GpsTracker(minimap_cfg).analyze(frame)
+        compass = CompassTracker(compass_cfg).analyze(frame)
         self._show_gps(reading.found, reading.error, compass.found, compass.error)
         self.t_action.set("Preview", "press Start to run the agent", ui.INFO)
         self.pad_view.set_state(PadState(), False)
-        self._emit_frame(draw_overlay(frame, reading, compass))
+        self._emit_frame(draw_overlay(frame, reading, compass if compass_cfg.enabled else None))
 
     @staticmethod
     def _side(err: float) -> str:
@@ -1825,10 +1867,12 @@ class MainWindow(QMainWindow):
             return
         prof = self._profile()
         open_map = self.open_map_btn.currentText()
+        game = self._game()
+        minimap_cfg, compass_cfg = game.vision(roi)
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
-                          planner_interval_s=self.interval.value(), minimap=MinimapConfig(roi=roi))
-        game = self._game()
+                          planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
+                          autodrive_available=game.has_autodrive)
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:
@@ -1839,7 +1883,7 @@ class MainWindow(QMainWindow):
                     self.tabs.setCurrentWidget(self.behaviour_tab)
                     return
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
-                             game_name=game.name, game_context=game.prompt_context,
+                             game_name=game.name, game_context=game.ai_context(),
                              behaviour=bcfg.prompt_section())
         prov = self._prov()
         info = PROVIDERS[prov]
@@ -1998,7 +2042,7 @@ class MainWindow(QMainWindow):
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
-                     ("roi_v2", self.roi.text()),
+                     (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),

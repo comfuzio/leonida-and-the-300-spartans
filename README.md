@@ -134,6 +134,22 @@ Tests (no game, capture card or API calls needed):
 - **Capture device: Elgato 4K X** reads the card directly. You don't need a viewer app and no overlay can get in the way. Only one program can use the card at a time, so **close Elgato Studio** first. The app shows the picture itself.
 - **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the PC game. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
 
+## PC games on this computer
+
+Leonida also plays games that run on this PC. Pick **Platform: PC (native game window)** and the **Game**; choosing a PC-only game switches the platform for you. Leonida then captures the game's own window and plugs in a virtual Xbox controller, which the game sees as a normal pad.
+
+| Game | Window | Minimap / route | Map | Autodrive |
+|---|---|---|---|---|
+| **GTA VI** | `Grand Theft Auto VI` | bottom-left, teal waypoint route + top compass pin | BACK | yes |
+| **GTA V** (Enhanced or Legacy) | `Grand Theft Auto V` | radar bottom-left; purple = your waypoint, yellow = mission | START (pause menu opens on the map) | no |
+| **Cyberpunk 2077** | `Cyberpunk 2077` | round minimap top-right; yellow = tracked quest, teal = gig | BACK (check your bindings) | no |
+
+- **Run the game borderless or windowed**: exclusive fullscreen may not be capturable. GTA V supports `-borderless` in its launch options.
+- **Calibrate once**: the GTA V and Cyberpunk HUD values are estimates. Start the preview with Dry run on, look at the overlay box and route on the minimap, and adjust the **Minimap box** in the Capture tab until it frames the minimap. You can also tune it on recorded frames in the Lab. Leonida remembers the box per game.
+- **Cyberpunk**: a custom waypoint's route is white, which the route tracker cannot follow; track a quest or gig instead, or let the AI steer by the screen.
+- Games without autodrive or a compass bar tell the AI so, and an autodrive choice becomes plain GPS following.
+- Single-player only. Never use automation in online modes (GTA Online, etc.).
+
 ## Autodrive and the map (Controls tab)
 
 The agent can use the game's own drive-to-waypoint feature. This is the cheapest way to travel: while the game drives, the agent sends no input and calls Claude only rarely. The planner's travel strategy is:
