@@ -13,6 +13,11 @@ on:
 permissions:
   contents: write  # upload release assets
 
+env:
+  # vgamepad's setup launches its bundled ViGEmBus 1.17 installer and waits for a click, which would
+  # hang CI forever. The app never needs the driver to build or self-test.
+  VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"
+
 jobs:
   build:
     strategy:
