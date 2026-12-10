@@ -1,11 +1,13 @@
 # Builds the packaged app for Windows and Linux, runs the tests and each build's self-test, and
-# attaches the packages to the GitHub release when one is published. Run it by hand
-# (Actions -> Build packages -> Run workflow) to get the packages as downloadable artifacts.
+# attaches the packages to the GitHub release when one is published. Pull requests get the same
+# checks; the packages are kept as downloadable artifacts of the run.
 name: Build packages
 
 on:
   release:
     types: [published]
+  pull_request:  # every PR into main is tested and built on both platforms (nothing is uploaded)
+    branches: [main]
   workflow_dispatch:
 
 permissions:
