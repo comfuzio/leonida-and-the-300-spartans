@@ -11,6 +11,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Linux package** `Leonida-<version>-linux-x64.tar.gz`, built on Ubuntu 22.04 for wide compatibility; the updater updates it too.
 - **CI**: GitHub Actions builds and self-tests the Windows and Linux packages and attaches them to each release.
 - **Platform and game are separate settings** (design from PR #4): Platform picks how video and input travel, and Game picks the window, map/autodrive controls, HUD notes for the AI and the guide-search name. GTA VI is the built-in game.
+- **Local AI models** (design from PR #7): **Ollama** (native API with structured outputs) and **LM Studio** as providers. They need no key, cost nothing and accept loopback addresses only. **Vision check** sends a random test image and passes a model only if it reads it correctly and answers in valid JSON. Local models also work for achievement planning and in the footage lab.
 - F12 also works inside Leonida when the global hotkey is unavailable.
 - Fix: the Windows updater now copies every file, even when robocopy considers it unchanged (same size and time).
 

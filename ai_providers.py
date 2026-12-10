@@ -60,6 +60,7 @@ class ProviderInfo:
     base_url: str | None = None
     can_search: bool = False  # has a web search tool Leonida can use to find guides
     custom_url: bool = False  # user supplies the base URL (OpenAI-compatible servers)
+    local: bool = False  # runs on this computer (Ollama / LM Studio): no key, no fees, loopback only
 
     def model(self, model_id: str) -> ModelInfo | None:
         return next((m for m in self.models if m.id == model_id), None)
@@ -115,6 +116,12 @@ PROVIDERS: dict[str, ProviderInfo] = {p.key: p for p in (
             ModelInfo("Aleph-Alpha/Kolibri-1", "text only · cheapest", (0.07, 0.28, 0.018), vision=False),
         ), "zai-org/GLM-5.3-Flash", ("HETZNER_INFERENCE_TOKEN",), "https://console.hetzner.com/",
         currency="€", base_url="https://inference.hetzner.com/v1"),
+    ProviderInfo(
+        "ollama", "Local model: Ollama", (), "", (), "https://ollama.com/search?c=vision",
+        base_url="http://localhost:11434", custom_url=True, local=True),
+    ProviderInfo(
+        "lmstudio", "Local model: LM Studio", (), "", (), "https://lmstudio.ai/models",
+        base_url="http://localhost:1234/v1", custom_url=True, local=True),
     ProviderInfo(
         "custom", "Other OpenAI-compatible API", (), "", ("LEONIDA_CUSTOM_API_KEY",), "",
         custom_url=True),
@@ -505,6 +512,9 @@ def make_brain(provider: str, model: str, effort: str = "low", api_key: str | No
         return OpenAIBrain(model, effort, api_key, rules)
     if provider == "gemini":
         return GeminiBrain(model, effort, api_key, rules)
+    if info.local:
+        from local_ai import LocalBrain
+        return LocalBrain(model, backend=provider, base_url=base_url or info.base_url, rules=rules, effort=effort)
     url = info.base_url or base_url
     if not url:
         raise ValueError("Enter the server's base URL (e.g. http://localhost:11434/v1)")
@@ -513,6 +523,9 @@ def make_brain(provider: str, model: str, effort: str = "low", api_key: str | No
 
 def list_models(provider: str, api_key: str | None, base_url: str | None = None) -> list[str]:
     """Live model IDs from the provider (free calls). Raises on auth/network errors."""
+    if PROVIDERS[provider].local:
+        from local_ai import list_local_models
+        return list_local_models(base_url or PROVIDERS[provider].base_url, provider)
     if provider == "claude":
         import anthropic
         client = anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=15.0) if api_key \
@@ -549,6 +562,9 @@ def verify_key(provider: str, api_key: str | None, base_url: str | None = None) 
             return False, "Key rejected (invalid or revoked)"
         return False, text
     info = PROVIDERS[provider]
+    if info.local:
+        return bool(ids), (f"Server reachable ({len(ids)} models) - use Vision check to test one" if ids
+                           else "Server reachable but no models are loaded")
     return True, (f"Key accepted ({len(ids)} models)" + (
         "" if not ids or not info.default_model or info.default_model in ids
         else f"; note: {info.default_model} not listed"))

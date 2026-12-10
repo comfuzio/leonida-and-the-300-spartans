@@ -70,6 +70,7 @@ class Bridge(QObject):
     lab_progress = Signal(str)
     lab_done = Signal(object, str)
     update_checked = Signal(object, str, bool)  # release or None, error, manual
+    vision_checked = Signal(bool, str, object, str)  # ok, message, models, model checked
     update_staged = Signal(object, str, str)  # release, staged folder, error
     plan_progress = Signal(str)
     queue_changed = Signal()
@@ -148,7 +149,8 @@ class MainWindow(QMainWindow):
                   context=Qt.ShortcutContext.ApplicationShortcut)
         self._log("Dry run is ON by default: the agent watches and plans but sends no controller input.")
         prov = self._prov()
-        if prov != "custom" and secrets_store.load_key(prov) is None and not secrets_store.env_key_present(prov):
+        if (prov != "custom" and not PROVIDERS[prov].local and secrets_store.load_key(prov) is None
+                and not secrets_store.env_key_present(prov)):
             self.tabs.setCurrentWidget(self.claude_tab)
             self._log(f"WARNING: No {PROVIDERS[prov].name} key yet - paste it in the AI tab "
                       "(Claude is the default; OpenAI, Gemini, Hetzner or any OpenAI-compatible server also work).")
@@ -415,8 +417,12 @@ class MainWindow(QMainWindow):
         model_row.setSpacing(8)
         model_row.addWidget(self.model, 1)
         model_row.addWidget(self.models_btn)
-        self.base_url = QLineEdit(self.settings.value("custom_base_url", ""))
-        self.base_url.setPlaceholderText("http://localhost:11434/v1  (any OpenAI-compatible server)")
+        self.vision_btn = _button("Vision check", "", 36)
+        self.vision_btn.setToolTip("Send a small random test image to the local model and check that it sees it "
+                                   "and answers in Leonida's JSON format (nothing leaves this computer)")
+        model_row.addWidget(self.vision_btn)
+        self.base_url = QLineEdit()
+        self._url_prov: str | None = None  # provider whose address the Server URL field holds
         self.effort = QComboBox()
         self.effort.addItems(EFFORTS)
         self.effort.setCurrentText(self.settings.value("effort", "low"))
@@ -458,6 +464,7 @@ class MainWindow(QMainWindow):
         af.addRow("API key", key_row)
         af.addRow("", key_btns)
         af.addRow("", self.get_key)
+        self._key_row, self._key_btns = key_row, key_btns
         af.addRow("Server URL", self.base_url)
         af.addRow("Model", model_row)
         af.addRow("Effort", self.effort)
@@ -638,6 +645,8 @@ class MainWindow(QMainWindow):
         self.bridge.key_test.connect(self.on_key_tested)
         self.bridge.models_done.connect(self.on_models_done)
         self.models_btn.clicked.connect(self.on_refresh_models)
+        self.vision_btn.clicked.connect(self.on_vision_check)
+        self.bridge.vision_checked.connect(self.on_vision_checked)
         self.provider.currentIndexChanged.connect(self._on_provider_changed)
         self.model.currentIndexChanged.connect(
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
@@ -700,12 +709,21 @@ class MainWindow(QMainWindow):
             if not m.vision:
                 self.model.setItemData(self.model.count() - 1, "Text only: can plan achievements but cannot "
                                        "see the screen, so it cannot drive", Qt.ItemDataRole.ToolTipRole)
+        unknown = "local · free" if info.local else "price unknown"
+
+        def add_plain(mid: str) -> None:  # editable boxes show the item text, so keep it to the id
+            if self.model.isEditable():
+                self.model.addItem(mid, mid)
+                self.model.setItemData(self.model.count() - 1, unknown, Qt.ItemDataRole.ToolTipRole)
+            else:
+                self.model.addItem(f"{mid}   ·   {unknown}", mid)
+
         for mid in extra or []:
             if mid not in known:
-                self.model.addItem(f"{mid}   ·   price unknown", mid)
+                add_plain(mid)
         idx = self.model.findData(want)
         if idx < 0 and want and not self.model.isEditable():  # e.g. a model chosen after Refresh earlier
-            self.model.addItem(f"{want}   ·   price unknown", want)
+            add_plain(want)
             idx = self.model.count() - 1
         if idx >= 0:
             self.model.setCurrentIndex(idx)
@@ -722,8 +740,15 @@ class MainWindow(QMainWindow):
             self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
             self.model.lineEdit().setPlaceholderText("model name, or press Refresh")
         self._fill_models()
+        self._load_base_url(info)
         self.base_url.setEnabled(info.custom_url)
         self._ai_form.setRowVisible(self.base_url, info.custom_url)
+        for row in (self._key_row, self.get_key):  # local models need no key
+            self._ai_form.setRowVisible(row, not info.local)
+        for b in (self.key_test_btn, self.key_remove_btn):  # the status line stays: it shows check results
+            b.setVisible(not info.local)
+        self._ai_form.setRowVisible(self.effort, not info.local)
+        self.vision_btn.setVisible(info.local)
         link = (f'<a style="color:{ui.ACCENT}; text-decoration:none" href="{info.keys_url}">Get a key ↗</a>  ·  '
                 if info.keys_url else "")
         extra = "" if info.can_search else ("<br>Guide search needs a Claude or OpenAI key; with only this "
@@ -731,12 +756,48 @@ class MainWindow(QMainWindow):
         self.get_key.setText(f"{link}kept in {KEY_STORE_NAME}{extra}")
         self._refresh_key_status()
 
+    def _load_base_url(self, info) -> None:
+        """Server URL per provider (Ollama, LM Studio and custom servers each keep their own)."""
+        if self._url_prov is not None and PROVIDERS[self._url_prov].custom_url:
+            self.settings.setValue(f"base_url/{self._url_prov}", self.base_url.text().strip())
+        self._url_prov = info.key
+        legacy = self.settings.value("custom_base_url", "") if info.key == "custom" else ""
+        self.base_url.setText(self.settings.value(f"base_url/{info.key}", "") or legacy or (info.base_url or ""))
+        self.base_url.setPlaceholderText(info.base_url or "http://localhost:8000/v1  (any OpenAI-compatible server)")
+
+    def on_vision_check(self) -> None:
+        prov = self._prov()
+        url, model = self.base_url.text().strip(), self._model_id()
+        self.vision_btn.setEnabled(False)
+        self.key_status.setText("Checking: listing models, then sending a random test image…")
+        self._log(f"{PROVIDERS[prov].name}: vision check" + (f" of {model}" if model else "") + "…")
+
+        def work() -> None:
+            from local_ai import verify_local_vision
+            self.bridge.vision_checked.emit(*verify_local_vision(url, model, prov))
+
+        threading.Thread(target=work, name="VisionCheck", daemon=True).start()
+
+    @Slot(bool, str, object, str)
+    def on_vision_checked(self, ok: bool, msg: str, models, selected: str) -> None:
+        self.vision_btn.setEnabled(True)
+        if models:
+            self.settings.setValue(f"model/{self._prov()}", selected)
+            self._fill_models(list(models))
+        self.key_status.setText(("✓ " if ok else "✗ ") + msg)
+        self.key_status.setStyleSheet(f"color: {ui.SUCCESS if ok else ui.DANGER};")
+        self._log(f"Vision check: {msg}" if ok else f"WARNING: vision check failed - {msg}")
+
     def _refresh_key_status(self) -> None:
         prov = self._prov()
         info = PROVIDERS[prov]
         stored = secrets_store.load_key(prov)
         hint = f"Paste your {info.name.split(' (')[0]} key" + (f" ({info.key_prefix}…)" if info.key_prefix else "")
-        if stored:
+        if info.local:
+            self.key_status.setText("Runs on this computer: no key, no fees. Start the server, load a vision "
+                                    "model, then press Vision check.")
+            self.key_status.setStyleSheet(f"color: {ui.MUTED};")
+        elif stored:
             self.key_edit.setPlaceholderText(f"Saved {secrets_store.mask(stored)} · paste to replace")
             self.key_status.setText("✓ Key saved")
             self.key_status.setStyleSheet(f"color: {ui.SUCCESS};")
@@ -913,7 +974,7 @@ class MainWindow(QMainWindow):
         info = PROVIDERS[prov]
         key = secrets_store.resolve_key(prov)
         # Claude may also use an `ant auth login` profile; a local OpenAI-compatible server may need no key.
-        if key is None and prov not in ("claude", "custom"):
+        if key is None and prov not in ("claude", "custom") and not info.local:
             QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.")
             self.tabs.setCurrentWidget(self.claude_tab)
             self.key_edit.setFocus()
@@ -1792,7 +1853,7 @@ class MainWindow(QMainWindow):
     def _save_settings(self) -> None:
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
                      ("windows", self.windows.text()), ("provider", self._prov()),
-                     (f"model/{self._prov()}", self._model_id()), ("custom_base_url", self.base_url.text()),
+                     (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
                      ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),

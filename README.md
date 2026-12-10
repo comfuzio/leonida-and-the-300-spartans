@@ -39,6 +39,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
+| `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
 | `guide_sources.py` | The guide sites Leonida reads (IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
 | `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
@@ -152,12 +153,15 @@ Claude is the default and the most tested brain. You can switch to another provi
 | **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.2-astra, plus older 6.x/5.x | Can also search for guides |
 | **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
 | **Hetzner Inference** (EU, prices in €) | Inference Token from Hetzner Console / `HETZNER_INFERENCE_TOKEN` | GLM 5.3 Flash (only one with vision), GLM 5.3, Kolibri 1 | The text-only models can plan achievements but cannot drive |
-| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | e.g. a local Ollama / LM Studio server at `http://localhost:11434/v1` |
+| **Local model: Ollama** | none | the vision models you pulled (**Refresh** lists them) | Runs on this computer: no fees, nothing leaves the PC. Ollama's native API with structured outputs, at `http://localhost:11434` |
+| **Local model: LM Studio** | none | the models loaded in LM Studio | Same, through LM Studio's server at `http://localhost:1234/v1` |
+| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | Any other server or gateway, also on another machine (e.g. `http://192.168.1.5:8000/v1`) |
 
 - Each model in the dropdown shows its price per 1M tokens (input / output) and a tier label, so you can trade cost for quality. Prices are from each provider's pricing page as of December 2026; the log and the Spend tile use them for estimates.
 - **Refresh** lists every model your key can use; models not in Leonida's price list show "price unknown".
 - **Effort** maps to each provider's own setting: OpenAI `reasoning.effort`, Gemini `thinking_level`, Hetzner `reasoning_effort`.
 - Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
+- **Local models**: start Ollama or LM Studio, load a *vision* model (e.g. a Qwen-VL, Gemma or Llama vision variant), pick it after **Refresh**, and press **Vision check**. Leonida sends a small random test image (shape, colour, background) and only passes the model if it reads it correctly and answers in Leonida's JSON format, so a model that cannot see is caught before it drives. Local servers are accepted only on this computer (localhost / 127.0.0.1); use *Other OpenAI-compatible API* for a server elsewhere. Small local models are slower and less accurate than the cloud ones: compare them in the [footage lab](#footage-lab-lab-tab-test-and-compare-models-without-the-console) first.
 - Cheaper models misread the screen more often. Try a new model with Dry run on first.
 
 ## Achievements, the queue and reports (Mission tab)
