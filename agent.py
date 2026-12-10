@@ -50,6 +50,7 @@ class AgentConfig:
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
     compass: CompassConfig = field(default_factory=CompassConfig)
+    autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
 
 
 @dataclass
@@ -619,7 +620,11 @@ class Agent:
                 return
         else:
             self._not_here = 0
-        if d.action == "autodrive" and self._autodrive_failed:
+        if d.action == "autodrive" and not self.cfg.autodrive_available:
+            self.cb.log("This game has no autodrive - following the GPS instead.")
+            self.action = "follow_gps"
+            self._warm_up_stuck()
+        elif d.action == "autodrive" and self._autodrive_failed:
             self.cb.log("Autodrive already failed this run - following the GPS instead.")
             self.action = "follow_gps"
             self._warm_up_stuck()

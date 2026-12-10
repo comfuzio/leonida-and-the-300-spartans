@@ -17,6 +17,19 @@ import numpy as np
 
 HsvRange = tuple[tuple[int, int, int], tuple[int, int, int]]
 
+# Named route/pin colours (OpenCV HSV, H 0-179). Game profiles pick from these, so a new game is
+# configured with names ("purple", "yellow") instead of raw numbers.
+ROUTE_COLORS: dict[str, HsvRange] = {
+    "teal": ((78, 120, 120), (95, 255, 255)),  # GTA VI waypoint route; Cyberpunk gig routes
+    "purple": ((128, 70, 90), (165, 255, 255)),  # GTA V player-waypoint route
+    "yellow": ((18, 110, 140), (36, 255, 255)),  # mission / quest routes (GTA V, VI, Cyberpunk)
+}
+
+
+def color_ranges(names) -> dict[str, HsvRange]:
+    """HSV ranges for the named colours (unknown names are ignored)."""
+    return {n: ROUTE_COLORS[n] for n in names if n in ROUTE_COLORS}
+
 
 @dataclass
 class MinimapConfig:
@@ -25,13 +38,7 @@ class MinimapConfig:
     roi: tuple[float, float, float, float] = (0.017, 0.758, 0.234, 0.970)
     # OpenCV HSV ranges (H 0-179). GTA VI draws the waypoint route teal/cyan;
     # purple/yellow kept for mission routes / other HUD themes.
-    hsv_ranges: dict[str, HsvRange] = field(
-        default_factory=lambda: {
-            "teal": ((78, 120, 120), (95, 255, 255)),
-            "purple": ((128, 70, 90), (165, 255, 255)),
-            "yellow": ((18, 110, 140), (36, 255, 255)),
-        }
-    )
+    hsv_ranges: dict[str, HsvRange] = field(default_factory=lambda: color_ranges(("teal", "purple", "yellow")))
     # Only route pixels in this annulus (fractions of the minimap half-size) steer us:
     # the inner radius skips the player arrow, the outer limits look-ahead.
     inner_radius: float = 0.12
@@ -112,15 +119,11 @@ class GpsTracker:
 class CompassConfig:
     """Top-of-screen compass strip with the waypoint pin (GTA VI default HUD)."""
 
+    enabled: bool = True  # False for games without a compass bar (GTA V, Cyberpunk 2077)
     roi: tuple[float, float, float, float] = (0.33, 0.0, 0.67, 0.11)  # search area, frame fractions
     center_x: float = 0.5  # player heading marker, frame fraction
     half_span: float = 0.15  # half the strip width, frame fraction -> error of +/-1
-    hsv_ranges: dict[str, HsvRange] = field(
-        default_factory=lambda: {
-            "teal": ((78, 120, 120), (95, 255, 255)),  # waypoint pin
-            "yellow": ((18, 110, 140), (36, 255, 255)),  # mission objective pin
-        }
-    )
+    hsv_ranges: dict[str, HsvRange] = field(default_factory=lambda: color_ranges(("teal", "yellow")))  # waypoint, mission
     min_area: float = 0.000012  # blob area as a fraction of the frame (~7 px at 1024x576)
 
 
@@ -145,7 +148,7 @@ class CompassTracker:
         cx = int(self.cfg.center_x * fw)
         empty = CompassReading(False, 0.0, None, (rx0, ry0, rx1, ry1), cx)
         roi = frame[ry0:ry1, rx0:rx1]
-        if roi.size == 0:
+        if not self.cfg.enabled or roi.size == 0:
             return empty
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         min_area = self.cfg.min_area * fw * fh

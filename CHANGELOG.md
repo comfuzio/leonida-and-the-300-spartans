@@ -2,6 +2,15 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **Local PC games**:
+  - New game profiles for **GTA V (Enhanced / Legacy)** and **Cyberpunk 2077**, played in their own window with a virtual Xbox pad. Picking a PC-only game switches the platform for you.
+  - Each game has its own HUD settings: minimap box, player-arrow position, route colours, and whether it has a compass bar or autodrive.
+  - The minimap box is remembered per game. The preview and the Lab draw the selected game's overlay.
+  - The new profiles start uncalibrated; the Capture tab says so.
+- Route colours are named presets (teal, purple, yellow) in `vision_gps.ROUTE_COLORS`.
+
 ## 0.5.0 - 2026-12-10
 
 - **Linux support**:

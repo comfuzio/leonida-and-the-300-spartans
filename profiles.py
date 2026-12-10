@@ -38,10 +38,35 @@ class GameProfile:
     autodrive_combo: str  # button sequence that starts the game's autodrive to the waypoint
     prompt_context: str  # what the AI should know about this game's HUD
     guide_name: str = ""  # how guide sites name the game ("GTA VI"); defaults to ``name``
+    # HUD geometry for the local trackers (fractions of the video; tune the minimap box in the Capture tab)
+    minimap_roi: tuple[float, float, float, float] = (0.017, 0.758, 0.234, 0.970)
+    minimap_center: tuple[float, float] = (0.495, 0.76)  # player arrow inside the minimap box
+    minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
+    route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
+    has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
+    has_autodrive: bool = True  # the game can drive itself to the waypoint
+    calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
+    platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
 
     @property
     def search_name(self) -> str:
         return self.guide_name or self.name
+
+    def vision(self, roi: tuple[float, float, float, float] | None = None):
+        """(MinimapConfig, CompassConfig) for this game; ``roi`` overrides the minimap box."""
+        from vision_gps import CompassConfig, MinimapConfig, color_ranges
+        minimap = MinimapConfig(roi=roi or self.minimap_roi, center=self.minimap_center,
+                                outer_radius=self.minimap_outer, hsv_ranges=color_ranges(self.route_colors))
+        return minimap, CompassConfig(enabled=self.has_compass)
+
+    def ai_context(self) -> str:
+        """HUD notes plus what the game cannot do, for the AI's instructions."""
+        extra = []
+        if not self.has_autodrive:
+            extra.append("This game has no autodrive: never choose autodrive - drive with follow_gps.")
+        if not self.has_compass:
+            extra.append("There is no compass bar at the top of the screen; the minimap route is the guide.")
+        return " ".join([self.prompt_context, *extra])
 
 
 _WIN = sys.platform == "win32"
@@ -85,6 +110,46 @@ GAME_PROFILES: dict[str, GameProfile] = {
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint."),
+    ),
+    # PC games: run them in borderless/windowed mode so the window can be captured, single-player only.
+    "gta_v_enhanced": GameProfile(
+        key="gta_v_enhanced",
+        name="Grand Theft Auto V (Enhanced / Legacy, PC)",
+        guide_name="GTA 5",
+        window_titles=("Grand Theft Auto V", "GTA5", "GTA V"),
+        open_map="START",  # the pause menu opens on the map
+        autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",  # unused: GTA V has no autodrive
+        prompt_context=("Grand Theft Auto V HUD: the radar (minimap) is at the bottom-left; a route to a waypoint "
+                        "you set is purple, a mission route is yellow. START opens the pause menu on the map: move "
+                        "the cursor with the left stick, A sets or removes a waypoint, B closes the menu."),
+        minimap_roi=(0.015, 0.785, 0.165, 0.975),
+        minimap_center=(0.5, 0.62),
+        minimap_outer=1.1,
+        route_colors=("purple", "yellow"),
+        has_compass=False,
+        has_autodrive=False,
+        calibrated=False,
+        platforms=("pc",),
+    ),
+    "cyberpunk_2077": GameProfile(
+        key="cyberpunk_2077",
+        name="Cyberpunk 2077 (PC)",
+        guide_name="Cyberpunk 2077",
+        window_titles=("Cyberpunk 2077",),
+        open_map="BACK",  # check your controller bindings (Settings -> Controls)
+        autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",  # unused: autodrive is off for this profile
+        prompt_context=("Cyberpunk 2077 HUD: the round minimap is at the top-right with the player arrow in its "
+                        "centre; the route to a tracked quest is yellow and to a gig teal. A custom waypoint's "
+                        "route is white, which the route tracker cannot follow, so prefer tracking the quest or "
+                        "gig. Open the map, move the cursor, set the destination with the on-screen prompt."),
+        minimap_roi=(0.84, 0.03, 0.985, 0.29),
+        minimap_center=(0.5, 0.5),
+        minimap_outer=0.95,
+        route_colors=("yellow", "teal"),
+        has_compass=False,
+        has_autodrive=False,
+        calibrated=False,
+        platforms=("pc",),
     ),
 }
 
