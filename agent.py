@@ -1,4 +1,4 @@
-"""Two-tier control loop: fast local reflexes + slow Claude planner.
+"""Two-tier control loop: fast local reflexes + a slower vision planner.
 
 The reflex loop runs on its own thread at ``fps``; planner calls run on a single
 background worker so network latency never stalls steering. Whatever happens
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from capture import encode_jpeg, make_capture
-from claude_brain import BrainResult, ClaudeBrain, Decision
+from brain_types import BrainResult, Decision, PlannerBrain
 from controller import Controller
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from missions import MissionQueue, Target
@@ -64,7 +64,7 @@ NOT_HERE_CONFIRMATIONS = 2  # consecutive "not_here" reports before a target is 
 
 
 class Agent:
-    def __init__(self, cfg: AgentConfig, controller: Controller, brain: ClaudeBrain,
+    def __init__(self, cfg: AgentConfig, controller: Controller, brain: PlannerBrain,
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
                  guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None) -> None:
@@ -465,12 +465,15 @@ class Agent:
             self.cb.log(f"Planner crashed: {exc!r}")
             return
         cost = f"${res.call_cost_usd:.4f} ({res.in_tokens} in / {res.out_tokens} out, {res.latency_s:.1f}s)"
+        provider = getattr(self.brain, "provider_name", None) or getattr(self.brain, "provider", "AI")
+        provider = {"claude": "Claude", "openai": "OpenAI", "gemini": "Gemini",
+                    "hetzner": "Hetzner", "custom": "OpenAI-compatible"}.get(provider, provider)
         if res.decision is None:
-            self.cb.log(f"[Claude] no decision - {res.error}  {cost}")
+            self.cb.log(f"[{provider}] no decision - {res.error}  {cost}")
             return
         d = res.decision
         if self._paused.is_set() or self._stop.is_set():
-            self.cb.log(f"[Claude] decision '{d.action}' discarded (paused).")
+            self.cb.log(f"[{provider}] decision '{d.action}' discarded (paused).")
             return
         self.decision = d
         if d.action in ("follow_gps", "sprint") and self.action != d.action:
@@ -483,7 +486,7 @@ class Agent:
         self.history.append(f"{d.action}: {d.progress_note}")
         self.history[:] = self.history[-12:]
         served = f" via {res.served_by}" if res.served_by and res.served_by != self.brain.model else ""
-        self.cb.log(f"[Claude{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
+        self.cb.log(f"[{provider}{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
                     + "\n"

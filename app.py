@@ -2,7 +2,7 @@
 
 Run:  .venv\\Scripts\\python app.py
 Credentials: pick the AI provider and paste its key in the AI tab (stored in Windows Credential Manager);
-ANTHROPIC_API_KEY or an `ant auth login` profile also work.
+ANTHROPIC_API_KEY or an `ant auth login` profile also work. Local Ollama and LM Studio need no API key.
 Global F12 = emergency release of every virtual controller input.
 """
 
@@ -35,6 +35,7 @@ from capture import CARD_PREFIX, GlobalHotkey, list_capture_devices, make_captur
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
 from claude_brain import estimate_cost, system_rules
 from controller import BUTTONS
+from local_brain import compatible_base_url, default_compatible_base_url, verify_local_vision
 from profiles import DEFAULT_PROFILE, PROFILES, parse_combo
 from controller import Controller, PadState
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
@@ -63,6 +64,7 @@ class Bridge(QObject):
     stopped = Signal()
     guide_done = Signal(object, str)
     key_test = Signal(bool, str)
+    local_test = Signal(bool, str, object, str)
     hotkey = Signal()
     plan_done = Signal(object)
     models_done = Signal(list, str)
@@ -392,20 +394,35 @@ class MainWindow(QMainWindow):
             self.provider.addItem(info.name, info.key)
         self.provider.setCurrentIndex(max(0, self.provider.findData(self.settings.value("provider",
                                                                                          DEFAULT_PROVIDER))))
-        self.provider.setToolTip("Which AI plays. Claude is the default and the most tested; the others work "
-                                 "the same way with your own key for that service.")
+        self.provider.setToolTip("Which AI plays. Claude is the default and the most tested. Other providers use "
+                                 "their own key; local OpenAI-compatible servers need no API key.")
         self.model = QComboBox()
         self.model.view().setMinimumWidth(560)  # full "id · tier · price" labels in the list
         self.model.setToolTip("Cheaper models cost less per call but understand the screen less well. "
                               "Refresh lists every model your key can use.")
         self.models_btn = _button("Refresh", "", 36)
-        self.models_btn.setToolTip("Ask the provider which models this key can use")
+        self.models_btn.setToolTip("List models available from the selected provider or server")
         model_row = QHBoxLayout()
         model_row.setSpacing(8)
         model_row.addWidget(self.model, 1)
         model_row.addWidget(self.models_btn)
         self.base_url = QLineEdit(self.settings.value("custom_base_url", ""))
         self.base_url.setPlaceholderText("http://localhost:11434/v1  (any OpenAI-compatible server)")
+        self.local_backend = QComboBox()
+        self.local_backend.addItem("Ollama", "ollama")
+        self.local_backend.addItem("LM Studio", "lmstudio")
+        self.local_backend.setCurrentIndex(max(0, self.local_backend.findData(
+            self.settings.value("local_backend", "ollama"))))
+        self._last_local_backend = self.local_backend.currentData()
+        self.local_test_btn = _button("Discover & test", "", 36)
+        self.local_status = QLabel("Checks a randomized image and structured JSON using a local loopback server.")
+        self.local_status.setObjectName("hint")
+        self.local_status.setWordWrap(True)
+        local_test_row = QHBoxLayout()
+        local_test_row.addWidget(self.local_status, 1)
+        local_test_row.addWidget(self.local_test_btn)
+        self.local_test_panel = QWidget()
+        self.local_test_panel.setLayout(local_test_row)
         self.effort = QComboBox()
         self.effort.addItems(EFFORTS)
         self.effort.setCurrentText(self.settings.value("effort", "low"))
@@ -448,6 +465,8 @@ class MainWindow(QMainWindow):
         af.addRow("", key_btns)
         af.addRow("", self.get_key)
         af.addRow("Server URL", self.base_url)
+        af.addRow("Local server", self.local_backend)
+        af.addRow("Local vision check", self.local_test_panel)
         af.addRow("Model", model_row)
         af.addRow("Effort", self.effort)
         af.addRow("Plan every", self.interval)
@@ -621,6 +640,7 @@ class MainWindow(QMainWindow):
         self.key_edit.returnPressed.connect(self.on_key_save)
         self.key_test_btn.clicked.connect(self.on_key_test)
         self.key_remove_btn.clicked.connect(self.on_key_remove)
+        self.local_test_btn.clicked.connect(self.on_local_test)
         self._eye.triggered.connect(lambda: self.key_edit.setEchoMode(
             QLineEdit.EchoMode.Normal if self.key_edit.echoMode() == QLineEdit.EchoMode.Password
             else QLineEdit.EchoMode.Password))
@@ -628,6 +648,8 @@ class MainWindow(QMainWindow):
         self.bridge.models_done.connect(self.on_models_done)
         self.models_btn.clicked.connect(self.on_refresh_models)
         self.provider.currentIndexChanged.connect(self._on_provider_changed)
+        self.local_backend.currentIndexChanged.connect(self._on_local_backend_changed)
+        self.bridge.local_test.connect(self.on_local_tested)
         self.model.currentIndexChanged.connect(
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
         self._on_provider_changed()
@@ -712,12 +734,38 @@ class MainWindow(QMainWindow):
         self._fill_models()
         self.base_url.setEnabled(info.custom_url)
         self._ai_form.setRowVisible(self.base_url, info.custom_url)
+        custom = info.key == "custom"
+        self.local_backend.setEnabled(custom)
+        self.local_test_btn.setEnabled(custom)
+        self._ai_form.setRowVisible(self.local_backend, custom)
+        self._ai_form.setRowVisible(self.local_test_panel, custom)
+        self.base_url.setPlaceholderText(default_compatible_base_url(self.local_backend.currentData())
+                                         if custom else
+                                         "http://localhost:11434/v1  (any OpenAI-compatible server)")
         link = (f'<a style="color:{ui.ACCENT}; text-decoration:none" href="{info.keys_url}">Get a key ↗</a>  ·  '
                 if info.keys_url else "")
         extra = "" if info.can_search else ("<br>Guide search needs a Claude or OpenAI key; with only this "
                                              "provider, paste guide URLs and press Fetch.")
         self.get_key.setText(f"{link}kept in Windows Credential Manager{extra}")
         self._refresh_key_status()
+
+    def _on_local_backend_changed(self) -> None:
+        old_url = default_compatible_base_url(self._last_local_backend)
+        new_backend = self.local_backend.currentData()
+        current_url = self.base_url.text().strip()
+        if not current_url or current_url == old_url:
+            self.base_url.setText(default_compatible_base_url(new_backend))
+        self.base_url.setPlaceholderText(default_compatible_base_url(new_backend))
+        self._last_local_backend = new_backend
+
+    def _custom_base_url(self) -> str:
+        raw = self.base_url.text().strip()
+        if not raw:
+            return default_compatible_base_url(self.local_backend.currentData())
+        try:
+            return compatible_base_url(raw, self.local_backend.currentData())
+        except ValueError:
+            return raw  # custom remote OpenAI-compatible servers are still supported
 
     def _refresh_key_status(self) -> None:
         prov = self._prov()
@@ -792,7 +840,7 @@ class MainWindow(QMainWindow):
     def on_refresh_models(self) -> None:
         prov = self._prov()
         key = secrets_store.resolve_key(prov)
-        url = self.base_url.text().strip() or None
+        url = (self._custom_base_url() if prov == "custom" else self.base_url.text().strip()) or None
         self.models_btn.setEnabled(False)
 
         def work() -> None:
@@ -810,7 +858,36 @@ class MainWindow(QMainWindow):
             self._log(f"Could not list models: {err}")
             return
         self._fill_models(ids)
-        self._log(f"{PROVIDERS[self._prov()].name}: {len(ids)} models available to your key.")
+        self._log(f"{PROVIDERS[self._prov()].name}: {len(ids)} models available from the provider/server.")
+
+    def on_local_test(self) -> None:
+        base_url = self._custom_base_url()
+        model = self._model_id()
+        backend = self.local_backend.currentData()
+        self.local_test_btn.setEnabled(False)
+        self.local_status.setText("Discovering models and checking image + JSON support…")
+        self.local_status.setStyleSheet(f"color: {ui.MUTED};")
+
+        def work() -> None:
+            self.bridge.local_test.emit(*verify_local_vision(base_url, model, backend))
+
+        threading.Thread(target=work, name="LocalModelTest", daemon=True).start()
+
+    @Slot(bool, str, object, str)
+    def on_local_tested(self, ok: bool, msg: str, models: list[str], selected: str) -> None:
+        custom = self._prov() == "custom"
+        self.local_test_btn.setEnabled(custom)
+        if custom:
+            self._fill_models(models)
+            if selected:
+                idx = self.model.findData(selected)
+                if idx >= 0:
+                    self.model.setCurrentIndex(idx)
+                elif self.model.isEditable():
+                    self.model.setEditText(selected)
+        self.local_status.setText(("✓ " if ok else "✗ ") + msg)
+        self.local_status.setStyleSheet(f"color: {ui.SUCCESS if ok else ui.DANGER};")
+        self._log(f"Local model test: {msg}" if ok else f"WARNING: local model test failed - {msg}")
     # --------------------------------------------------------------- actions
     @Slot(str)
     def _log(self, text: str) -> None:
@@ -906,7 +983,8 @@ class MainWindow(QMainWindow):
             return None
         try:
             return make_brain(prov, self._model_id(), self.effort.currentText(), key, rules,
-                              self.base_url.text().strip() or None)
+                              (self._custom_base_url() if prov == "custom"
+                               else self.base_url.text().strip()) or None)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "AI client", f"Could not create the {info.name} client:\n{exc}")
             return None
@@ -1764,6 +1842,7 @@ class MainWindow(QMainWindow):
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), ("custom_base_url", self.base_url.text()),
+                     ("local_backend", self.local_backend.currentData()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
                      ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),

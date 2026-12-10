@@ -1,17 +1,17 @@
 # Leonida and the 300 Spartans
 
-**An AI autopilot for open-world driving games, built for GTA VI's state of Leonida.** It watches the screen, plays with a virtual controller, and uses Claude as its brain.
+**An AI autopilot for open-world driving games, built for GTA VI's state of Leonida.** It watches the screen, plays with a virtual controller, and uses Claude or a local vision model as its planner.
 
-> ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
+> ⚠️ **Early development.** It drives, reads the GPS and plans with a vision model, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
 
 The Windows desktop app has two parts:
 
 - A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
-- Claude vision, as a slow planner, picks the next high-level action every few seconds. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
+- A vision model, as a slow planner, picks the next high-level action every few seconds. Use Claude or a local Ollama / LM Studio server. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
 
 It reads nothing from the game itself: no game files, memory reading, injection or mods. It only sees what you see and presses what you could press. The same app works on a console through a capture card and PS Remote Play, and on a legit PC release through the game window.
 
-**Bring your own Claude API key.** The app runs on your own Anthropic account, and the log shows what each call costs. Nobody else pays for your tokens, and nobody sees your key.
+**Choose your AI provider.** Cloud providers use your own API key and show estimated call costs. Local Ollama and LM Studio inference stays on your computer and needs no API key.
 
 ```
 capture card ─(MSMF, direct)─┐
@@ -24,7 +24,7 @@ viewer / game window ─(WGC)──┴► frame (≤1024 px)
                               ▼
                    controller.py (ViGEm) ─ DualShock 4 ─► PS Remote Play app ──► PS5/PS4
                               ▲               └─ Xbox 360 ──► PC game
-JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-level action
+JPEG every few s ──► selected AI planner (structured JSON) ─ high-level action
                               ▲
                     ign_scraper: relevant guide excerpt
 ```
@@ -54,7 +54,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 
 ## Download (Windows)
 
-The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need the **ViGEmBus driver** (`winget install --id ViGEm.ViGEmBus`) and an AI key.
+The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need the **ViGEmBus driver** (`winget install --id ViGEm.ViGEmBus`) and an AI provider; a local model needs no API key.
 
 - Windows may show a SmartScreen warning because the app is not code-signed yet: choose **More info → Run anyway**.
 - The packaged app updates itself from **About** (see [Updates](#updates)).
@@ -116,7 +116,7 @@ Env `LEONIDA_DRY_RUN=1` forces dry run regardless of the checkbox.
 
 ## Choosing the AI (AI tab)
 
-Claude is the default and the most tested brain. You can switch to another provider with your own key for that service. Every key is stored in Windows Credential Manager, one entry per provider.
+Claude is the default and the most tested brain. Cloud providers use your own key for that service; local OpenAI-compatible servers need no API key. Keys are stored in Windows Credential Manager, one entry per provider.
 
 | Provider | Key | Models in the list (cheapest → strongest) | Notes |
 |---|---|---|---|
@@ -124,10 +124,10 @@ Claude is the default and the most tested brain. You can switch to another provi
 | **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.2-astra, plus older 6.x/5.x | Can also search for guides |
 | **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
 | **Hetzner Inference** (EU, prices in €) | Inference Token from Hetzner Console / `HETZNER_INFERENCE_TOKEN` | GLM 5.3 Flash (only one with vision), GLM 5.3, Kolibri 1 | The text-only models can plan achievements but cannot drive |
-| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | e.g. a local Ollama / LM Studio server at `http://localhost:11434/v1` |
+| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | e.g. local Ollama / LM Studio; choose the local server format and use **Discover & test** to check vision and JSON output |
 
 - Each model in the dropdown shows its price per 1M tokens (input / output) and a tier label, so you can trade cost for quality. Prices are from each provider's pricing page as of December 2026; the log and the Spend tile use them for estimates.
-- **Refresh** lists every model your key can use; models not in Leonida's price list show "price unknown".
+- **Refresh** lists models available from the selected provider or server; models not in Leonida's price list show "price unknown".
 - **Effort** maps to each provider's own setting: OpenAI `reasoning.effort`, Gemini `thinking_level`, Hetzner `reasoning_effort`.
 - Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
 - Cheaper models misread the screen more often. Try a new model with Dry run on first.
