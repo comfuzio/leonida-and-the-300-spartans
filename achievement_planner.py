@@ -33,6 +33,8 @@ class PlanStep(BaseModel):
     completion_signal: str = Field(description="What appears on screen when this step is done, e.g. "
                                                "'Letter Scrap 12/50 toast'.")
     source_url: str = Field(description="Guide URL this step came from, or empty.")
+    character: str = Field(description="Playable character this step needs if the guide says so (e.g. one of "
+                                       "the protagonists); empty if any character can do it.")
 
 
 class AchievementPlan(BaseModel):
@@ -133,7 +135,7 @@ def queue_from_plan(plan: AchievementPlan, guides: list[Guide]) -> MissionQueue:
             objective += f" Location: {s.location_hint}"
         t = Target(objective=objective, name=s.name, kind=s.kind if s.kind != "travel" else "other",
                    location_hint=s.location_hint, completion_signal=s.completion_signal,
-                   guide_urls=[s.source_url] if s.source_url else [])
+                   guide_urls=[s.source_url] if s.source_url else [], character=s.character.strip())
         t.guide = by_url.get(s.source_url) or (guides[0] if guides else None)
         targets.append(t)
     return MissionQueue(targets, title=plan.achievement)

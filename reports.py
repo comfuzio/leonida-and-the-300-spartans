@@ -19,7 +19,8 @@ from progress import DATA_DIR, ProgressStore
 REPORTS_DIR = DATA_DIR / "reports"
 
 _EVENT_LABEL = {"collected": "Collected", "already_collected": "Already had it", "not_found": "Not found",
-                "incidental": "Picked up on the way", "trophy": "Trophy / achievement", "skipped": "Skipped"}
+                "incidental": "Picked up on the way", "trophy": "Trophy / achievement", "skipped": "Skipped",
+                "care": "Character care", "switch": "Character switch"}
 
 
 @dataclass

@@ -36,6 +36,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
+| `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
@@ -163,6 +164,15 @@ Claude is the default and the most tested brain. You can switch to another provi
 - Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
 - **Local models**: start Ollama or LM Studio, load a *vision* model (e.g. a Qwen-VL, Gemma or Llama vision variant), pick it after **Refresh**, and press **Vision check**. Leonida sends a small random test image (shape, colour, background) and only passes the model if it reads it correctly and answers in Leonida's JSON format, so a model that cannot see is caught before it drives. Local servers are accepted only on this computer (localhost / 127.0.0.1); use *Other OpenAI-compatible API* for a server elsewhere. Small local models are slower and less accurate than the cloud ones: compare them in the [footage lab](#footage-lab-lab-tab-test-and-compare-models-without-the-console) first.
 - Cheaper models misread the screen more often. Try a new model with Dry run on first.
+
+## Behaviour (Behaviour tab)
+
+Everything here is optional and off until you tick it, and Leonida does not assume your game has these mechanics: the AI acts only on what the screen shows.
+
+- **Greet NPCs politely**: when a pedestrian is close and the game shows a greet / talk prompt, the AI may greet them once with the button you choose, then carries on. It never insults, pushes or attacks anyone.
+- **De-escalate conflicts** (on by default): never start or join a fight or draw a weapon. If an NPC turns hostile or police appear, it calmly walks or drives away and resumes when it is calm.
+- **Care: sleep, eat, gym**: each has a tick box, the instruction the AI gets for the detour (edit it to match your game), and a timer. *when shown* means only when the game visibly shows the need (a meter or icon, a message, or the character's animation); a number of minutes also triggers it on a schedule. A detour pauses the current guide step and resumes it afterwards with its notes, without ticking anything off. The same detour won't repeat within 10 minutes.
+- **Characters**: list the playable characters and the button sequence that switches to each, e.g. `Jason = DPAD_DOWN:0.6, DPAD_LEFT; Lucia = DPAD_DOWN:0.6, DPAD_RIGHT` (same format as Autodrive; check your game's controls). Set who you're *playing as*. With **Auto-switch**, a planned achievement step that names a character (the planner takes this from the guide) switches to them before starting. Without a sequence for that character, Leonida asks you in the log to switch yourself.
 
 ## Achievements, the queue and reports (Mission tab)
 

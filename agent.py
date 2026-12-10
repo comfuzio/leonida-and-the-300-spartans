@@ -20,6 +20,7 @@ from capture import encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from ign_scraper import Guide, combine_guides, relevant_excerpt
+from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
@@ -67,7 +68,8 @@ class Agent:
     def __init__(self, cfg: AgentConfig, controller: Controller, brain: ClaudeBrain,
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
-                 guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None) -> None:
+                 guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None,
+                 behaviour: BehaviourConfig | None = None) -> None:
         """``capture``: an already-open capture (e.g. the GUI preview's) that the agent takes
         over and closes; None opens a new one. Sharing matters for capture cards, which only
         one reader can open at a time.
@@ -85,6 +87,13 @@ class Agent:
         self.recorder = recorder
         self.guide_loader = guide_loader
         self.footage = footage  # FootageRecorder: saves every planner call for the Lab
+        self.behaviour = behaviour or BehaviourConfig()
+        self._care: CareRule | None = None  # active detour (sleep / eat / gym)
+        self._care_saved: tuple[str, str, list[str]] | None = None  # objective, guide excerpt, notes to resume
+        self._care_last: dict[str, float] = {}  # rule key -> when it last ran (monotonic)
+        self._care_clock = time.monotonic()  # timers count from the start of the run
+        self._care_not_here = 0
+        self._macro_kind = "autodrive"  # what the running button sequence is for: autodrive | switch
         self.target: Target | None = None
         self._seen_toasts: set[str] = set()
         self._guide_tried: set[int] = set()
@@ -226,6 +235,7 @@ class Agent:
                         self._run_macro()
                     else:
                         self._apply(reading, compass, is_stuck)
+                    self._check_care_timers()
                     label = "autodriving" if self.autodriving and self.action == "autodrive" else self.action
                     if time.monotonic() < self._unstuck_until:
                         label = "unstuck_reverse (auto)" if self.action != "unstuck_reverse" else label
@@ -322,12 +332,18 @@ class Agent:
                      f"- autodrive_failed_before: {self._autodrive_failed} (if True, do not choose autodrive "
                      f"again; drive with follow_gps)\n"
                      f"- pad: {self._pad_str()}")
-        if self.target is not None and self.queue is not None:
+        if self.behaviour.current_character:
+            telemetry += f"\n- playing_as: {self.behaviour.current_character}"
+        if self._care is not None:
+            telemetry += (f"\n- detour: {self._care.label} - when the game shows it is done, report "
+                          "target_status collected_now; the paused objective resumes after it")
+        elif self.target is not None and self.queue is not None:
             idx = self.queue.targets.index(self.target) + 1
             telemetry += (f"\n- target: {idx}/{len(self.queue)} '{self.target.name}' ({self.target.kind})"
                           + (f"\n- target_location: {self.target.location_hint}" if self.target.location_hint else "")
                           + (f"\n- target_done_signal: {self.target.completion_signal}"
                              if self.target.completion_signal else "")
+                          + (f"\n- target_character: {self.target.character}" if self.target.character else "")
                           + (f"\n- not_here_reports: {self._not_here}/{NOT_HERE_CONFIRMATIONS}"
                              if self._not_here else ""))
         self._last_plan_t = now
@@ -391,7 +407,83 @@ class Agent:
         self.pad.release_all()
         done, total = sum(t.finished for t in self.queue.targets), len(self.queue)
         self.cb.log(f"TARGET {done + 1}/{total}: {target.name}\n  {target.objective}")
+        self._ensure_character(target.character)
         return True
+
+    # ------------------------------------------------------- care and characters
+    def _check_care_timers(self) -> None:
+        """Timed detours (``every_min`` > 0): start one when its interval has passed."""
+        if self._care is not None or self._paused.is_set():
+            return
+        now = time.monotonic()
+        for rule in self.behaviour.enabled_care():
+            if rule.every_min > 0 and now - self._care_last.get(rule.key, self._care_clock) >= rule.every_min * 60:
+                self._start_care(rule, f"every {rule.every_min:g} min", None)
+                return
+
+    def _start_care(self, rule: CareRule, reason: str, jpeg: bytes | None) -> bool:
+        """Pause the current objective for a detour (sleep / eat / gym); it resumes afterwards."""
+        if self._care is not None:
+            return False
+        last = self._care_last.get(rule.key)
+        if last is not None and time.monotonic() - last < self.behaviour.care_cooldown_min * 60:
+            return False
+        self._care = rule
+        self._care_not_here = 0
+        self._care_saved = (self.cfg.objective, self.guide_excerpt, list(self.history))
+        paused = self.target.name if self.target is not None else self.cfg.objective
+        self.cfg.objective = rule.objective
+        self.guide_excerpt = ""
+        self.history.clear()
+        self._reset_motion()
+        self.cb.log(f"DETOUR: {rule.label} ({reason}) - pausing '{paused}'")
+        if self.recorder is not None:
+            self.recorder.add("care", rule.label, reason, jpeg)
+        return True
+
+    def _finish_care(self, outcome: str) -> None:
+        rule, self._care = self._care, None
+        if rule is None:
+            return
+        self._care_last[rule.key] = time.monotonic()
+        if self._care_saved is not None:
+            self.cfg.objective, self.guide_excerpt, self.history = self._care_saved
+            self._care_saved = None
+        self._reset_motion()
+        self.cb.log(f"Detour '{rule.label}' {outcome} - resuming: {self.cfg.objective}")
+
+    def _reset_motion(self) -> None:
+        self.action = "wait"
+        self._action_until = 0.0
+        self.autodriving = False
+        self._cancel_macro()
+        self.pad.release_all()
+
+    def _ensure_character(self, name: str) -> None:
+        """Switch to the character a guide step needs, with the sequence set in the Behaviour tab."""
+        b = self.behaviour
+        if not name or not b.auto_switch or name.strip().lower() == b.current_character.strip().lower():
+            return
+        ch = b.character(name)
+        if ch is None or not ch.switch_combo:
+            self.cb.log(f"This step needs {name}, but no switch sequence is set for them - switch yourself "
+                        "or add it in the Behaviour tab.")
+            return
+        from profiles import parse_combo
+        try:
+            steps = parse_combo(ch.switch_combo)
+        except ValueError as exc:
+            self.cb.log(f"Switch sequence for {ch.name} is invalid: {exc}")
+            return
+        self._reset_motion()
+        self._macro = steps
+        self._macro_kind = "switch"
+        self._macro_next_t = time.monotonic()
+        self.cb.log(f"Switching character: {b.current_character or '?'} -> {ch.name} ("
+                    + ", ".join(f"{bt}:{h:g}" for bt, h in steps) + ")")
+        b.current_character = ch.name
+        if self.recorder is not None:
+            self.recorder.add("switch", ch.name, f"for '{self.target.name}'" if self.target else "")
 
     def _finish_target(self, status: str, note: str, jpeg: bytes | None) -> None:
         """Close the current target (or the single objective) and move on / pause."""
@@ -490,13 +582,27 @@ class Agent:
                     f"  NOTE:    {d.progress_note}"
                     + (f"\n  TARGET:  {d.target_status}" if d.target_status != "working" else ""))
         hit_current = self._record_sightings(d, jpeg)
-        if hit_current or d.target_status == "collected_now" or d.action == "complete":
+        if self._care is not None:  # on a detour: its own completion rules, the guide waits
+            if d.target_status in ("collected_now", "already_collected") or d.action == "complete":
+                self._finish_care("done")
+                return
+            if d.target_status == "not_here":
+                self._care_not_here += 1
+                if self._care_not_here >= NOT_HERE_CONFIRMATIONS:
+                    self._finish_care("given up (nowhere suitable found)")
+                    return
+        else:
+            for need in d.needs_seen:
+                rule = self.behaviour.care.get(CARE_FOR_NEED.get(need, ""))
+                if rule is not None and rule.enabled and self._start_care(rule, f"the game shows: {need}", jpeg):
+                    return
+        if self._care is None and (hit_current or d.target_status == "collected_now" or d.action == "complete"):
             self._finish_target("collected", "", jpeg)
             return
-        if d.target_status == "already_collected":
+        if self._care is None and d.target_status == "already_collected":
             self._finish_target("already_collected", d.observation[:200], jpeg)
             return
-        if d.target_status == "not_here":
+        if self._care is None and d.target_status == "not_here":
             self._not_here += 1
             if self._not_here >= NOT_HERE_CONFIRMATIONS:
                 self._finish_target("not_found", d.observation[:200], jpeg)
@@ -510,6 +616,7 @@ class Agent:
         elif d.action == "autodrive" and not self.autodriving and not self._macro:
             self.pad.release_all()
             self._macro = list(self.cfg.autodrive_combo)
+            self._macro_kind = "autodrive"
             self._macro_next_t = time.monotonic()
             self.cb.log("Autodrive: sending " + ", ".join(f"{b}:{h:g}" for b, h in self._macro))
         elif d.action in ONE_SHOT:
@@ -561,7 +668,10 @@ class Agent:
             self.pad.release(self._macro_held)
             self._macro_held = None
             self._macro_next_t = now + self.cfg.combo_gap_s
-            if not self._macro:
+            if not self._macro and self._macro_kind == "switch":
+                self._macro_kind = "autodrive"
+                self.cb.log("Character switch sent.")
+            elif not self._macro:
                 self.autodriving = True
                 self._hud_gone_since = None
                 self._autodrive_sent_t = now

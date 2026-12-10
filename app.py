@@ -22,7 +22,8 @@ import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QSlider,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout,
+    QScrollArea, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -45,6 +46,7 @@ import lab as labmod
 import updater
 from about import AboutDialog
 from version import AUTHOR, __version__
+from behaviours import BehaviourConfig
 from footage import FootageRecorder, Label, Recording, list_recordings, split_list
 from missions import MissionQueue, Target
 from progress import ProgressStore
@@ -397,6 +399,84 @@ class MainWindow(QMainWindow):
         self.test_combo_btn.clicked.connect(self._test_combo)
         tabs.addTab(controls, "Controls")
 
+        # ---- Behaviour: polite interactions, de-escalation, character care, character switching
+        beh = QWidget()
+        beh.setObjectName("behaviourPage")
+        beh.setStyleSheet("#behaviourPage { background: transparent; }")
+        bf = _form()
+        beh.setLayout(bf)
+        bcfg = BehaviourConfig.from_json(self.settings.value("behaviour", ""))
+        self.bh_polite = QCheckBox("Greet NPCs politely")
+        self.bh_polite.setToolTip("When a pedestrian is close and the game shows a greet / talk prompt, the AI may "
+                                  "greet them once with this button, then carry on. It never insults or attacks.")
+        self.bh_polite.setChecked(bcfg.polite)
+        self.bh_greet = QComboBox()
+        self.bh_greet.addItems(sorted(BUTTONS))
+        self.bh_greet.setCurrentText(bcfg.greet_button)
+        self.bh_greet.setToolTip("The button your game uses to greet / talk to a pedestrian")
+        greet_row = QHBoxLayout()
+        greet_row.addWidget(self.bh_polite, 1)
+        greet_row.addWidget(QLabel("with"))
+        greet_row.addWidget(self.bh_greet)
+        self.bh_defuse = QCheckBox("De-escalate conflicts (never fight)")
+        self.bh_defuse.setToolTip("Never start or join a fight or draw a weapon; if an NPC turns hostile or police "
+                                  "appear, calmly walk or drive away and resume once it is calm.")
+        self.bh_defuse.setChecked(bcfg.defuse)
+        bf.addRow("NPCs", greet_row)
+        bf.addRow("", self.bh_defuse)
+        self.bh_care: dict[str, tuple[QCheckBox, QLineEdit, QDoubleSpinBox]] = {}
+        for key, rule in bcfg.care.items():
+            on = QCheckBox(rule.label)
+            on.setChecked(rule.enabled)
+            text = QLineEdit(rule.objective)
+            text.setToolTip("What the AI is asked to do on this detour - edit it to match your game")
+            text.setCursorPosition(0)
+            every = QDoubleSpinBox()
+            every.setRange(0, 600)
+            every.setDecimals(0)
+            every.setSingleStep(15)
+            every.setSuffix(" min")
+            every.setSpecialValueText("when shown")
+            every.setValue(rule.every_min)
+            every.setToolTip("'when shown' = only when the game visibly shows the need (meter, message, "
+                             "animation). A number = also every N minutes of play.")
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(on, 1)
+            row.addWidget(every)
+            bf.addRow("Care" if key == "sleep" else "", row)
+            bf.addRow("", text)
+            self.bh_care[key] = (on, text, every)
+        self.bh_chars = QLineEdit(BehaviourConfig.format_characters(bcfg.characters))
+        self.bh_chars.setPlaceholderText("Name = switch buttons; ...  e.g.  Jason = DPAD_DOWN:0.6, DPAD_LEFT; "
+                                         "Lucia = DPAD_DOWN:0.6, DPAD_RIGHT")
+        self.bh_chars.setToolTip("Playable characters and the button sequence that switches to each one "
+                                 "(same format as Autodrive). Check your game's controls.")
+        self.bh_current = QComboBox()
+        self.bh_current.setEditable(True)
+        self.bh_current.setToolTip("Who you are playing as right now")
+        self.bh_switch = QCheckBox("Auto-switch")
+        self.bh_switch.setToolTip("Switch automatically when a guide step needs another character")
+        self.bh_switch.setChecked(bcfg.auto_switch)
+        cur_row = QHBoxLayout()
+        cur_row.addWidget(QLabel("Playing as"))
+        cur_row.addWidget(self.bh_current, 1)
+        cur_row.addWidget(self.bh_switch)
+        bf.addRow("Characters", self.bh_chars)
+        bf.addRow("", cur_row)
+        bh_hint = QLabel("All optional. The AI acts only on what the screen shows; a detour pauses the current "
+                         "guide step and resumes it afterwards. 'when shown' = only when the game shows the need.")
+        bh_hint.setObjectName("hint")
+        bh_hint.setWordWrap(True)
+        bf.addRow("", bh_hint)
+        self._fill_characters(bcfg.current_character)
+        scroll = self.behaviour_tab = QScrollArea()  # taller than the other tabs: scroll instead of growing
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(beh)
+        scroll.viewport().setAutoFillBackground(False)
+        tabs.addTab(scroll, "Behaviour")
+
         ai = self.claude_tab = QWidget()
         af = _form()
         ai.setLayout(af)
@@ -659,6 +739,7 @@ class MainWindow(QMainWindow):
         self._update_mode_pill()
         self.platform.currentIndexChanged.connect(self._on_platform_changed)
         self.game.currentIndexChanged.connect(self._on_game_changed)
+        self.bh_chars.editingFinished.connect(lambda: self._fill_characters())
         self.source.currentIndexChanged.connect(self._on_source_changed)
         self._on_source_changed(restart=False)
         for field in (self.windows, self.video_area):
@@ -1505,6 +1586,28 @@ class MainWindow(QMainWindow):
         text = self.video_area.text().strip().lower()
         return None if text in ("", "auto") else self._parse_rect(text, "Video area")
 
+    def _fill_characters(self, current: str | None = None) -> None:
+        names = [c.name for c in BehaviourConfig.parse_characters(self.bh_chars.text())]
+        keep = current if current is not None else self.bh_current.currentText()
+        self.bh_current.blockSignals(True)
+        self.bh_current.clear()
+        self.bh_current.addItems(names)
+        self.bh_current.setCurrentText(keep)
+        self.bh_current.blockSignals(False)
+
+    def _behaviour(self) -> BehaviourConfig:
+        """The Behaviour tab as a config (also what is saved)."""
+        cfg = BehaviourConfig(polite=self.bh_polite.isChecked(), greet_button=self.bh_greet.currentText(),
+                              defuse=self.bh_defuse.isChecked(),
+                              characters=BehaviourConfig.parse_characters(self.bh_chars.text()),
+                              current_character=self.bh_current.currentText().strip(),
+                              auto_switch=self.bh_switch.isChecked())
+        for key, (on, text, every) in self.bh_care.items():
+            rule = cfg.care[key]
+            rule.enabled, rule.every_min = on.isChecked(), every.value()
+            rule.objective = text.text().strip() or rule.objective
+        return cfg
+
     def _profile(self):
         """The selected platform profile (how video and input travel)."""
         return platform_profile(self.platform.currentData())
@@ -1705,8 +1808,18 @@ class MainWindow(QMainWindow):
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=MinimapConfig(roi=roi))
         game = self._game()
+        bcfg = self._behaviour()
+        for ch in bcfg.characters:
+            if ch.switch_combo:
+                try:
+                    parse_combo(ch.switch_combo)
+                except ValueError as exc:
+                    QMessageBox.warning(self, "Characters", f"Switch sequence for {ch.name}: {exc}")
+                    self.tabs.setCurrentWidget(self.behaviour_tab)
+                    return
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
-                             game_name=game.name, game_context=game.prompt_context)
+                             game_name=game.name, game_context=game.prompt_context,
+                             behaviour=bcfg.prompt_section())
         prov = self._prov()
         info = PROVIDERS[prov]
         m = info.model(self._model_id())
@@ -1757,7 +1870,12 @@ class MainWindow(QMainWindow):
                 self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
-                           guide_loader=self._load_guides, footage=self.footage)
+                           guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg)
+        self._live_behaviour = bcfg
+        on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
+            ["de-escalate"] if bcfg.defuse else [])
+        if on:
+            self._log("Behaviour: " + ", ".join(on))
         if self.guide is None and not use_queue:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
@@ -1795,6 +1913,10 @@ class MainWindow(QMainWindow):
     def on_agent_stopped(self) -> None:
         self._release()
         self.agent = None
+        live = getattr(self, "_live_behaviour", None)
+        if live is not None and live.current_character:  # switches made during the run
+            self.bh_current.setCurrentText(live.current_character)
+            self._live_behaviour = None
         if self.recorder is not None:
             try:
                 self._last_report = self.recorder.write(self.store)
@@ -1859,7 +1981,7 @@ class MainWindow(QMainWindow):
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
-                     ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked())):
+                     ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
     def closeEvent(self, event) -> None:

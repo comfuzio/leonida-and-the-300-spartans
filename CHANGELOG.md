@@ -12,6 +12,11 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **CI**: GitHub Actions builds and self-tests the Windows and Linux packages and attaches them to each release.
 - **Platform and game are separate settings** (design from PR #4): Platform picks how video and input travel, and Game picks the window, map/autodrive controls, HUD notes for the AI and the guide-search name. GTA VI is the built-in game.
 - **Local AI models** (design from PR #7): **Ollama** (native API with structured outputs) and **LM Studio** as providers. They need no key, cost nothing and accept loopback addresses only. **Vision check** sends a random test image and passes a model only if it reads it correctly and answers in valid JSON. Local models also work for achievement planning and in the footage lab.
+- **Behaviour tab** (all optional and configurable):
+  - Greet NPCs politely, and de-escalate conflicts (never fight; leave trouble).
+  - Care detours (sleep when tired, eat when hungry, gym) that trigger when the game shows the need or on a timer, then resume the paused guide step.
+  - Playable characters with switch sequences, and auto-switching when a planned step needs a specific character.
+- **Collision awareness** (PR #8): the AI watches for traffic, pedestrians, animals and hostile NPCs. It waits briefly and slows down in busy areas rather than stopping.
 - F12 also works inside Leonida when the global hotkey is unavailable.
 - Fix: the Windows updater now copies every file, even when robocopy considers it unchanged (same size and time).
 

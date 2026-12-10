@@ -52,7 +52,7 @@ def test_plan_achievement_builds_queue(monkeypatch):
                                PlanStep(name="Letter Scrap #1", objective="Collect Letter Scrap #1", kind="collectible",
                                         location_hint="behind the diner on Ocean Drive",
                                         completion_signal="Letter Scrap 1/50",
-                                        source_url="https://www.powerpyx.com/gta-6-letters/")])
+                                        source_url="https://www.powerpyx.com/gta-6-letters/", character="")])
     llm = NS(model="any-model", currency="$",
              structured=lambda system, text, schema, effort: StructuredResult(plan, 0.02, "any-model"))
     searcher = lambda q: guide_finder.SearchResult([guide_finder.GuideHit(guide.url, "PowerPyx")], 0.01, 1)
