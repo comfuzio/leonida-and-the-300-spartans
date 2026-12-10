@@ -8,6 +8,7 @@ Global F12 = emergency release of every virtual controller input.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -68,6 +69,7 @@ class Bridge(QObject):
     lab_progress = Signal(str)
     lab_done = Signal(object, str)
     update_checked = Signal(object, str, bool)  # release or None, error, manual
+    update_staged = Signal(object, str, str)  # release, staged folder, error
     plan_progress = Signal(str)
     queue_changed = Signal()
 
@@ -610,6 +612,7 @@ class MainWindow(QMainWindow):
         self._about: AboutDialog | None = None
         self.about_btn.clicked.connect(self.on_about)
         self.bridge.update_checked.connect(self.on_update_checked)
+        self.bridge.update_staged.connect(self.on_update_staged)
         last = float(self.settings.value("update_last_check", 0) or 0)
         if self.settings.value("update_auto_check", True, type=bool) and time.time() - last > 24 * 3600:
             QTimer.singleShot(4000, lambda: self.check_for_updates(manual=False))
@@ -1153,6 +1156,24 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Update", "Stop the agent before updating.")
             return
         kind = updater.install_kind()
+        if kind == "frozen":
+            if not rel.build_url():
+                QMessageBox.information(self, "Update", f"Release {rel.version} has no download for this PC yet."
+                                        f"\n\nRelease page: {rel.url}")
+                return
+            self._log(f"Downloading Leonida {rel.version}… (Leonida restarts when it is ready)")
+            if self._about is not None:
+                self._about.set_status(f"Downloading {rel.version}…", ui.INFO)
+
+            def work() -> None:
+                try:
+                    new_dir = updater.stage_build(rel, log=self.bridge.log.emit)
+                    self.bridge.update_staged.emit(rel, str(new_dir), "")
+                except Exception as exc:  # noqa: BLE001
+                    self.bridge.update_staged.emit(rel, "", str(exc))
+
+            threading.Thread(target=work, name="UpdateDownload", daemon=True).start()
+            return
         if kind == "git":
             blocker = updater.git_blocker()
             if blocker:
@@ -1166,6 +1187,26 @@ class MainWindow(QMainWindow):
             return
         self._log(f"Updating to {rel.version} - Leonida will restart.")
         self._save_settings()
+        self.close()
+
+    @Slot(object, str, str)
+    def on_update_staged(self, rel, new_dir: str, err: str) -> None:
+        if err:
+            self._log(f"Update failed: {err}")
+            QMessageBox.warning(self, "Update", f"The update could not be downloaded:\n{err}\n\nRelease page: {rel.url}")
+            return
+        if self.agent is not None:
+            self._log("Update downloaded but the agent is running - update again from About when it is stopped.")
+            return
+        try:
+            updater.launch_frozen_update(rel, Path(new_dir))
+        except OSError as exc:
+            QMessageBox.critical(self, "Update", f"Could not start the updater:\n{exc}")
+            return
+        self._log(f"Installing {rel.version} - Leonida will restart.")
+        self._save_settings()
+        if self._about is not None:
+            self._about.accept()
         self.close()
 
     # ------------------------------------------------------------- footage lab
@@ -1747,13 +1788,49 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def self_test() -> dict[str, str]:
+    """Load every part a build must bundle; no network, no AI calls, no controller input."""
+    import importlib
+    results: dict[str, str] = {}
+
+    def check(name: str, fn) -> None:
+        try:
+            out = fn()
+            results[name] = "ok" + (f" ({out})" if out else "")
+        except Exception as exc:  # noqa: BLE001 - report everything
+            results[name] = f"FAIL {exc!r}"[:300]
+
+    for mod in ("anthropic", "openai", "google.genai", "httpx2", "pydantic", "cv2", "numpy", "lxml.etree", "bs4",
+                "mss", "windows_capture", "cv2_enumerate_cameras", "lab", "footage", "updater"):
+        check(mod, lambda m=mod: getattr(importlib.import_module(m), "__version__", ""))
+    check("vgamepad (ViGEmClient.dll)", lambda: importlib.import_module("vgamepad") and "")
+    check("keyring backend", lambda: type(__import__("keyring").get_keyring()).__name__)
+    check("guide parser", lambda: len(__import__("ign_scraper").parse_guide(
+        "<article><h2>X</h2><p>" + "text " * 60 + "</p></article>", "https://www.ign.com/x").sections))
+    check("tls certificates", lambda: __import__("ssl").create_default_context() and "")
+    return results
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    testing = "--self-test" in sys.argv
     app = QApplication(sys.argv)
     app.setApplicationName("Leonida Autopilot")
     ui.apply_theme(app)
     win = MainWindow()
     win.show()
+    if testing:
+        # Show the window briefly, then report what loaded and exit (used to verify packaged builds).
+        def finish() -> None:
+            res = self_test()
+            res["main window"] = "ok" if win.isVisible() else "FAIL not visible"
+            report = LOG_DIR / "self-test.json"
+            report.write_text(json.dumps({"version": __version__, "frozen": bool(getattr(sys, "frozen", False)),
+                                          "results": res}, indent=2), encoding="utf-8")
+            failed = [k for k, v in res.items() if not v.startswith("ok")]
+            win.close()
+            app.exit(1 if failed else 0)
+        QTimer.singleShot(2500, finish)
     try:
         return app.exec()
     finally:

@@ -2,6 +2,12 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## 0.4.1 - 2026-12-10
+
+- **Packaged Windows app**: `Leonida-<version>-windows-x64.zip` on each release. Unzip it and run `Leonida.exe`; no Python install is needed. Built with `build.py` (PyInstaller), which self-tests the build before packaging.
+- **The updater updates the packaged app**: it downloads the matching build and backs up the current folder. A console window then swaps the files and restarts Leonida, restoring the backup if anything fails.
+- `Leonida.exe --self-test` checks that every bundled part loads (AI SDKs, OpenCV, gamepad driver library, capture, key vault, parser) and writes a report to `%LOCALAPPDATA%\Leonida\logs\self-test.json`.
+
 ## 0.4.0 - 2026-12-10
 
 - **About box** (header → About): version, author ([comfuzio](https://comfuzio.eu), [github.com/comfuzio](https://github.com/comfuzio)), license and source link.

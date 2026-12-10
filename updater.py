@@ -24,15 +24,17 @@ import subprocess
 import sys
 import time
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from version import APP_NAME, REPO, __version__, is_newer
+from version import APP_NAME, REPO, __version__, asset_name, is_newer
 
-APP_DIR = Path(__file__).resolve().parent
+# Packaged build: the folder holding Leonida.exe. Source install: the folder holding this file.
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Leonida"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
-_ALLOWED_HOSTS = ("api.github.com", "codeload.github.com", "github.com")
+_ALLOWED_HOSTS = ("api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
+                  "release-assets.githubusercontent.com")
 _SKIP_DIRS = {".venv", "venv", ".git", "__pycache__", ".claude", ".pytest_cache"}
 _HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": f"Leonida-Autopilot/{__version__}",
             "X-GitHub-Api-Version": "2022-11-28"}
@@ -47,6 +49,11 @@ class Release:
     url: str  # release page
     zip_url: str
     published: str = ""
+    assets: dict[str, str] = field(default_factory=dict)  # file name -> download URL
+
+    def build_url(self) -> str | None:
+        """Download URL of the packaged build for this PC, if the release has one."""
+        return self.assets.get(asset_name(self.version))
 
     @property
     def newer(self) -> bool:
@@ -81,14 +88,19 @@ def check_latest(client=None) -> Release | None:
         if own:
             client.close()
     tag = data.get("tag_name") or ""
+    assets = {a.get("name", ""): a.get("browser_download_url", "") for a in data.get("assets") or []
+              if a.get("state", "uploaded") == "uploaded"}
     return Release(version=tag.lstrip("vV"), tag=tag, name=data.get("name") or tag, notes=data.get("body") or "",
                    url=data.get("html_url") or "", zip_url=data.get("zipball_url") or "",
-                   published=(data.get("published_at") or "")[:10])
+                   published=(data.get("published_at") or "")[:10], assets=assets)
 
 
 # ------------------------------------------------------------- install kinds
 def install_kind(app_dir: Path = APP_DIR) -> str:
-    """'git' for a clone (updated with git), 'files' for a downloaded copy."""
+    """'frozen' for the packaged Leonida.exe, 'git' for a clone (updated with git), 'files' for a
+    downloaded source copy."""
+    if getattr(sys, "frozen", False):
+        return "frozen"
     has_git = bool(shutil.which("git")) or Path(_GIT_DEFAULT).exists()
     return "git" if (app_dir / ".git").exists() and has_git else "files"
 
@@ -201,6 +213,88 @@ def launch_update(release: Release, python: str = sys.executable, app_dir: Path 
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
     subprocess.Popen([python, str(app_dir / "updater.py"), "--apply", str(plan_path)], cwd=str(app_dir),
                      creationflags=flags, close_fds=True)
+
+
+# ----------------------------------------------------- packaged (frozen) build
+
+
+def stage_build(release: Release, app_dir: Path = APP_DIR, log=lambda m: None, client=None) -> Path:
+    """Download and unpack the release's build for this PC next to the data folder.
+    Returns the staged folder (the one holding Leonida.exe). Runs inside the app, before it quits."""
+    url = release.build_url()
+    if not url:
+        raise UpdateError(f"Release {release.version} has no {asset_name(release.version)} download for this PC")
+    if not (app_dir / "_internal").is_dir() or not (app_dir / "Leonida.exe").exists():
+        raise UpdateError(f"{app_dir} does not look like a Leonida build folder - update it by hand")
+    log(f"Downloading {asset_name(release.version)}…")
+    data = download_zip(url, client)
+    staging = DATA_DIR / "update-staging" / release.version
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    root = staging.resolve()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for m in zf.infolist():
+            dest = (root / m.filename).resolve()
+            if root not in dest.parents and dest != root:
+                raise UpdateError(f"Unsafe path in build: {m.filename}")
+        zf.extractall(root)
+    new = root / "Leonida"
+    if not (new / "Leonida.exe").exists():
+        raise UpdateError("The downloaded build has no Leonida.exe")
+    log(f"Unpacked to {new}")
+    return new
+
+
+def frozen_update_script(app_dir: Path, new_dir: Path, backup_dir: Path, pid: int, log_file: Path,
+                         start_app: bool = True) -> str:
+    """PowerShell that waits for Leonida to exit, backs it up, copies the new build in, restarts it,
+    and restores the backup if copying fails. Only the PyInstaller-owned ``_internal`` folder is
+    mirrored (stale files removed); top-level files are copied, nothing else in the folder is deleted."""
+    q = lambda p: "'" + str(p).replace("'", "''") + "'"  # noqa: E731 - PowerShell single-quoted literal
+    start = f"Start-Process -FilePath (Join-Path {q(app_dir)} 'Leonida.exe')" if start_app else "# no restart"
+    return f"""$ErrorActionPreference = 'Continue'
+Start-Transcript -Path {q(log_file)} -Append | Out-Null
+Write-Host 'Leonida update: waiting for Leonida to close...'
+Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+function Copy-Tree($from, $to, $mirror) {{
+    $flags = @('/R:3', '/W:1', '/NFL', '/NDL', '/NJH', '/NP')
+    if ($mirror) {{ $flags += '/MIR' }} else {{ $flags += '/LEV:1' }}
+    robocopy $from $to @flags | Out-Host
+    return ($LASTEXITCODE -lt 8)
+}}
+Write-Host 'Backing up the current version...'
+$ok = (Copy-Tree {q(app_dir)} {q(backup_dir)} $true)
+if ($ok) {{
+    Write-Host 'Installing the new version...'
+    $ok = (Copy-Tree {q(new_dir / '_internal')} {q(app_dir / '_internal')} $true) -and (Copy-Tree {q(new_dir)} {q(app_dir)} $false)
+    if (-not $ok) {{
+        Write-Host 'Install failed - restoring the previous version.'
+        Copy-Tree {q(backup_dir / '_internal')} {q(app_dir / '_internal')} $true | Out-Null
+        Copy-Tree {q(backup_dir)} {q(app_dir)} $false | Out-Null
+    }}
+}} else {{
+    Write-Host 'Backup failed - nothing was changed.'
+}}
+if ($ok) {{ Remove-Item -Recurse -Force {q(new_dir.parent)} -ErrorAction SilentlyContinue; Write-Host 'Update finished.' }}
+else {{ Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('The Leonida update did not complete. The previous version was kept. Log: {str(log_file).replace("'", "''")}', 'Leonida update') | Out-Null }}
+Stop-Transcript | Out-Null
+{start}
+if ($ok) {{ exit 0 }} else {{ exit 1 }}
+"""
+
+
+def launch_frozen_update(release: Release, new_dir: Path, app_dir: Path = APP_DIR) -> Path:
+    """Write and start the swap script in its own window; the caller must then quit the app."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = DATA_DIR / "update-backup" / __version__
+    script = DATA_DIR / f"update-{release.version}.ps1"
+    log_file = DATA_DIR / "logs" / f"update-{stamp}.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(frozen_update_script(app_dir, new_dir, backup, os.getpid(), log_file), encoding="utf-8-sig")
+    subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
+    return script
 
 
 # ------------------------------------------------------------------- helper

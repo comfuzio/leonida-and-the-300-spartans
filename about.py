@@ -45,8 +45,9 @@ class AboutDialog(QDialog):
         lay.addWidget(info)
 
         lay.addSpacing(8)
-        self.status = QLabel("Install: " + ("git clone (updates with git)" if install_kind == "git"
-                                            else "downloaded copy"))
+        self.status = QLabel("Install: " + {"git": "git clone (updates with git)",
+                                            "frozen": "packaged app (Leonida.exe)"}.get(install_kind,
+                                                                                        "downloaded source copy"))
         self.status.setObjectName("hint")
         self.status.setWordWrap(True)
         self.status.setOpenExternalLinks(True)

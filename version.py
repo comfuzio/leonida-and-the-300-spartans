@@ -4,7 +4,7 @@ Bump ``__version__`` and add a CHANGELOG.md entry for every release; tag the rel
 on GitHub so the updater finds it.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 APP_NAME = "Leonida Autopilot"
 AUTHOR = "comfuzio"
@@ -13,6 +13,21 @@ AUTHOR_GITHUB = "https://github.com/comfuzio"
 REPO = "comfuzio/leonida-and-the-300-spartans"
 REPO_URL = f"https://github.com/{REPO}"
 LICENSE = "MIT"
+
+
+def platform_tag() -> tuple[str, str]:
+    """('windows', 'x64') / ('windows', 'arm64') / ('linux', 'x64') ..."""
+    import platform
+    import sys
+    os_name = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    cpu = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    return os_name, cpu
+
+
+def asset_name(version: str = __version__, os_name: str | None = None, cpu: str | None = None) -> str:
+    """Release asset file name of a packaged build, e.g. Leonida-0.4.1-windows-x64.zip."""
+    d_os, d_cpu = platform_tag()
+    return f"Leonida-{version}-{os_name or d_os}-{cpu or d_cpu}.zip"
 
 
 def parse_version(text: str) -> tuple[int, ...]:
