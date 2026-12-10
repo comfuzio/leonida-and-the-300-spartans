@@ -150,6 +150,11 @@ class Score:
     troph_tp: int = 0
     troph_fp: int = 0
     troph_fn: int = 0
+    hazard_tp: int = 0
+    hazard_fp: int = 0
+    hazard_fn: int = 0
+    hazard_n: int = 0
+    hazard_exact: int = 0
     agree_n: int = 0
     agree: int = 0
     cost: float = 0.0
@@ -160,11 +165,15 @@ class Score:
         return f"{100 * a / b:.0f}%" if b else "-"
 
     def precision(self, kind: str) -> str:
-        tp, fp = (self.pick_tp, self.pick_fp) if kind == "pickups" else (self.troph_tp, self.troph_fp)
+        values = {"pickups": (self.pick_tp, self.pick_fp), "trophies": (self.troph_tp, self.troph_fp),
+                  "hazards": (self.hazard_tp, self.hazard_fp)}
+        tp, fp = values[kind]
         return self._pct(tp, tp + fp)
 
     def recall(self, kind: str) -> str:
-        tp, fn = (self.pick_tp, self.pick_fn) if kind == "pickups" else (self.troph_tp, self.troph_fn)
+        values = {"pickups": (self.pick_tp, self.pick_fn), "trophies": (self.troph_tp, self.troph_fn),
+                  "hazards": (self.hazard_tp, self.hazard_fn)}
+        tp, fn = values[kind]
         return self._pct(tp, tp + fn)
 
     def row(self) -> dict[str, str]:
@@ -175,6 +184,9 @@ class Score:
                 "Status ok": self._pct(self.status_ok, self.status_n),
                 "Pickups P/R": f"{self.precision('pickups')} / {self.recall('pickups')}",
                 "Trophies P/R": f"{self.precision('trophies')} / {self.recall('trophies')}",
+                "Hazard frames": str(self.hazard_n),
+                "Hazards P/R": f"{self.precision('hazards')} / {self.recall('hazards')}",
+                "Hazards exact": self._pct(self.hazard_exact, self.hazard_n),
                 "Same as original": self._pct(self.agree, self.agree_n),
                 "Avg latency": f"{self.latency / n:.1f}s",
                 "Cost / frame": f"{self.run.currency}{self.cost / max(1, self.frames):.4f}",
@@ -212,6 +224,13 @@ def score(rec: Recording, run: Run, original: Run | None = None) -> Score:
                     sc.pick_tp, sc.pick_fp, sc.pick_fn = sc.pick_tp + tp, sc.pick_fp + fp, sc.pick_fn + fn
                 else:
                     sc.troph_tp, sc.troph_fp, sc.troph_fn = sc.troph_tp + tp, sc.troph_fp + fp, sc.troph_fn + fn
+            if lab.hazards is not None and isinstance(d.get("hazards_seen"), list):
+                want, got = _names(lab.hazards), _names(d.get("hazards_seen"))
+                sc.hazard_n += 1
+                sc.hazard_exact += int(want == got)
+                sc.hazard_tp += len(want & got)
+                sc.hazard_fp += len(got - want)
+                sc.hazard_fn += len(want - got)
         if original is not None and run is not original:
             od = (original.results.get(sid) or {}).get("decision")
             if od is not None:
@@ -247,9 +266,12 @@ def write_report(rec: Recording, runs: list[Run] | None = None) -> Path:
             for kind, truth in (("pickups", lab.pickups), ("trophies", lab.trophies)):
                 if truth is not None:
                     checks.append(_names(truth) == _names(d.get(f"{kind}_seen")))
+            if lab.hazards is not None and isinstance(d.get("hazards_seen"), list):
+                checks.append(_names(lab.hazards) == _names(d.get("hazards_seen")))
             ok = all(checks) if checks else None
         cls = "" if ok is None else ("good" if ok else "bad")
-        seen = ", ".join((d.get("pickups_seen") or []) + [f"🏆 {t}" for t in d.get("trophies_seen") or []])
+        seen = ", ".join((d.get("pickups_seen") or []) + [f"🏆 {t}" for t in d.get("trophies_seen") or []]
+                          + [f"⚠ {h}" for h in d.get("hazards_seen") or []])
         status = d.get("target_status", "")
         return (f"<td class='{cls}'><b>{html.escape(d.get('action', ''))}</b>"
                 + (f" · {html.escape(status)}" if status and status != "working" else "")
@@ -269,6 +291,8 @@ def write_report(rec: Recording, runs: list[Run] | None = None) -> Path:
             parts.append("pickups: " + (", ".join(lab.pickups) or "none"))
         if lab.trophies is not None:
             parts.append("trophies: " + (", ".join(lab.trophies) or "none"))
+        if lab.hazards is not None:
+            parts.append("hazards: " + (", ".join(lab.hazards) or "none"))
         if lab.note:
             parts.append(lab.note)
         return "<td class='lab'>" + "<br>".join(html.escape(p) for p in parts) + "</td>"
@@ -296,7 +320,11 @@ th{{color:#8a91a3;font-weight:600;position:sticky;top:0;background:#0b0d12}}img{
 td.good{{background:rgba(34,197,94,.12)}}td.bad{{background:rgba(239,68,68,.14)}}td.na{{color:#5c6375}}td.lab{{color:#f59e0b}}
 </style></head><body><h1>Footage lab · {title}</h1><div class="meta">{meta}</div>
 <h2>Scores</h2><table>{summary}</table>
-<p class="d">Action/Status/Pickups/Trophies are scored only on labelled frames. P/R = precision / recall.
+<p class="d">Action/Status/Pickups/Trophies/Hazards are scored only on labelled frames. Hazard frames counts
+labelled frames with a hazard output; Hazards exact is the fraction with an exactly matching category set.
+P/R = category-level precision / recall.
+Hazards are category-level labels for visible hazards that block, cross, or make the immediate planned path uncertain;
+older decisions without hazards_seen are skipped for hazard scoring.
 "Same as original" = same action and target status as the recorded model.</p>
 <h2>Frames</h2><table>{head}{rows}</table></body></html>
 """

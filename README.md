@@ -201,6 +201,8 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 4. **Replay**: pick any provider/model in the AI tab and press **Replay**. Leonida shows the estimated cost, then asks that model the same questions, frame by frame. **Labelled only** keeps it cheap.
 5. **Compare**: **Report** opens a side-by-side table with every model run on the recording: valid answers, action and status accuracy, pickup/trophy precision and recall, agreement with the original model, latency and cost per frame. Each frame shows each model's answer, coloured against your label.
 
+**Hazards** (collision awareness): label the visible hazard categories on the immediate planned path - `vehicle`, `pedestrian`, `animal`, `hostile_npc` or `other` - `none` when the path is clear, or leave it blank to not score the frame. A relevant hazard blocks, crosses or makes the path uncertain; distant/background actors don't count. Reports show category precision/recall and exact matches; runs recorded before `hazards_seen` existed are left out of this metric.
+
 The same works from the command line, with the keys saved in the app:
 
 ```powershell

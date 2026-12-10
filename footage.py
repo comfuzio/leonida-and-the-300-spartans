@@ -112,11 +112,12 @@ class Label:
     pickups: list[str] | None = None
     trophies: list[str] | None = None
     note: str = ""
+    hazards: list[str] | None = None
 
     @property
     def empty(self) -> bool:
         return (self.actions is None and self.target_status is None and self.pickups is None
-                and self.trophies is None and not self.note)
+                and self.trophies is None and self.hazards is None and not self.note)
 
 
 @dataclass

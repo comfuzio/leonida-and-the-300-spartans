@@ -65,7 +65,7 @@ def main() -> int:
     base = dict(observation="Route continues right at the junction.", reasoning="Follow the GPS.",
                 action="follow_gps", button="none", hold_seconds=4, speed=0.7, stick_x=0, stick_y=0, zoom=0,
                 progress_note="On route.", target_status="working", pickups_seen=[], trophies_seen=[],
-                needs_seen=[])
+                needs_seen=[], hazards_seen=["vehicle"])
     for i in range(12):
         ok, buf = cv2.imencode(".jpg", demo_frame(phase=i * 3))
         rec.record(buf.tobytes(), "Collect Letter Scrap #3", "", f"tele {i}", [],

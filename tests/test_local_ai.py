@@ -14,7 +14,7 @@ from local_ai import (DEFAULT_URLS, LocalBrain, LocalProviderError, list_local_m
 DECISION = {"observation": "A marked test scene.", "reasoning": "Continue.", "action": "wait", "button": "none",
             "hold_seconds": 1.0, "speed": 0.8, "stick_x": 0.0, "stick_y": 0.0, "zoom": 0.0,
             "progress_note": "Test.", "target_status": "working", "pickups_seen": ["Letter Scrap #3"],
-            "trophies_seen": [], "needs_seen": []}
+            "trophies_seen": [], "needs_seen": [], "hazards_seen": []}
 
 
 def test_base_url_normalisation_and_loopback_only():

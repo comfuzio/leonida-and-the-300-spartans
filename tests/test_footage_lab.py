@@ -7,7 +7,7 @@ from footage import FootageRecorder, Label, Recording, list_recordings, split_li
 
 BASE = dict(observation="o", reasoning="r", action="follow_gps", button="none", hold_seconds=1, speed=0.5,
             stick_x=0, stick_y=0, zoom=0, progress_note="n", target_status="working", pickups_seen=[],
-            trophies_seen=[], needs_seen=[])
+            trophies_seen=[], needs_seen=[], hazards_seen=[])
 
 
 def dec(**kw) -> Decision:
@@ -99,3 +99,23 @@ def test_agent_records_each_planner_call(tmp_path):
     a._decide(b"jpg", "obj", "tele", ["h"])
     line = json.loads((rec.folder / "samples.jsonl").read_text(encoding="utf-8"))
     assert line["telemetry"] == "tele" and line["decision"]["action"] == "follow_gps"
+
+
+def test_hazard_scoring(tmp_path):
+    rec = make_recording(tmp_path)
+    rec.set_label(1, Label(hazards=["vehicle", "pedestrian"]))
+    rec.set_label(2, Label(hazards=[]))
+    rec.set_label(3, Label(hazards=["animal"]))
+
+    def decide(jpeg, objective, guide, telemetry, history):
+        seen = {"tele 0": ["vehicle"], "tele 1": [], "tele 2": ["animal", "other"]}[telemetry]
+        return BrainResult(dec(hazards_seen=seen), 0.1, 0.0, 1, 1, "m")
+
+    run = lab.replay(rec, NS(model="m", effort="low", currency="$", decide=decide), "openai", workers=1)
+    sc = lab.score(rec, run)
+    assert (sc.hazard_n, sc.hazard_exact) == (3, 1)  # only frame 2 (clear path) matches exactly
+    assert (sc.hazard_tp, sc.hazard_fp, sc.hazard_fn) == (2, 1, 1)
+    assert sc.row()["Hazards P/R"] == "67% / 67%"
+    original = lab.score(rec, lab.recorded_run(rec))  # the recorded decisions reported no hazards
+    assert (original.hazard_n, original.hazard_exact) == (3, 1)
+    assert "hazards: vehicle, pedestrian" in lab.write_report(rec).read_text(encoding="utf-8")
