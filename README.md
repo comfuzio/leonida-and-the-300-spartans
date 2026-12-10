@@ -50,8 +50,17 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `app.py` | PySide6 GUI |
 | `about.py`, `version.py` | About box, version number and project links |
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
+| `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
 
-## Setup
+## Download (Windows)
+
+The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need the **ViGEmBus driver** (`winget install --id ViGEm.ViGEmBus`) and an AI key.
+
+- Windows may show a SmartScreen warning because the app is not code-signed yet: choose **More info → Run anyway**.
+- The packaged app updates itself from **About** (see [Updates](#updates)).
+- To build it yourself: `.venv\Scripts\python -m pip install -U -r requirements-dev.txt`, then `.venv\Scripts\python build.py`. The output in `dist\` is self-tested before it is zipped.
+
+## Setup (from source)
 
 ```powershell
 python -m venv .venv
@@ -185,6 +194,7 @@ Leonida checks [GitHub Releases](https://github.com/comfuzio/leonida-and-the-300
 
 **Update now** closes Leonida, installs the new version in a console window and starts it again. Your settings, API keys, records and footage are stored outside the program folder and are kept.
 
+- **Packaged app** (`Leonida.exe`): downloads the release's build for your PC, backs up the current folder to `%LOCALAPPDATA%\Leonida\update-backup\<old version>\`, swaps the files and restarts. If copying fails, it restores the backup. Only the program's own `_internal` folder is mirrored; nothing else in the folder is deleted.
 - **Git clone**: fast-forwards to the release tag. If you have local changes or are on another branch, it leaves your checkout alone and tells you to update with git.
 - **Downloaded copy**: downloads the release from GitHub (only github.com addresses are accepted). Each file it replaces is saved first to `%LOCALAPPDATA%\Leonida\update-backup\<old version>\`.
 - Then it installs the requirements into the same environment. A log is written to `%LOCALAPPDATA%\Leonida\logs\update-*.log`. If anything fails, the version you had starts again.

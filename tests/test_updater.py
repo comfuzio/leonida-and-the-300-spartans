@@ -109,6 +109,63 @@ def test_git_update_refuses_local_changes(clone):
     assert (clone / "app.py").read_text() == "my edit"
 
 
+def test_release_assets_and_build_url():
+    from version import asset_name
+    name = asset_name("9.0.0")
+    rel = updater.check_latest(FakeClient(200, {"tag_name": "v9.0.0", "assets": [
+        {"name": name, "browser_download_url": "https://github.com/x/releases/download/v9.0.0/" + name,
+         "state": "uploaded"},
+        {"name": "Leonida-9.0.0-linux-x64.zip", "browser_download_url": "https://github.com/x/l.zip"}]}))
+    assert rel.build_url().endswith(name)
+    assert asset_name("1.2.3", "windows", "arm64") == "Leonida-1.2.3-windows-arm64.zip"
+
+
+def _fake_build(folder, marker: str):
+    (folder / "_internal").mkdir(parents=True)
+    (folder / "Leonida.exe").write_text(f"exe {marker}")
+    (folder / "_internal" / "core.dll").write_text(f"core {marker}")
+    return folder
+
+
+def test_stage_build(tmp_path, monkeypatch):
+    from version import asset_name
+    monkeypatch.setattr(updater, "DATA_DIR", tmp_path / "data")
+    app = _fake_build(tmp_path / "app" / "Leonida", "old")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("Leonida/Leonida.exe", "exe new")
+        zf.writestr("Leonida/_internal/core.dll", "core new")
+    monkeypatch.setattr(updater, "download_zip", lambda url, client=None: buf.getvalue())
+    rel = updater.Release("9.0.0", "v9.0.0", "", "", "", "", assets={asset_name("9.0.0"): "https://github.com/a"})
+    new = updater.stage_build(rel, app)
+    assert (new / "Leonida.exe").read_text() == "exe new"
+    with pytest.raises(updater.UpdateError, match="does not look like"):
+        updater.stage_build(rel, tmp_path)  # not a build folder: never touched
+    with pytest.raises(updater.UpdateError, match="no Leonida"):
+        updater.stage_build(updater.Release("9.0.0", "v9.0.0", "", "", "", ""), app)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("powershell.exe"), reason="Windows PowerShell needed")
+def test_frozen_swap_script_really_runs(tmp_path):
+    app = _fake_build(tmp_path / "Leonida", "old")
+    (app / "_internal" / "stale.dll").write_text("removed upstream")
+    (app / "notes-the-user-kept.txt").write_text("keep me")
+    new = _fake_build(tmp_path / "staging" / "9.0.0" / "Leonida", "new")
+    backup, log = tmp_path / "backup", tmp_path / "update.log"
+    script = tmp_path / "u.ps1"
+    script.write_text(updater.frozen_update_script(app, new, backup, 0, log, start_app=False), encoding="utf-8-sig")
+    p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert (app / "Leonida.exe").read_text() == "exe new"
+    assert (app / "_internal" / "core.dll").read_text() == "core new"
+    assert not (app / "_internal" / "stale.dll").exists()  # _internal is mirrored
+    assert (app / "notes-the-user-kept.txt").read_text() == "keep me"  # nothing else deleted
+    assert (backup / "Leonida.exe").read_text() == "exe old" and (backup / "_internal" / "stale.dll").exists()
+    assert not (tmp_path / "staging" / "9.0.0").exists() and "Update finished" in log.read_text(encoding="utf-8-sig",
+                                                                                                errors="replace")
+
+
 def test_run_plan_files_install(tmp_path, monkeypatch):
     app = tmp_path / "app"
     app.mkdir()
