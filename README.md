@@ -44,6 +44,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `missions.py` | The target queue the agent works through |
 | `progress.py` | Your collected/unlocked records (`%LOCALAPPDATA%\Leonida\progress.json`), used to skip what you already have |
 | `reports.py` | Session report (HTML + Markdown + screenshots of each find) and the all-time progress report |
+| `footage.py` | Records every planner call (frame, prompt context, decision) and stores your labels |
+| `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
 | `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
 | `app.py` | PySide6 GUI |
 
@@ -128,6 +130,28 @@ Claude is the default and the most tested brain. You can switch to another provi
 - **Picked up by chance**: every pickup or trophy notification Claude reads on screen is recorded, even when it is not the current target. If that item is queued, it is ticked off and skipped later.
 - **Reports**: each time the agent stops, a session report is written to `%LOCALAPPDATA%\Leonida\reports\<time>\report.html`. It lists everything collected, already owned, picked up on the way and unlocked, with screenshots, guides used and Claude cost. **Progress report** opens the all-time list.
 
+## Footage lab (Lab tab): test and compare models without the console
+
+1. **Record**: tick **Record footage for the Lab** (Control card) and play a session; Dry run is fine. Each frame the AI looked at is saved with exactly what it was told (objective, telemetry, its notes, the guide excerpt) and what it answered, in `%LOCALAPPDATA%\Leonida\footage\<time>\`. That is about 6 MB per 10 minutes.
+2. **Browse**: open the **Lab** tab and drag the frame slider. The video view shows the recorded frame with the minimap and compass overlay. It uses the Capture tab's minimap box, so you can tune the box on recorded frames.
+3. **Label**: for frames that matter, enter the correct answer: acceptable actions, target status, pickup and trophy pop-ups visible (`none` when nothing is visible; leave a field empty to not score it). **Copy AI** fills the fields from the recorded answer, so you only fix what is wrong. **Save** moves to the next frame.
+4. **Replay**: pick any provider/model in the AI tab and press **Replay**. Leonida shows the estimated cost, then asks that model the same questions, frame by frame. **Labelled only** keeps it cheap.
+5. **Compare**: **Report** opens a side-by-side table with every model run on the recording: valid answers, action and status accuracy, pickup/trophy precision and recall, agreement with the original model, latency and cost per frame. Each frame shows each model's answer, coloured against your label.
+
+The same works from the command line, with the keys saved in the app:
+
+```powershell
+.venv\Scripts\python lab.py list
+```
+```powershell
+.venv\Scripts\python lab.py run latest --provider openai --model gpt-6-luna --labelled
+```
+```powershell
+.venv\Scripts\python lab.py report latest
+```
+
+**Share recordings**: a recording folder (frames + labels) is the most useful thing you can attach to an issue. It holds only game frames and prompt text, no keys.
+
 ## Tuning
 
 - **Minimap box** is given as frame fractions `x0, y0, x1, y1`. HSV ranges, the steering annulus and the player-arrow centre are in `MinimapConfig`. The compass strip is in `CompassConfig`. PD gains are in `SteeringController`.
@@ -144,7 +168,7 @@ Claude is the default and the most tested brain. You can switch to another provi
 Every Spartan counts. You can contribute in any of these ways:
 
 - **Open a pull request.** Fixes, HUD calibrations, new profiles and better prompts are all welcome. Use your own Claude tokens to test your changes (and to write them with Claude Code if you like).
-- **Open an issue** with a short clip or screenshot when the agent gets confused. Real footage is the most valuable thing for tuning.
+- **Open an issue** with a short clip, screenshot or, best of all, a Lab recording folder when the agent gets confused. Real footage is the most valuable thing for tuning.
 - Share working settings for your setup: capture card, platform, button timings.
 
 Ground rules:

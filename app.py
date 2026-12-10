@@ -21,7 +21,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -39,6 +39,8 @@ from controller import Controller, PadState
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
 from guide_sources import SOURCES
 from ign_scraper import Guide, GuideError, combine_guides, fetch_guide
+import lab as labmod
+from footage import FootageRecorder, Label, Recording, list_recordings, split_list
 from missions import MissionQueue, Target
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
@@ -60,6 +62,8 @@ class Bridge(QObject):
     hotkey = Signal()
     plan_done = Signal(object)
     models_done = Signal(list, str)
+    lab_progress = Signal(str)
+    lab_done = Signal(object, str)
     plan_progress = Signal(str)
     queue_changed = Signal()
 
@@ -108,6 +112,7 @@ class MainWindow(QMainWindow):
         self.queue = MissionQueue.from_json(self.settings.value("queue", "") or "{}")
         self.recorder: SessionRecorder | None = None
         self._fetch_client: anthropic.Anthropic | None = None
+        self.footage: FootageRecorder | None = None
         self._last_report = None
         self._last_preview = 0.0
         self._state = "idle"
@@ -438,12 +443,94 @@ class MainWindow(QMainWindow):
         af.addRow("Plan every", self.interval)
         self._ai_form = af
         tabs.addTab(ai, "AI")
+
+        lab_w = self.lab_tab = QWidget()
+        lf = _form()
+        lab_w.setLayout(lf)
+        self.lab_rec = QComboBox()
+        self.lab_rec.setToolTip("Recordings made with 'Record footage' ticked")
+        self.lab_refresh_btn = _button("↻", "", 36)
+        self.lab_refresh_btn.setToolTip("Reload the list of recordings")
+        self.lab_folder_btn = _button("Folder", "", 36)
+        self.lab_folder_btn.setToolTip("Open the recording's folder (share it to help tune Leonida)")
+        rec_row = QHBoxLayout()
+        rec_row.setSpacing(8)
+        rec_row.addWidget(self.lab_rec, 1)
+        rec_row.addWidget(self.lab_refresh_btn)
+        rec_row.addWidget(self.lab_folder_btn)
+        self.lab_slider = QSlider(Qt.Orientation.Horizontal)
+        self.lab_slider.setMinimum(0)
+        self.lab_next_btn = _button("Next unlabelled", "", 30)
+        frame_row = QHBoxLayout()
+        frame_row.setSpacing(8)
+        frame_row.addWidget(self.lab_slider, 1)
+        frame_row.addWidget(self.lab_next_btn)
+        self.lab_info = QLabel("No recording yet: tick 'Record footage' below and run a session.")
+        self.lab_info.setObjectName("hint")
+        self.lab_info.setWordWrap(True)
+        self.lab_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lab_actions = QLineEdit()
+        self.lab_actions.setPlaceholderText("acceptable actions, e.g. interact, sprint (empty = not scored)")
+        self.lab_status = QComboBox()
+        self.lab_status.addItem("(not scored)", "")
+        for st in ("working", "collected_now", "already_collected", "not_here"):
+            self.lab_status.addItem(st, st)
+        self.lab_pickups = QLineEdit()
+        self.lab_pickups.setPlaceholderText("pickup toasts visible, e.g. Letter Scrap #7 · 'none' · empty = not scored")
+        self.lab_trophies = QLineEdit()
+        self.lab_trophies.setPlaceholderText("trophy pop-ups visible · 'none' · empty = not scored")
+        self.lab_note = QLineEdit()
+        self.lab_note.setPlaceholderText("note (optional)")
+        self.lab_copy_btn = _button("Copy AI", "", 32)
+        self.lab_copy_btn.setToolTip("Fill the fields from what the recorded model answered, then fix what is wrong")
+        self.lab_save_btn = _button("Save", "primary", 32)
+        self.lab_save_btn.setToolTip("Save this frame's label and go to the next frame")
+        self.lab_status.setToolTip("Correct target status for this frame")
+        act_row = QHBoxLayout()
+        act_row.setSpacing(8)
+        act_row.addWidget(self.lab_actions, 3)
+        act_row.addWidget(self.lab_status, 2)
+        note_row = QHBoxLayout()
+        note_row.setSpacing(8)
+        note_row.addWidget(self.lab_note, 1)
+        note_row.addWidget(self.lab_copy_btn)
+        note_row.addWidget(self.lab_save_btn)
+        self.lab_labelled_only = QCheckBox("Labelled only")
+        self.lab_labelled_only.setToolTip("Replay only the frames you labelled (cheaper)")
+        self.lab_replay_btn = _button("Replay", "", 32)
+        self.lab_replay_btn.setToolTip("Ask the provider/model chosen in the AI tab about these frames "
+                                       "(shows the estimated cost first)")
+        self.lab_stop_btn = _button("Stop", "ghost", 32)
+        self.lab_stop_btn.setEnabled(False)
+        self.lab_report_btn = _button("Report", "", 32)
+        self.lab_report_btn.setToolTip("Open the side-by-side comparison of every model run on this recording")
+        run_row = QHBoxLayout()
+        run_row.setSpacing(8)
+        run_row.addWidget(self.lab_labelled_only)
+        run_row.addStretch(1)
+        for b in (self.lab_replay_btn, self.lab_stop_btn, self.lab_report_btn):
+            b.setStyleSheet("padding: 4px 12px;")
+            run_row.addWidget(b)
+        lf.addRow("Recording", rec_row)
+        lf.addRow("Frame", frame_row)
+        lf.addRow("", self.lab_info)
+        lf.addRow("Action", act_row)
+        lf.addRow("Pickups", self.lab_pickups)
+        lf.addRow("Trophies", self.lab_trophies)
+        lf.addRow("Note", note_row)
+        lf.addRow("Replay", run_row)
+        tabs.addTab(lab_w, "Lab")
         rl.addWidget(cfg_card)
 
         ctl = ui.Card("Control", margins=14)
         self.dry_run = QCheckBox("Dry run - watch and plan only, send no controller input")
         self.dry_run.setChecked(True)  # every launch starts safe; never restored from settings
         ctl.body.addWidget(self.dry_run)
+        self.record_footage = QCheckBox("Record footage for the Lab (about 6 MB per 10 minutes)")
+        self.record_footage.setChecked(self.settings.value("record_footage", False, type=bool))
+        self.record_footage.setToolTip("Saves each frame the AI looks at, what it was told and what it decided, "
+                                       "so you can label it and replay it against other models later.")
+        ctl.body.addWidget(self.record_footage)
         row = QHBoxLayout()
         row.setSpacing(10)
         self.start_btn = _button("Start", "primary")
@@ -494,6 +581,24 @@ class MainWindow(QMainWindow):
         self.bridge.plan_done.connect(self.on_plan_done)
         self.bridge.plan_progress.connect(self._log)
         self.bridge.queue_changed.connect(self._refresh_queue)
+        self.lab_recording: Recording | None = None
+        self._lab_stop = threading.Event()
+        self.lab_rec.currentIndexChanged.connect(self._on_lab_rec_changed)
+        self.lab_refresh_btn.clicked.connect(self._refresh_recordings)
+        self.lab_folder_btn.clicked.connect(lambda: self.lab_recording and QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.lab_recording.folder))))
+        self.lab_slider.valueChanged.connect(self._lab_show)
+        self.lab_next_btn.clicked.connect(self.on_lab_next_unlabelled)
+        self.lab_copy_btn.clicked.connect(self.on_lab_copy)
+        self.lab_save_btn.clicked.connect(self.on_lab_save)
+        self.lab_replay_btn.clicked.connect(self.on_lab_replay)
+        self.lab_stop_btn.clicked.connect(lambda: (self._lab_stop.set(), self._log("Lab: stopping after the "
+                                                                                     "calls in flight…")))
+        self.lab_report_btn.clicked.connect(self.on_lab_report)
+        self.bridge.lab_progress.connect(self._log)
+        self.bridge.lab_done.connect(self.on_lab_done)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self._refresh_recordings()
         self._refresh_queue()
         self.key_save_btn.clicked.connect(self.on_key_save)
         self.key_edit.returnPressed.connect(self.on_key_save)
@@ -959,6 +1064,194 @@ class MainWindow(QMainWindow):
         path = progress_report(self.store)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
+    # ------------------------------------------------------------- footage lab
+    def _refresh_recordings(self) -> None:
+        current = self.lab_rec.currentData()
+        self.lab_rec.blockSignals(True)
+        self.lab_rec.clear()
+        for path in list_recordings():
+            try:
+                rec = Recording.load(path)
+            except (OSError, ValueError):
+                continue
+            self.lab_rec.addItem(rec.summary(), str(path))
+        idx = self.lab_rec.findData(current) if current else -1
+        self.lab_rec.setCurrentIndex(idx if idx >= 0 else 0)
+        self.lab_rec.blockSignals(False)
+        self._on_lab_rec_changed()
+
+    def _on_lab_rec_changed(self) -> None:
+        path = self.lab_rec.currentData()
+        self.lab_recording = Recording.load(Path(path)) if path else None
+        rec = self.lab_recording
+        has = rec is not None and bool(rec.samples)
+        for w in (self.lab_slider, self.lab_next_btn, self.lab_save_btn, self.lab_copy_btn, self.lab_replay_btn,
+                  self.lab_report_btn, self.lab_folder_btn):
+            w.setEnabled(has)
+        if not has:
+            self.lab_info.setText("No recording yet: tick 'Record footage' below and run a session (Dry run is "
+                                  "fine). Every frame the AI looks at is saved here.")
+            return
+        self.lab_slider.blockSignals(True)
+        self.lab_slider.setMaximum(len(rec.samples) - 1)
+        self.lab_slider.setValue(0)
+        self.lab_slider.blockSignals(False)
+        self._lab_show(0)
+
+    def _lab_index(self) -> int:
+        return self.lab_slider.value()
+
+    def _lab_show(self, i: int) -> None:
+        rec = self.lab_recording
+        if rec is None or not rec.samples:
+            return
+        s = rec.samples[max(0, min(i, len(rec.samples) - 1))]
+        frame = cv2.imdecode(np.frombuffer(rec.frame_bytes(s), np.uint8), cv2.IMREAD_COLOR)
+        if frame is not None and self.tabs.currentWidget() is self.lab_tab:
+            try:
+                tracker = GpsTracker(MinimapConfig(roi=self._parse_roi()))
+            except ValueError:
+                tracker = GpsTracker()
+            # The overlay uses the Capture tab's minimap box, so the box can be tuned on recorded frames.
+            out = draw_overlay(frame, tracker.analyze(frame), CompassTracker().analyze(frame))
+            rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
+            h, w = rgb.shape[:2]
+            self.video.set_image(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
+        d = s.decision or {}
+        seen = ", ".join((d.get("pickups_seen") or []) + [f"🏆 {t}" for t in d.get("trophies_seen") or []])
+        lab = rec.labels.get(s.id)
+        self.lab_info.setText(
+            f"#{s.id} of {len(rec.samples)} · {s.target or s.objective[:60]} · "
+            f"{'labelled' if lab else 'not labelled'} ({len(rec.labels)} labelled)\n"
+            + (f"AI said: {d.get('action')} · {d.get('target_status')}" + (f" · saw {seen}" if seen else "")
+               + f"\n{d.get('observation', '')}" if d else f"AI error: {s.error}"))
+        lab = lab or Label()
+        self.lab_actions.setText(", ".join(lab.actions or []))
+        self.lab_status.setCurrentIndex(max(0, self.lab_status.findData(lab.target_status or "")))
+        self.lab_pickups.setText(self._lab_list_text(lab.pickups))
+        self.lab_trophies.setText(self._lab_list_text(lab.trophies))
+        self.lab_note.setText(lab.note)
+
+    @staticmethod
+    def _lab_list_text(items: list[str] | None) -> str:
+        return "" if items is None else ("none" if not items else ", ".join(items))
+
+    @staticmethod
+    def _lab_list(text: str) -> list[str] | None:
+        t = text.strip()
+        if not t:
+            return None
+        return [] if t.lower() in ("none", "-", "0") else split_list(t)
+
+    def on_lab_copy(self) -> None:
+        rec = self.lab_recording
+        if rec is None:
+            return
+        d = rec.samples[self._lab_index()].decision or {}
+        self.lab_actions.setText(d.get("action", ""))
+        self.lab_status.setCurrentIndex(max(0, self.lab_status.findData(d.get("target_status", ""))))
+        self.lab_pickups.setText(self._lab_list_text(d.get("pickups_seen") or []))
+        self.lab_trophies.setText(self._lab_list_text(d.get("trophies_seen") or []))
+
+    def on_lab_save(self) -> None:
+        rec = self.lab_recording
+        if rec is None:
+            return
+        s = rec.samples[self._lab_index()]
+        actions = split_list(self.lab_actions.text())
+        allowed = {"follow_gps", "sprint", "autodrive", "open_map", "map_cursor", "interact", "unstuck_reverse",
+                   "wait", "complete"}
+        bad = [a for a in actions if a not in allowed]
+        if bad:
+            QMessageBox.warning(self, "Label", f"Unknown action(s): {', '.join(bad)}\n\nUse: {', '.join(sorted(allowed))}")
+            return
+        rec.set_label(s.id, Label(actions=actions or None, target_status=self.lab_status.currentData() or None,
+                                  pickups=self._lab_list(self.lab_pickups.text()),
+                                  trophies=self._lab_list(self.lab_trophies.text()),
+                                  note=self.lab_note.text().strip()))
+        if self._lab_index() < self.lab_slider.maximum():
+            self.lab_slider.setValue(self._lab_index() + 1)
+        else:
+            self._lab_show(self._lab_index())
+
+    def on_lab_next_unlabelled(self) -> None:
+        rec = self.lab_recording
+        if rec is None:
+            return
+        n = len(rec.samples)
+        for k in range(1, n + 1):
+            i = (self._lab_index() + k) % n
+            if rec.samples[i].id not in rec.labels:
+                self.lab_slider.setValue(i)
+                return
+        self._log("Lab: every frame of this recording is labelled.")
+
+    def on_lab_replay(self) -> None:
+        rec = self.lab_recording
+        if rec is None or not rec.samples:
+            return
+        if self.agent is not None:
+            QMessageBox.information(self, "Replay", "Stop the agent before replaying footage.")
+            return
+        ids = [s.id for s in rec.samples if not self.lab_labelled_only.isChecked() or s.id in rec.labels]
+        if not ids:
+            QMessageBox.information(self, "Replay", "No labelled frames yet - label some or untick "
+                                    "'Only labelled frames'.")
+            return
+        prov, model = self._prov(), self._model_id()
+        info = PROVIDERS[prov]
+        est = labmod.estimate_replay(rec, prov, model, ids)
+        cost = f"about {info.currency}{est:.3f} (rough estimate)" if est is not None else "unknown (not in the price list)"
+        if QMessageBox.question(self, "Replay footage",
+                                f"Ask {info.name} / {model} about {len(ids)} recorded frame(s)?\n\n"
+                                f"Cost: {cost}, billed to your {info.name} account.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        brain = self._make_brain(rules=rec.meta.get("rules"))
+        if brain is None:
+            return
+        self._lab_stop = threading.Event()
+        self.lab_replay_btn.setEnabled(False)
+        self.lab_stop_btn.setEnabled(True)
+        self._log(f"Lab: replaying {len(ids)} frames with {info.name} / {model}…")
+
+        def work() -> None:
+            try:
+                run = labmod.replay(rec, brain, prov, ids, workers=3, stop=self._lab_stop,
+                                    progress=lambda i, n, s: self.bridge.lab_progress.emit(f"  [{i}/{n}] {s}"))
+                self.bridge.lab_done.emit(run, "")
+            except Exception as exc:  # noqa: BLE001
+                self.bridge.lab_done.emit(None, repr(exc))
+
+        threading.Thread(target=work, name="LabReplay", daemon=True).start()
+
+    @Slot(object, str)
+    def on_lab_done(self, run, err: str) -> None:
+        self.lab_replay_btn.setEnabled(True)
+        self.lab_stop_btn.setEnabled(False)
+        rec = self.lab_recording
+        if run is None or rec is None:
+            self._log(f"Lab: replay failed - {err}")
+            return
+        sc = labmod.score(rec, run, labmod.recorded_run(rec))
+        self._log("Lab result: " + " · ".join(f"{k} {v}" for k, v in sc.row().items()))
+        path = labmod.write_report(rec)
+        self._log(f"Lab: comparison report -> {path}")
+
+    def on_lab_report(self) -> None:
+        if self.lab_recording is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(labmod.write_report(self.lab_recording))))
+
+    def _on_tab_changed(self) -> None:
+        """While the Lab tab is open (and the agent is idle) the video view shows recorded frames."""
+        if self.agent is not None:
+            return
+        if self.tabs.currentWidget() is self.lab_tab:
+            self._preview_timer.stop()
+            self._lab_show(self._lab_index())
+        elif self._preview_cap is not None and not self._preview_timer.isActive():
+            self._preview_timer.start(50)
+
     def _load_guides(self, urls: list[str]) -> Guide | None:
         """Agent's guide loader (planner worker thread): direct fetch, Claude web_fetch if blocked."""
         guides, errors = fetch_many([GuideHit(u, u) for u in urls], limit=2, client=self._fetch_client,
@@ -1045,6 +1338,8 @@ class MainWindow(QMainWindow):
             self._preview_cap = None
 
     def _preview_tick(self) -> None:
+        if self.tabs.currentWidget() is self.lab_tab:
+            return  # the Lab shows recorded frames in the video view
         cap = self._preview_cap
         if cap is None:
             return
@@ -1214,9 +1509,20 @@ class MainWindow(QMainWindow):
                                         currency=getattr(brain, "currency", "$"))
         if self.guide is not None:
             self.recorder.add_guide(self.guide.title, self.guide.url)
+        self.footage = None
+        if self.record_footage.isChecked():
+            try:
+                self.footage = FootageRecorder({
+                    "provider": prov, "model": brain.model, "effort": brain.effort, "rules": rules,
+                    "objective": self.queue.title if use_queue and self.queue.title else objective,
+                    "platform": prof.key, "pad_type": self._pad_type(), "dry_run": pad.dry_run,
+                    "minimap_roi": list(roi), "video_area": list(video_area) if video_area else None})
+                self._log(f"Recording footage for the Lab -> {self.footage.folder}")
+            except OSError as exc:
+                self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
-                           guide_loader=self._load_guides)
+                           guide_loader=self._load_guides, footage=self.footage)
         if self.guide is None and not use_queue:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
@@ -1264,6 +1570,11 @@ class MainWindow(QMainWindow):
             except OSError as exc:
                 self._log(f"Could not write the session report: {exc}")
             self.recorder = None
+        if self.footage is not None:
+            self._log(f"Footage: {self.footage.count} frames ({self.footage.bytes_written / 1e6:.1f} MB) saved - "
+                      "open the Lab tab to label them or replay them against other models.")
+            self.footage = None
+            self._refresh_recordings()
         self._refresh_queue()
         self._save_settings()
         self.dry_run.setEnabled(True)
@@ -1313,7 +1624,7 @@ class MainWindow(QMainWindow):
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
-                     ("queue", self.queue.to_json())):
+                     ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked())):
             self.settings.setValue(k, v)
 
     def closeEvent(self, event) -> None:
