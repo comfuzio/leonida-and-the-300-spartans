@@ -17,7 +17,11 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
   - Care detours (sleep when tired, eat when hungry, gym) that trigger when the game shows the need or on a timer, then resume the paused guide step.
   - Playable characters with switch sequences, and auto-switching when a planned step needs a specific character.
 - **Collision awareness** (PR #8): the AI watches for traffic, pedestrians, animals and hostile NPCs. It waits briefly and slows down in busy areas rather than stopping.
+- **Hazard evaluation in the footage lab** (PR #10): label the hazards on the path (vehicle, pedestrian, animal, hostile NPC, other) and compare models on hazard precision and recall. The AI now reports what it sees in `hazards_seen`.
+- **README screenshots**, generated from the app with a demo frame (`docs/make_screenshots.py`).
+- The log names the AI that answered (`[OpenAI]`, `[Ollama]`, …) instead of always `[Claude]` (PR #11).
 - F12 also works inside Leonida when the global hotkey is unavailable.
+- The self-test checks that the gamepad library is bundled and reports whether the ViGEmBus driver is installed, instead of requiring it.
 - Fix: the Windows updater now copies every file, even when robocopy considers it unchanged (same size and time).
 
 ## 0.4.1 - 2026-12-10
