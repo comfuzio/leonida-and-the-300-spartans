@@ -1,0 +1,161 @@
+"""Regenerate the README screenshots (docs/screenshots/*.png) from the real GUI.
+
+    .venv\\Scripts\\python docs\\make_screenshots.py
+
+Runs Qt offscreen with demo content: a generated demo frame (no game footage is shipped), an example
+achievement queue and a demo Lab recording. Your saved settings are restored afterwards.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "docs" / "screenshots"
+sys.path.insert(0, str(ROOT))
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+if sys.platform == "win32":
+    os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
+
+def demo_frame(w: int = 1024, h: int = 576, phase: int = 0) -> np.ndarray:
+    """Generated stand-in for a game frame: sky/road gradient, a minimap with a teal GPS route
+    and a compass bar with the waypoint pin, in the colours Leonida's trackers look for."""
+    img = np.zeros((h, w, 3), np.uint8)
+    for y in range(h):  # dusk sky to asphalt
+        t = y / h
+        img[y] = (int(90 - 50 * t + 40 * t), int(60 + 20 * t), int(70 + 30 * (1 - t)))
+    cv2.fillPoly(img, [np.array([(w // 2 - 60, h // 2), (w // 2 + 60, h // 2), (w, h), (0, h)])], (45, 45, 50))
+    for i in range(6):  # lane marks
+        y0 = h // 2 + 20 + i * 45
+        cv2.line(img, (w // 2, y0), (w // 2, y0 + 22 + i * 4), (180, 200, 210), 3 + i // 2)
+    # minimap box (matches MinimapConfig.roi)
+    x0, y0, x1, y1 = int(0.017 * w), int(0.758 * h), int(0.234 * w), int(0.970 * h)
+    cv2.rectangle(img, (x0, y0), (x1, y1), (35, 38, 34), -1)
+    for k in range(4):
+        cv2.line(img, (x0, y0 + 25 + 30 * k), (x1, y0 + 10 + 30 * k), (70, 72, 70), 4)
+        cv2.line(img, (x0 + 40 + 50 * k, y0), (x0 + 30 + 50 * k, y1), (70, 72, 70), 4)
+    cx, cy = x0 + int(0.495 * (x1 - x0)), y0 + int(0.76 * (y1 - y0))
+    pts = np.array([(cx, cy), (cx + 8, cy - 30), (cx + 40, cy - 55), (cx + 75, cy - 70 + phase)], np.int32)
+    cv2.polylines(img, [pts], False, (205, 200, 30), 6)  # teal route (BGR)
+    cv2.drawMarker(img, (cx, cy), (255, 255, 255), cv2.MARKER_TRIANGLE_UP, 14, 2)
+    # compass bar with a teal waypoint pin right of centre
+    cv2.rectangle(img, (int(0.36 * w), 10), (int(0.64 * w), 38), (30, 30, 30), -1)
+    cv2.circle(img, (int(0.55 * w) + phase, 24), 9, (205, 200, 30), -1)
+    cv2.putText(img, "DEMO FRAME - generated, no game footage", (int(0.3 * w), int(0.42 * h)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.9, (235, 235, 235), 2, cv2.LINE_AA)
+    return img
+
+
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="leonida-shots-"))
+    import footage
+    footage.FOOTAGE_DIR = tmp / "footage"
+    from claude_brain import BrainResult, Decision
+    rec = footage.FootageRecorder({"provider": "claude", "model": "claude-sonnet-5-5", "effort": "low",
+                                   "rules": "", "objective": "Letter Scraps"})
+    base = dict(observation="Route continues right at the junction.", reasoning="Follow the GPS.",
+                action="follow_gps", button="none", hold_seconds=4, speed=0.7, stick_x=0, stick_y=0, zoom=0,
+                progress_note="On route.", target_status="working", pickups_seen=[], trophies_seen=[],
+                needs_seen=[])
+    for i in range(12):
+        ok, buf = cv2.imencode(".jpg", demo_frame(phase=i * 3))
+        rec.record(buf.tobytes(), "Collect Letter Scrap #3", "", f"tele {i}", [],
+                   BrainResult(Decision(**base), 1.2, 0.004, 2600, 220, "claude-sonnet-5-5"), "Letter Scrap #3")
+
+    from PySide6.QtCore import QSettings
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    settings = QSettings("Leonida", "Autopilot")
+    saved = {k: settings.value(k) for k in settings.allKeys()}
+    try:
+        import app as leonida
+        import ui
+        from about import AboutDialog
+        from missions import MissionQueue, Target
+        from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
+
+        qa = QApplication(sys.argv)
+        ui.apply_theme(qa)
+        win = leonida.MainWindow()
+        win.resize(1560, 920)
+        win.show()
+        win._stop_preview()
+
+        frame = demo_frame()
+        reading, compass = GpsTracker(MinimapConfig()).analyze(frame), CompassTracker().analyze(frame)
+        rgb = cv2.cvtColor(draw_overlay(frame, reading, compass), cv2.COLOR_BGR2RGB)
+        win.video.set_image(QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1],
+                                   QImage.Format.Format_RGB888).copy())
+        win._show_gps(reading.found, reading.error, compass.found, compass.error)
+        win.t_action.set("follow gps", "24 fps · motion 3.1", ui.ACCENT)
+        win.t_claude.set("38 calls", "102k in · 8.4k out")
+        win.t_cost.set("$0.142", "61k cached")
+        win.capture_pill.set("Capture device: Elgato 4K X", "ok")
+        win.log_view.clear() if hasattr(win.log_view, "clear") else None
+        for line in ("Demo screenshot: generated frame, no game or AI connected.",
+                     "TARGET 3/6: Letter Scrap #3\n  Collect Letter Scrap #3. Location: under the pier at Vice Beach",
+                     "Skipping 'Letter Scrap #2': already collected (in your records (incidental)).",
+                     "Picked up on the way: Letter Scrap #5 (it was queued - will skip it)"):
+            win._log(line)
+
+        win.achievement.setText("Paper Trail - all Letter Scraps")
+        win.objective.setText("Collect Letter Scrap #3. Location: under the pier at Vice Beach")
+        win.url.setText("https://www.powerpyx.com/gta-6-letter-scraps-locations/")
+        win.guide_status.setText("2 guide(s): PowerPyx, IGN")
+        win.queue = MissionQueue([
+            Target("Collect Letter Scrap #1", "Letter Scrap #1", status="collected"),
+            Target("Collect Letter Scrap #2", "Letter Scrap #2", status="already_collected",
+                   note="in your records (incidental)"),
+            Target("Collect Letter Scrap #3", "Letter Scrap #3", status="active"),
+            Target("Collect Letter Scrap #4", "Letter Scrap #4"),
+            Target("Collect Letter Scrap #5", "Letter Scrap #5", status="collected", note="picked up on the way"),
+            Target("Collect Letter Scrap #6", "Letter Scrap #6"),
+        ], title="Paper Trail")
+        win._refresh_queue()
+
+        def shot(name: str, widget=None) -> None:
+            qa.processEvents()
+            (widget or win).grab().save(str(OUT / f"{name}.png"))
+            print("saved", OUT / f"{name}.png")
+
+        win.tabs.setCurrentIndex(0)
+        shot("main")
+        win.provider.setCurrentIndex(win.provider.findData("openai"))
+        win.tabs.setCurrentWidget(win.claude_tab)
+        shot("ai-providers")
+        win.provider.setCurrentIndex(win.provider.findData("claude"))
+        win.tabs.setCurrentWidget(win.behaviour_tab)
+        win.bh_polite.setChecked(True)
+        win.bh_care["eat"][0].setChecked(True)
+        win.bh_care["sleep"][0].setChecked(True)
+        shot("behaviour")
+        win._refresh_recordings()
+        win.tabs.setCurrentWidget(win.lab_tab)
+        win.lab_slider.setValue(5)
+        shot("lab")
+        dlg = AboutDialog(win, True, "frozen")
+        dlg.set_status("✓ You have the latest version.", ui.SUCCESS)
+        dlg.show()
+        shot("about", dlg)
+        dlg.close()
+        win.close()
+    finally:
+        settings.clear()
+        for k, v in saved.items():
+            settings.setValue(k, v)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

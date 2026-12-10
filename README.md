@@ -4,6 +4,16 @@
 
 > ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
 
+## Screenshots
+
+![Leonida working through an achievement queue: the minimap route and compass pin are tracked on the video](docs/screenshots/main.png)
+
+| AI providers and models | Behaviour | Footage lab | About |
+|---|---|---|---|
+| ![AI tab](docs/screenshots/ai-providers.png) | ![Behaviour tab](docs/screenshots/behaviour.png) | ![Lab tab](docs/screenshots/lab.png) | ![About box](docs/screenshots/about.png) |
+
+The video in these screenshots is a generated demo frame (no game footage is included). Regenerate them with `.venv\Scripts\python docs\make_screenshots.py`.
+
 The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
 
 - A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
