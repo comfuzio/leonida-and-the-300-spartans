@@ -48,6 +48,7 @@ from about import AboutDialog
 from version import AUTHOR, __version__
 from behaviours import BehaviourConfig
 from footage import FootageRecorder, Label, Recording, list_recordings, split_list
+from hazards import HAZARD_KINDS
 from missions import MissionQueue, Target
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
@@ -587,6 +588,11 @@ class MainWindow(QMainWindow):
         self.lab_pickups.setPlaceholderText("pickup toasts visible, e.g. Letter Scrap #7 · 'none' · empty = not scored")
         self.lab_trophies = QLineEdit()
         self.lab_trophies.setPlaceholderText("trophy pop-ups visible · 'none' · empty = not scored")
+        self.lab_hazards = QLineEdit()
+        self.lab_hazards.setPlaceholderText("vehicle, pedestrian, animal, hostile_npc, other · 'none' · empty = not scored")
+        self.lab_hazards.setToolTip(
+            "Label visible hazards that block, cross, or make the immediate planned path uncertain. "
+            "Use other for an obstacle outside the listed categories; exclude distant/background actors.")
         self.lab_note = QLineEdit()
         self.lab_note.setPlaceholderText("note (optional)")
         self.lab_copy_btn = _button("Copy AI", "", 32)
@@ -625,6 +631,7 @@ class MainWindow(QMainWindow):
         lf.addRow("Action", act_row)
         lf.addRow("Pickups", self.lab_pickups)
         lf.addRow("Trophies", self.lab_trophies)
+        lf.addRow("Hazards", self.lab_hazards)
         lf.addRow("Note", note_row)
         lf.addRow("Replay", run_row)
         tabs.addTab(lab_w, "Lab")
@@ -1421,7 +1428,8 @@ class MainWindow(QMainWindow):
             h, w = rgb.shape[:2]
             self.video.set_image(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
         d = s.decision or {}
-        seen = ", ".join((d.get("pickups_seen") or []) + [f"🏆 {t}" for t in d.get("trophies_seen") or []])
+        seen = ", ".join((d.get("pickups_seen") or []) + [f"🏆 {t}" for t in d.get("trophies_seen") or []]
+                          + [f"⚠ {h}" for h in d.get("hazards_seen") or []])
         lab = rec.labels.get(s.id)
         self.lab_info.setText(
             f"#{s.id} of {len(rec.samples)} · {s.target or s.objective[:60]} · "
@@ -1433,6 +1441,7 @@ class MainWindow(QMainWindow):
         self.lab_status.setCurrentIndex(max(0, self.lab_status.findData(lab.target_status or "")))
         self.lab_pickups.setText(self._lab_list_text(lab.pickups))
         self.lab_trophies.setText(self._lab_list_text(lab.trophies))
+        self.lab_hazards.setText(self._lab_list_text(lab.hazards))
         self.lab_note.setText(lab.note)
 
     @staticmethod
@@ -1455,6 +1464,7 @@ class MainWindow(QMainWindow):
         self.lab_status.setCurrentIndex(max(0, self.lab_status.findData(d.get("target_status", ""))))
         self.lab_pickups.setText(self._lab_list_text(d.get("pickups_seen") or []))
         self.lab_trophies.setText(self._lab_list_text(d.get("trophies_seen") or []))
+        self.lab_hazards.setText(self._lab_list_text(d.get("hazards_seen") or []) if "hazards_seen" in d else "")
 
     def on_lab_save(self) -> None:
         rec = self.lab_recording
@@ -1468,9 +1478,16 @@ class MainWindow(QMainWindow):
         if bad:
             QMessageBox.warning(self, "Label", f"Unknown action(s): {', '.join(bad)}\n\nUse: {', '.join(sorted(allowed))}")
             return
+        hazards = self._lab_list(self.lab_hazards.text())
+        bad_hazards = [h for h in (hazards or []) if h not in HAZARD_KINDS]
+        if bad_hazards:
+            QMessageBox.warning(self, "Label", f"Unknown hazard category(s): {', '.join(bad_hazards)}\n\n"
+                                f"Use: {', '.join(HAZARD_KINDS)}")
+            return
         rec.set_label(s.id, Label(actions=actions or None, target_status=self.lab_status.currentData() or None,
                                   pickups=self._lab_list(self.lab_pickups.text()),
                                   trophies=self._lab_list(self.lab_trophies.text()),
+                                  hazards=hazards,
                                   note=self.lab_note.text().strip()))
         if self._lab_index() < self.lab_slider.maximum():
             self.lab_slider.setValue(self._lab_index() + 1)

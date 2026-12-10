@@ -18,6 +18,8 @@ from typing import Literal
 import anthropic
 from pydantic import BaseModel, Field
 
+from hazards import HazardKind
+
 log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -67,6 +69,10 @@ class Decision(BaseModel):
     needs_seen: list[Need] = Field(description="Character needs the game VISIBLY shows right now (status meter, "
                                                "message, animation): tired, hungry, low_fitness. Empty list if "
                                                "none or unsure - never guess.")
+    hazards_seen: list[HazardKind] = Field(description="Categories of visible hazards on or near the immediate "
+                                                       "planned path: vehicle, pedestrian, animal, hostile_npc, "
+                                                       "or other for an obstacle outside those categories. Exclude "
+                                                       "distant/background actors. Empty list if none.")
 
 
 SYSTEM_RULES_TEMPLATE = """\
@@ -98,6 +104,9 @@ the map -> get in a vehicle -> autodrive. Near the target, follow_gps / sprint a
 collect it.
 
 Collision awareness while under agent control:
+- Return hazards_seen using vehicle, pedestrian, animal, hostile_npc, or other (for an obstacle outside those
+  categories) when a visible hazard blocks, crosses, or makes the immediate planned path uncertain. Exclude
+  distant/background actors; do not infer motion from one frame.
 - Before choosing follow_gps or sprint, inspect the path immediately ahead for traffic, pedestrians, \
 animals and hostile NPCs. Never deliberately move into them.
 - If an obstacle is close, crossing the path, or hard to judge, choose wait with a short hold_seconds \
@@ -175,6 +184,7 @@ def clamp_decision(d: Decision) -> Decision:
     d.pickups_seen = d.pickups_seen[:10]
     d.trophies_seen = d.trophies_seen[:5]
     d.needs_seen = list(dict.fromkeys(d.needs_seen))[:3]
+    d.hazards_seen = d.hazards_seen[:10]
     return d
 
 

@@ -26,7 +26,7 @@ class FakePad:
 def decision(**kw) -> Decision:
     base = dict(observation="o", reasoning="r", action="wait", button="none", hold_seconds=1, speed=0.5,
                 stick_x=0, stick_y=0, zoom=0, progress_note="n", target_status="working",
-                pickups_seen=[], trophies_seen=[], needs_seen=[])
+                pickups_seen=[], trophies_seen=[], needs_seen=[], hazards_seen=[])
     base.update(kw)
     return Decision(**base)
 
