@@ -40,8 +40,9 @@ class SessionRecorder:
     ended: float | None = None
     events: list[Event] = field(default_factory=list)
     guides: list[tuple[str, str]] = field(default_factory=list)  # (title, url)
-    cost_usd: float = 0.0
+    cost_usd: float = 0.0  # in the AI provider's currency (see ``currency``)
     calls: int = 0
+    currency: str = "$"
     folder: Path = field(default_factory=lambda: REPORTS_DIR / time.strftime("%Y%m%d-%H%M%S"))
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -87,7 +88,7 @@ class SessionRecorder:
                  f"- Started: {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.started))}  ·  "
                  f"Duration: {self._duration()}",
                  f"- Mode: {'dry run' if self.dry_run else 'live input'}  ·  Model: {self.model}  ·  "
-                 f"Claude calls: {self.calls}  ·  Est. cost: ${self.cost_usd:.3f}",
+                 f"AI calls: {self.calls}  ·  Est. cost: {self.currency}{self.cost_usd:.3f}",
                  f"- Collected: {c.get('collected', 0)}  ·  Already had: {c.get('already_collected', 0)}  ·  "
                  f"Picked up on the way: {c.get('incidental', 0)}  ·  Trophies: {c.get('trophy', 0)}  ·  "
                  f"Not found: {c.get('not_found', 0)}", "", "## Timeline", ""]
@@ -108,7 +109,7 @@ class SessionRecorder:
         c = self.counts()
         tiles = [("Collected", c.get("collected", 0)), ("Already had", c.get("already_collected", 0)),
                  ("On the way", c.get("incidental", 0)), ("Trophies", c.get("trophy", 0)),
-                 ("Not found", c.get("not_found", 0)), ("Claude cost", f"${self.cost_usd:.2f}")]
+                 ("Not found", c.get("not_found", 0)), ("AI cost", f"{self.currency}{self.cost_usd:.2f}")]
         rows = "".join(
             f"<tr class='{e.kind}'><td>{time.strftime('%H:%M:%S', time.localtime(e.t))}</td>"
             f"<td><span class='tag'>{html.escape(_EVENT_LABEL.get(e.kind, e.kind))}</span></td>"

@@ -36,6 +36,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
 | `profiles.py` | Platform profiles (PlayStation / PC): window titles, button legend, map button, autodrive sequence |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
+| `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
 | `guide_sources.py` | The guide sites Leonida reads (IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
 | `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
@@ -55,7 +56,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -U -r requirements.txt
 ```
 - **ViGEmBus driver**: install or upgrade it to the latest release with `winget install --id ViGEm.ViGEmBus` (or `winget upgrade --id ViGEm.ViGEmBus`). The installer that vgamepad offers during `pip install` is an older version (1.17), so prefer winget. Close Leonida first; a reboot may be needed.
-- **Claude API key**: create one at https://platform.claude.com/settings/keys. Paste it in the app's **Claude** tab and press **Save**. It is stored in Windows Credential Manager, never in the project folder, settings or logs. **Test** checks it with a free call. `ANTHROPIC_API_KEY` also works.
+- **Claude API key**: create one at https://platform.claude.com/settings/keys. Paste it in the app's **AI** tab and press **Save**. It is stored in Windows Credential Manager, never in the project folder, settings or logs. **Test** checks it with a free call. `ANTHROPIC_API_KEY` also works. To use OpenAI, Gemini, Hetzner or another server instead, see [Choosing the AI](#choosing-the-ai-ai-tab).
 
 ```powershell
 .venv\Scripts\python app.py
@@ -99,6 +100,24 @@ The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using
 3. **F12** (works system-wide) or **EMERGENCY RELEASE** zeroes every axis, trigger and button, cancels a running sequence and pauses the agent. These also release the pad: Pause, Stop, losing the video, and any error.
 
 Env `LEONIDA_DRY_RUN=1` forces dry run regardless of the checkbox.
+
+## Choosing the AI (AI tab)
+
+Claude is the default and the most tested brain. You can switch to another provider with your own key for that service. Every key is stored in Windows Credential Manager, one entry per provider.
+
+| Provider | Key | Models in the list (cheapest → strongest) | Notes |
+|---|---|---|---|
+| **Claude** (default) | `sk-ant-…` / `ANTHROPIC_API_KEY` | Haiku 5.5, Sonnet 5.5 (recommended), Opus 5.5, Fable 5.2 | Guide search and fetching blocked pages use Claude |
+| **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.2-astra, plus older 6.x/5.x | Can also search for guides |
+| **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
+| **Hetzner Inference** (EU, prices in €) | Inference Token from Hetzner Console / `HETZNER_INFERENCE_TOKEN` | GLM 5.3 Flash (only one with vision), GLM 5.3, Kolibri 1 | The text-only models can plan achievements but cannot drive |
+| **Other OpenAI-compatible** | optional | whatever the server offers (type a name or press **Refresh**) | e.g. a local Ollama / LM Studio server at `http://localhost:11434/v1` |
+
+- Each model in the dropdown shows its price per 1M tokens (input / output) and a tier label, so you can trade cost for quality. Prices are from each provider's pricing page as of December 2026; the log and the Spend tile use them for estimates.
+- **Refresh** lists every model your key can use; models not in Leonida's price list show "price unknown".
+- **Effort** maps to each provider's own setting: OpenAI `reasoning.effort`, Gemini `thinking_level`, Hetzner `reasoning_effort`.
+- Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
+- Cheaper models misread the screen more often. Try a new model with Dry run on first.
 
 ## Achievements, the queue and reports (Mission tab)
 

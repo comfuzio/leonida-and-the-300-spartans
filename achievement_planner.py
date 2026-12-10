@@ -14,10 +14,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-import anthropic
 from pydantic import BaseModel, Field
 
-from guide_finder import GuideHit, fetch_many, find_guides
+from guide_finder import GuideHit, SearchResult, fetch_many
 from ign_scraper import Guide, relevant_excerpt
 from missions import MissionQueue, Target
 
@@ -70,63 +69,60 @@ class PlanResult:
     error: str | None = None
 
 
-def plan_achievement(client: anthropic.Anthropic, request: str, game: str = "GTA VI",
-                     model: str = "claude-sonnet-5-5", effort: str = "medium",
+Searcher = Callable[[str], SearchResult]
+
+
+def plan_achievement(llm, request: str, searcher: Searcher | None = None, game: str = "GTA VI",
+                     effort: str = "medium", guides: list[Guide] | None = None, fetch_client=None,
                      pricing: Callable[[str, object], float] | None = None,
                      progress: Callable[[str], None] = lambda s: None) -> PlanResult:
+    """``llm``: any provider brain with ``structured()`` (see ai_providers). ``searcher(query)`` finds
+    guide pages; without one, the already loaded ``guides`` are used. ``fetch_client``: optional Claude
+    client for pages that block scripts."""
     out = PlanResult(None, MissionQueue(title=request))
 
     def say(msg: str) -> None:
         out.log.append(msg)
         progress(msg)
 
-    say(f"Searching guide sites for: {request}")
-    try:
-        found = find_guides(client, request, game=game, model=model, pricing=pricing)
-    except anthropic.APIError as exc:
-        out.error = f"Guide search failed: {exc}"
-        return out
-    out.cost_usd += found.cost_usd
-    out.hits = found.hits
-    if not found.hits:
-        out.error = found.note or "No guides found"
-        return out
-    for h in found.hits:
-        say(f"  found [{h.site}] {h.title}")
-
-    guides, errors = fetch_many(found.hits, limit=3, client=client, pricing=pricing)
-    for e in errors:
-        say(f"  could not read {e}")
+    guides = [g for g in (guides or []) if g is not None]
+    if searcher is not None:
+        say(f"Searching guide sites for: {request}")
+        try:
+            found = searcher(request)
+        except Exception as exc:  # noqa: BLE001 - SDK errors differ per provider
+            found = None
+            say(f"Guide search failed: {exc}")
+        if found is not None:
+            out.cost_usd += found.cost_usd
+            out.hits = found.hits
+            for h in found.hits:
+                say(f"  found [{h.site}] {h.title}")
+            fetched, errors = fetch_many(found.hits, limit=3, client=fetch_client, pricing=pricing)
+            for e in errors:
+                say(f"  could not read {e}")
+            guides = fetched + [g for g in guides if all(g.url != f.url for f in fetched)]
     if not guides:
-        out.error = "Found guides but none could be read (sites may block scrapers)"
+        out.error = ("No readable guide found. Paste a guide URL and press Fetch, then Plan it again"
+                     if searcher is not None else
+                     "This AI provider cannot search the web: paste a guide URL, press Fetch, then Plan it")
         return out
     out.guides = guides
 
     excerpts = "\n\n".join(f"<guide site=\"{g.source}\" url=\"{g.url}\">\n{relevant_excerpt(g, request, 9000)}\n"
                            f"</guide>" for g in guides)
-    say(f"Planning with {model} from {len(guides)} guide(s)…")
-    try:
-        resp = client.messages.parse(
-            model=model, max_tokens=16000, system=_SYSTEM,
-            messages=[{"role": "user", "content": f"GAME: {game}\nREQUEST: {request}\n\n{excerpts}"}],
-            output_format=AchievementPlan, output_config={"effort": effort})
-    except anthropic.APIError as exc:
-        out.error = f"Planning call failed: {exc}"
+    say(f"Planning with {llm.model} from {len(guides)} guide(s)…")
+    res = llm.structured(_SYSTEM, f"GAME: {game}\nREQUEST: {request}\n\n{excerpts}", AchievementPlan, effort)
+    out.cost_usd += res.cost
+    if res.error or res.obj is None:
+        out.error = f"Planning call failed: {res.error or 'no plan returned'}"
         return out
-    if pricing is not None:
-        out.cost_usd += pricing(resp.model or model, resp.usage)
-    if resp.stop_reason == "refusal":
-        out.error = "The model declined to plan this request"
-        return out
-    plan = resp.parsed_output
-    if plan is None:
-        out.error = "No parsable plan in the response"
-        return out
+    plan = res.obj
     out.plan = plan
     out.queue = queue_from_plan(plan, guides)
-    say(f"Plan: {len(plan.steps)} step(s) for '{plan.achievement}' (est. ${out.cost_usd:.3f})")
+    say(f"Plan: {len(plan.steps)} step(s) for '{plan.achievement}' (est. {getattr(llm, 'currency', '$')}"
+        f"{out.cost_usd:.3f})")
     return out
-
 
 def queue_from_plan(plan: AchievementPlan, guides: list[Guide]) -> MissionQueue:
     by_url = {g.url: g for g in guides}

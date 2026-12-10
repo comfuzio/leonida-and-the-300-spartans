@@ -239,6 +239,7 @@ class Agent:
                                "compass_err": compass.error, "action": label, "pad": self.pad.state,
                                "stuck_diff": self.stuck.last_diff,
                                "calls": u.calls, "cost": u.cost_usd, "in": u.input_tokens,
+                               "currency": getattr(self.brain, "currency", "$"),
                                "out": u.output_tokens, "cache_read": u.cache_read,
                                "planner_busy": self._pending is not None, "autodriving": self.autodriving})
                 self._stop.wait(max(0.0, period - (time.monotonic() - t0)))

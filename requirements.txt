@@ -1,5 +1,7 @@
 # Floors = latest releases as of 2026-12; no upper caps so `pip install -U -r` keeps you current.
 anthropic>=2.19.0          # brings httpx2, used by ign_scraper too; web_search/web_fetch 20260318 tools
+openai>=3.66.0             # optional providers: OpenAI, Hetzner Inference, any OpenAI-compatible server
+google-genai>=3.9.0        # optional provider: Google Gemini
 pydantic>=2.14.4
 keyring>=25.7.0            # API key in Windows Credential Manager
 vgamepad>=0.2.0            # needs the ViGEmBus driver (installer offered on first pip install)

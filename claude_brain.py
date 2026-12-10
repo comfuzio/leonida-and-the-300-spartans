@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
-MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5")
+MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2")
 EFFORTS = ("low", "medium", "high")
 
 # USD per 1M tokens: (input, output, cache_read). Cache writes bill at 1.25x input.
@@ -29,9 +29,10 @@ PRICING: dict[str, tuple[float, float, float]] = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "claude-fable-5-2": (8.00, 40.00, 0.20),
 }
 # Models that accept server-side refusal fallbacks (fallbacks="default").
-_FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
+_FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "autodrive", "open_map", "map_cursor", "interact",
@@ -135,6 +136,26 @@ class BrainResult:
     error: str | None = None
 
 
+def build_user_text(objective: str, telemetry: str, history: list[str]) -> str:
+    """Per-frame user message, shared by every AI provider."""
+    notes = "\n".join(f"- {h}" for h in history[-6:]) or "- (first turn)"
+    return (f"OBJECTIVE: {objective}\n\nTELEMETRY:\n{telemetry}\n\n"
+            f"YOUR PREVIOUS NOTES / ACTIONS (oldest first):\n{notes}\n\n"
+            "Decide the next action for this frame.")
+
+
+def clamp_decision(d: Decision) -> Decision:
+    """Keep model-chosen numbers inside safe ranges, whatever the provider returned."""
+    d.hold_seconds = min(15.0, max(0.3, d.hold_seconds))
+    d.speed = min(1.0, max(0.2, d.speed))
+    d.stick_x = min(1.0, max(-1.0, d.stick_x))
+    d.stick_y = min(1.0, max(-1.0, d.stick_y))
+    d.zoom = min(1.0, max(-1.0, d.zoom))
+    d.pickups_seen = d.pickups_seen[:10]
+    d.trophies_seen = d.trophies_seen[:5]
+    return d
+
+
 def estimate_cost(model: str, u) -> float:
     """USD estimate for one response's ``usage`` (tokens only; web searches are billed separately)."""
     p_in, p_out, p_cr = PRICING.get(model, (0.0, 0.0, 0.0))
@@ -190,10 +211,7 @@ class ClaudeBrain:
             system.append({"type": "text", "text": "WALKTHROUGH GUIDE (reference):\n" + guide_excerpt})
         system[-1]["cache_control"] = {"type": "ephemeral"}  # rules + guide are stable per objective
 
-        notes = "\n".join(f"- {h}" for h in history[-6:]) or "- (first turn)"
-        user_text = (f"OBJECTIVE: {objective}\n\nTELEMETRY:\n{telemetry}\n\n"
-                     f"YOUR PREVIOUS NOTES / ACTIONS (oldest first):\n{notes}\n\n"
-                     "Decide the next action for this frame.")
+        user_text = build_user_text(objective, telemetry, history)
         content = [
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                          "data": base64.standard_b64encode(jpeg).decode("ascii")}},
@@ -251,12 +269,7 @@ class ClaudeBrain:
         if decision is None:
             return BrainResult(None, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
                                served_by, "No parsable decision in response")
-        decision.hold_seconds = min(15.0, max(0.3, decision.hold_seconds))
-        decision.speed = min(1.0, max(0.2, decision.speed))
-        decision.stick_x = min(1.0, max(-1.0, decision.stick_x))
-        decision.stick_y = min(1.0, max(-1.0, decision.stick_y))
-        decision.zoom = min(1.0, max(-1.0, decision.zoom))
-        return BrainResult(decision, latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
+        return BrainResult(clamp_decision(decision), latency, cost, resp.usage.input_tokens, resp.usage.output_tokens,
                            served_by)
 
     @staticmethod

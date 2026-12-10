@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 import achievement_planner
 import guide_finder
 from achievement_planner import AchievementPlan, PlanStep, plan_achievement
+from ai_providers import StructuredResult
 from ign_scraper import parse_guide
 
 USAGE = NS(input_tokens=1000, output_tokens=200, cache_read_input_tokens=0, cache_creation_input_tokens=0,
@@ -52,8 +53,27 @@ def test_plan_achievement_builds_queue(monkeypatch):
                                         location_hint="behind the diner on Ocean Drive",
                                         completion_signal="Letter Scrap 1/50",
                                         source_url="https://www.powerpyx.com/gta-6-letters/")])
-    res = plan_achievement(NS(messages=FakeMessages(plan)), "Paper Trail")
-    assert res.error is None
+    llm = NS(model="any-model", currency="$",
+             structured=lambda system, text, schema, effort: StructuredResult(plan, 0.02, "any-model"))
+    searcher = lambda q: guide_finder.SearchResult([guide_finder.GuideHit(guide.url, "PowerPyx")], 0.01, 1)
+    res = plan_achievement(llm, "Paper Trail", searcher=searcher)
+    assert res.error is None and abs(res.cost_usd - 0.03) < 1e-9
     t = res.queue.targets[0]
     assert t.name == "Letter Scrap #1" and "Ocean Drive" in t.objective and t.guide is guide
     assert res.queue.title == "Paper Trail"
+
+
+def test_plan_without_search_uses_loaded_guide():
+    guide = parse_guide("<article><h2>Letter Scrap #1</h2><p>" + "Behind the diner. " * 20 + "</p></article>",
+                        "https://www.ign.com/x")
+    seen = {}
+
+    def structured(system, text, schema, effort):
+        seen["text"] = text
+        return StructuredResult(AchievementPlan(achievement="A", summary="s", autopilot_suitable=True, caveats="",
+                                                steps=[]), 0.0, "m")
+
+    res = plan_achievement(NS(model="m", structured=structured), "A", searcher=None, guides=[guide])
+    assert res.error is None and "Behind the diner" in seen["text"]
+    res = plan_achievement(NS(model="m", structured=structured), "A", searcher=None, guides=[])
+    assert "cannot search" in res.error
