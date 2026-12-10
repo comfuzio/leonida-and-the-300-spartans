@@ -143,6 +143,22 @@ def main() -> int:
         win.tabs.setCurrentWidget(win.lab_tab)
         win.lab_slider.setValue(5)
         shot("lab")
+        from calibrate_dialog import MODE_COLOR, CalibrationDialog
+        from calibration import HudOverrides
+        from profiles import GAME_PROFILES
+        game = GAME_PROFILES["gta_vi"]
+        cal = CalibrationDialog(game, frame, game.minimap_roi, HudOverrides(), parent=win)
+        cal.show()
+        qa.processEvents()
+        w, h = frame.shape[1], frame.shape[0]
+        x0, y0, x1, y1 = int(0.017 * w), int(0.758 * h), int(0.234 * w), int(0.970 * h)
+        cx, cy = x0 + int(0.495 * (x1 - x0)), y0 + int(0.76 * (y1 - y0))
+        cal._set_mode(MODE_COLOR)
+        for b in cal.modes.buttons():
+            b.setChecked(b.property("mode") == MODE_COLOR)
+        cal._press(cal.canvas, cx + 4, cy - 15)  # sample the route line
+        shot("calibrate", cal)
+        cal.reject()
         dlg = AboutDialog(win, True, "frozen")
         dlg.set_status("✓ You have the latest version.", ui.SUCCESS)
         dlg.show()

@@ -53,6 +53,7 @@ from missions import MissionQueue, Target
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
+from calibration import HudOverrides
 
 log = logging.getLogger("leonida")
 from paths import LOG_DIR  # noqa: E402 - per-OS data folder
@@ -355,7 +356,15 @@ class MainWindow(QMainWindow):
         sf.addRow("", self.source_hint)
         sf.addRow("Window title", self.windows)
         sf.addRow("Video area", self.video_area)
-        sf.addRow("Minimap box", self.roi)
+        roi_row = QHBoxLayout()
+        roi_row.setSpacing(8)
+        roi_row.addWidget(self.roi, 1)
+        self.calibrate_btn = QPushButton("Calibrate…")
+        self.calibrate_btn.setToolTip("Drag the minimap box, click the player arrow and the route line on the "
+                                      "live picture (or on the Lab frame you are looking at)")
+        self.calibrate_btn.clicked.connect(self.on_calibrate)
+        roi_row.addWidget(self.calibrate_btn)
+        sf.addRow("Minimap box", roi_row)
         tabs.addTab(setup, "Capture")
 
         controls = QWidget()
@@ -1427,6 +1436,7 @@ class MainWindow(QMainWindow):
             return
         s = rec.samples[max(0, min(i, len(rec.samples) - 1))]
         frame = cv2.imdecode(np.frombuffer(rec.frame_bytes(s), np.uint8), cv2.IMREAD_COLOR)
+        self._lab_frame = frame
         if frame is not None and self.tabs.currentWidget() is self.lab_tab:
             # The overlay uses the selected game and the Capture tab's minimap box, so both can be tuned on
             # recorded frames.
@@ -1651,19 +1661,56 @@ class MainWindow(QMainWindow):
             self.settings.value("roi_v2", "") if game.key == DEFAULT_GAME else "")
         return saved or ", ".join(f"{v:g}" for v in game.minimap_roi)
 
+    def _hud(self, game=None) -> HudOverrides:
+        """What you calibrated for a game (arrow position, look-ahead, route colours)."""
+        game = game or self._game()
+        return HudOverrides.from_json(self.settings.value(f"hud/{game.key}", ""))
+
     def _vision(self):
-        """(MinimapConfig, CompassConfig) for the selected game with the Capture tab's minimap box."""
+        """(MinimapConfig, CompassConfig) for the selected game with the Capture tab's minimap box and
+        your calibration."""
         try:
             roi = self._parse_roi()
         except ValueError:
             roi = None
-        return self._game().vision(roi)
+        return self._game().vision(roi, self._hud())
+
+    def on_calibrate(self) -> None:
+        from calibrate_dialog import CalibrationDialog
+
+        game = self._game()
+        on_lab = self.tabs.currentWidget() is self.lab_tab
+        frame = getattr(self, "_lab_frame", None) if on_lab else getattr(self, "_last_raw_frame", None)
+        source = None if on_lab or self.agent is not None else (lambda: getattr(self, "_last_raw_frame", None))
+        if frame is None:
+            QMessageBox.information(self, "Calibrate", "No picture yet. Open the game (or the Remote Play / "
+                                    "capture window) so the preview shows it, or open a recording in the Lab, "
+                                    "then press Calibrate again.")
+            return
+        try:
+            roi = self._parse_roi()
+        except ValueError:
+            roi = game.minimap_roi
+        dlg = CalibrationDialog(game, frame, roi, self._hud(game), frame_source=source, parent=self)
+        ui.style_title_bar(dlg)
+        if dlg.exec() != CalibrationDialog.DialogCode.Accepted:
+            return
+        self.roi.setText(", ".join(f"{v:g}" for v in dlg.roi))
+        self.settings.setValue(f"roi/{game.key}", self.roi.text())
+        self.settings.setValue(f"hud/{game.key}", "" if dlg.hud.empty else dlg.hud.to_json())
+        self._update_game_hint()
+        self._log(f"Calibration saved for {game.name}: minimap box {self.roi.text()}; colours: "
+                  f"{', '.join(n for n in dlg.hud.hsv_ranges(game.route_colors) if '~' not in n) or 'none'}")
+        if on_lab:
+            self._lab_show(self._lab_index())
 
     def _update_game_hint(self) -> None:
         game = self._game()
         notes = []
-        if not game.calibrated:
-            notes.append("HUD values are estimates: check the overlay, tune the Minimap box")
+        if not self._hud(game).empty:
+            notes.append("HUD calibrated by you")
+        elif not game.calibrated:
+            notes.append("HUD values are estimates: press Calibrate… with the game on screen")
         if not game.has_autodrive:
             notes.append("no autodrive")
         self.game_hint.setText(" · ".join(notes))
@@ -1697,8 +1744,8 @@ class MainWindow(QMainWindow):
         self.open_map_btn.setCurrentText(game.open_map)
         self.combo.setText(game.autodrive_combo)
         self._update_game_hint()
-        self._log(f"Game: {game.name}." + ("" if game.calibrated else " (HUD settings are estimates: check the "
-                                                                       "overlay and tune the Minimap box)"))
+        self._log(f"Game: {game.name}." + ("" if game.calibrated else " (HUD settings are estimates: press "
+                                                                       "Calibrate… in the Capture tab)"))
         self._on_source_changed()
 
     def _on_source_changed(self, restart: bool = True) -> None:
@@ -1765,6 +1812,7 @@ class MainWindow(QMainWindow):
             how = "detected" if cap.crop_detected else "not detected - using full window"
             self.capture_pill.set(cap.source_name, "ok")
             self._log(f"Preview: '{cap.source_name}' via {cap.backend}; video area {area} ({how})")
+        self._last_raw_frame = frame
         minimap_cfg, compass_cfg = self._vision()
         reading = GpsTracker(minimap_cfg).analyze(frame)
         compass = CompassTracker(compass_cfg).analyze(frame)
@@ -1868,7 +1916,8 @@ class MainWindow(QMainWindow):
         prof = self._profile()
         open_map = self.open_map_btn.currentText()
         game = self._game()
-        minimap_cfg, compass_cfg = game.vision(roi)
+        hud = self._hud(game)
+        minimap_cfg, compass_cfg = game.vision(roi, hud)
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
@@ -1929,7 +1978,8 @@ class MainWindow(QMainWindow):
                     "provider": prov, "model": brain.model, "effort": brain.effort, "rules": rules,
                     "objective": self.queue.title if use_queue and self.queue.title else objective,
                     "platform": prof.key, "game": game.key, "pad_type": self._pad_type(), "dry_run": pad.dry_run,
-                    "minimap_roi": list(roi), "video_area": list(video_area) if video_area else None})
+                    "minimap_roi": list(roi), "video_area": list(video_area) if video_area else None,
+                    "hud": json.loads(hud.to_json())})
                 self._log(f"Recording footage for the Lab -> {self.footage.folder}")
             except OSError as exc:
                 self._log(f"Could not start recording footage: {exc}")

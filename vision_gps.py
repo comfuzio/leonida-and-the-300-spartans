@@ -92,14 +92,20 @@ class GpsTracker:
 
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         weights = self._annulus_weights(h, w)
-        best: tuple[int, str, np.ndarray] | None = None
+        # "name~1" ranges belong to "name" (a sampled colour whose hue wraps around red).
+        masks: dict[str, np.ndarray] = {}
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
             m = cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
+            base = name.split("~")[0]
+            masks[base] = m if base not in masks else cv2.bitwise_or(masks[base], m)
+        best: tuple[int, str, np.ndarray] | None = None
+        for name, m in masks.items():
             m = cv2.morphologyEx(m, cv2.MORPH_OPEN, self._kernel)
             n = int(np.count_nonzero(m & (weights > 0).astype(np.uint8) * 255))
             if best is None or n > best[0]:
                 best = (n, name, m)
-        assert best is not None
+        if best is None:  # no colours configured
+            return empty
         n, color, mask = best
         if n < self.cfg.min_pixels:
             return GpsReading(False, 0.0, 0.0, n, empty.roi_px, center_px, None, mask)

@@ -12,6 +12,8 @@
 |---|---|---|---|
 | ![AI tab](docs/screenshots/ai-providers.png) | ![Behaviour tab](docs/screenshots/behaviour.png) | ![Lab tab](docs/screenshots/lab.png) | ![About box](docs/screenshots/about.png) |
 
+![HUD calibration: drag the minimap box, click the player arrow and the route line](docs/screenshots/calibrate.png)
+
 The video in these screenshots is a generated demo frame (no game footage is included). Regenerate them with `.venv\Scripts\python docs\make_screenshots.py`.
 
 The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
@@ -145,7 +147,12 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
 | **Cyberpunk 2077** | `Cyberpunk 2077` | round minimap top-right; yellow = tracked quest, teal = gig | BACK (check your bindings) | no |
 
 - **Run the game borderless or windowed**: exclusive fullscreen may not be capturable. GTA V supports `-borderless` in its launch options.
-- **Calibrate once**: the GTA V and Cyberpunk HUD values are estimates. Start the preview with Dry run on, look at the overlay box and route on the minimap, and adjust the **Minimap box** in the Capture tab until it frames the minimap. You can also tune it on recorded frames in the Lab. Leonida remembers the box per game.
+- **Calibrate once**: the GTA V and Cyberpunk HUD values are estimates. Set a waypoint in the game so a route shows on the minimap, then press **Calibrate…** next to the Minimap box in the Capture tab:
+  1. Drag a box around the minimap.
+  2. Click the player arrow.
+  3. If the route is not found, click the route line: Leonida samples its colour (this also covers HUD colour options, colour-blind modes and white routes such as Cyberpunk's custom waypoint).
+
+  The dialog runs the route tracker on every change and shows "Route found" or what is missing. It works on the live picture, or on a recorded frame when you open it from the Lab. **Save** keeps the calibration per game, on top of the built-in profile; **Reset to game defaults** undoes it.
 - **Cyberpunk**: a custom waypoint's route is white, which the route tracker cannot follow; track a quest or gig instead, or let the AI steer by the screen.
 - Games without autodrive or a compass bar tell the AI so, and an autodrive choice becomes plain GPS following.
 - Single-player only. Never use automation in online modes (GTA Online, etc.).
