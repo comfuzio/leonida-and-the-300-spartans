@@ -4,7 +4,7 @@ openai>=3.66.0             # optional providers: OpenAI, Hetzner Inference, any 
 google-genai>=3.9.0        # optional provider: Google Gemini
 pydantic>=2.14.4
 keyring>=25.7.0            # API keys in Windows Credential Manager / Linux Secret Service
-vgamepad>=0.2.0            # Windows: ViGEmBus driver; Linux: uinput (installer offered on first Windows pip install)
+vgamepad>=0.2.0            # Windows: ViGEmBus 1.22+ from winget; Linux: uinput. Install with VGAMEPAD_SKIP_VIGEMBUS_INSTALL=true
 windows-capture>=2.0.1; sys_platform == "win32"  # Windows Graphics Capture: grabs the viewer window even when covered
 mss>=10.2.0                # fallback screen copy
 cv2-enumerate-cameras>=1.4.0  # lists capture-device names (Elgato 4K X) without opening them

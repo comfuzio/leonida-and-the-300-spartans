@@ -93,9 +93,9 @@ macOS isn't supported: it has no virtual-gamepad driver like ViGEmBus or uinput.
 python -m venv .venv
 ```
 ```powershell
-.venv\Scripts\python -m pip install -U -r requirements.txt
+$env:VGAMEPAD_SKIP_VIGEMBUS_INSTALL = "true"; .venv\Scripts\python -m pip install -U -r requirements.txt
 ```
-- **ViGEmBus driver**: install or upgrade it to the latest release with `winget install --id ViGEm.ViGEmBus` (or `winget upgrade --id ViGEm.ViGEmBus`). The installer that vgamepad offers during `pip install` is an older version (1.17), so prefer winget. Close Leonida first; a reboot may be needed. To stop `pip install` from opening that old installer, run `$env:VGAMEPAD_SKIP_VIGEMBUS_INSTALL = "true"` first.
+- **ViGEmBus driver** (1.22 or newer): `winget install --id ViGEm.ViGEmBus`, or `winget upgrade --id ViGEm.ViGEmBus` to stay current. The driver comes from winget only, which is why `pip install` is told to leave drivers alone. Close Leonida first; a reboot may be needed.
 - **Claude API key**: create one at https://platform.claude.com/settings/keys. Paste it in the app's **AI** tab and press **Save**. It is stored in Windows Credential Manager, never in the project folder, settings or logs. **Test** checks it with a free call. `ANTHROPIC_API_KEY` also works. To use OpenAI, Gemini, Hetzner or another server instead, see [Choosing the AI](#choosing-the-ai-ai-tab).
 
 ```powershell
