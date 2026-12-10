@@ -67,7 +67,7 @@ class Agent:
     def __init__(self, cfg: AgentConfig, controller: Controller, brain: ClaudeBrain,
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
-                 guide_loader: Callable[[list[str]], Guide | None] | None = None) -> None:
+                 guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None) -> None:
         """``capture``: an already-open capture (e.g. the GUI preview's) that the agent takes
         over and closes; None opens a new one. Sharing matters for capture cards, which only
         one reader can open at a time.
@@ -84,6 +84,7 @@ class Agent:
         self.store = store
         self.recorder = recorder
         self.guide_loader = guide_loader
+        self.footage = footage  # FootageRecorder: saves every planner call for the Lab
         self.target: Target | None = None
         self._seen_toasts: set[str] = set()
         self._guide_tried: set[int] = set()
@@ -351,7 +352,16 @@ class Agent:
                     self.cb.log(f"Guide loaded for '{t.name}': {t.guide.title}")
                     if self.recorder is not None:
                         self.recorder.add_guide(t.guide.title, t.guide.url)
-        return self.brain.decide(jpeg, objective, self.guide_excerpt, telemetry, history)
+        excerpt = self.guide_excerpt
+        result = self.brain.decide(jpeg, objective, excerpt, telemetry, history)
+        if self.footage is not None:
+            try:
+                self.footage.record(jpeg, objective, excerpt, telemetry, history, result,
+                                    target=t.name if t is not None else "")
+            except OSError as exc:
+                self.cb.log(f"Footage recording stopped: {exc}")
+                self.footage = None
+        return result
 
     # ---------------------------------------------------------------- targets
     def _activate_next(self) -> bool:
