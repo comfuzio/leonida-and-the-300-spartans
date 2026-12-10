@@ -30,7 +30,9 @@ from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, GlobalHotkey, list_capture_devices, make_capture
 from claude_brain import DEFAULT_MODEL, EFFORTS, MODELS, ClaudeBrain, system_rules, verify_credentials
 from controller import BUTTONS
-from profiles import DEFAULT_PROFILE, PROFILES, parse_combo
+from profiles import (
+    DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, parse_combo, window_titles_for,
+)
 from controller import Controller, PadState
 from ign_scraper import Guide, GuideError, fetch_guide
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
@@ -237,9 +239,15 @@ class MainWindow(QMainWindow):
         sf = _form()
         setup.setLayout(sf)
         self.platform = QComboBox()
-        for prof in PROFILES.values():
+        for prof in PLATFORM_PROFILES.values():
             self.platform.addItem(prof.name, prof.key)
-        self.platform.setCurrentIndex(max(0, self.platform.findData(self.settings.value("platform", DEFAULT_PROFILE))))
+        self.platform.setCurrentIndex(max(
+            0, self.platform.findData(self.settings.value("platform", DEFAULT_PLATFORM))))
+        self.game = QComboBox()
+        for prof in GAME_PROFILES.values():
+            self.game.addItem(prof.name, prof.key)
+        self.game.setCurrentIndex(max(0, self.game.findData(self.settings.value("game", DEFAULT_GAME))))
+        self.game.setToolTip("Game-specific window matches and default controls")
         self.source = QComboBox()
         self.source.addItem("Viewer / game window", "window")
         for name in list_capture_devices():
@@ -249,8 +257,10 @@ class MainWindow(QMainWindow):
         self.source_hint = QLabel()
         self.source_hint.setObjectName("hint")
         self.source_hint.setWordWrap(True)
-        prof = self._profile()
-        self.windows = QLineEdit(self.settings.value("windows", ", ".join(prof.window_titles)))
+        platform_profile = self._platform_profile()
+        game_profile = self._game_profile()
+        default_titles = ", ".join(window_titles_for(platform_profile.key, game_profile.key))
+        self.windows = QLineEdit(self.settings.value("windows", default_titles))
         self.windows.setToolTip("Comma-separated window-title substrings, tried in order")
         self.video_area = QLineEdit(self.settings.value("video_area", "auto"))
         self.video_area.setToolTip("Game video inside the capture window: 'auto' or x0, y0, x1, y1 "
@@ -258,6 +268,7 @@ class MainWindow(QMainWindow):
         self.roi = QLineEdit(self.settings.value("roi_v2", ", ".join(str(v) for v in MinimapConfig().roi)))
         self.roi.setToolTip("Minimap box as fractions of the video area: x0, y0, x1, y1")
         sf.addRow("Platform", self.platform)
+        sf.addRow("Game", self.game)
         sf.addRow("Video source", self.source)
         sf.addRow("", self.source_hint)
         sf.addRow("Window title", self.windows)
@@ -270,8 +281,8 @@ class MainWindow(QMainWindow):
         controls.setLayout(cf)
         self.open_map_btn = QComboBox()
         self.open_map_btn.addItems(sorted(BUTTONS))
-        self.open_map_btn.setCurrentText(self.settings.value("open_map", prof.open_map))
-        self.combo = QLineEdit(self.settings.value("autodrive_combo", prof.autodrive_combo))
+        self.open_map_btn.setCurrentText(self.settings.value("open_map", game_profile.open_map))
+        self.combo = QLineEdit(self.settings.value("autodrive_combo", game_profile.autodrive_combo))
         self.combo.setToolTip("Buttons in order, comma-separated; ':seconds' = hold time. "
                               "Example: DPAD_DOWN:1.2, START, B:1.2")
         combo_hint = QLabel("Autodrive = the game's own drive-to-destination. Format: BUTTON or BUTTON:hold "
@@ -281,7 +292,7 @@ class MainWindow(QMainWindow):
         self.pad_kind = QComboBox()
         self.pad_kind.addItem("DualShock 4  ·  Sony PS Remote Play", "ds4")
         self.pad_kind.addItem("Xbox 360  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
-        saved_pad = self.settings.value("pad_type", prof.pad_type)
+        saved_pad = self.settings.value("pad_type", platform_profile.pad_type)
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
         self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. Sony's Remote Play app only "
                                  "accepts PlayStation controllers; Asobi (via Steam) and chiaki-ng accept "
@@ -413,6 +424,7 @@ class MainWindow(QMainWindow):
         self.dry_run.toggled.connect(self._update_mode_pill)
         self._update_mode_pill()
         self.platform.currentIndexChanged.connect(self._on_platform_changed)
+        self.game.currentIndexChanged.connect(self._on_game_changed)
         self.source.currentIndexChanged.connect(self._on_source_changed)
         self._on_source_changed(restart=False)
         for field in (self.windows, self.video_area):
@@ -563,24 +575,35 @@ class MainWindow(QMainWindow):
         text = self.video_area.text().strip().lower()
         return None if text in ("", "auto") else self._parse_rect(text, "Video area")
 
-    def _profile(self):
-        return PROFILES.get(self.platform.currentData(), PROFILES[DEFAULT_PROFILE])
+    def _platform_profile(self):
+        return PLATFORM_PROFILES.get(self.platform.currentData(), PLATFORM_PROFILES[DEFAULT_PLATFORM])
+
+    def _game_profile(self):
+        return GAME_PROFILES.get(self.game.currentData(), GAME_PROFILES[DEFAULT_GAME])
 
     def _source(self) -> str:
         return self.source.currentData() or "window"
 
     def _pad_type(self) -> str:
-        return self.pad_kind.currentData() or self._profile().pad_type
+        return self.pad_kind.currentData() or self._platform_profile().pad_type
 
     def _on_platform_changed(self) -> None:
-        prof = self._profile()
-        self.windows.setText(", ".join(prof.window_titles))
-        self.open_map_btn.setCurrentText(prof.open_map)
-        self.combo.setText(prof.autodrive_combo)
-        self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(prof.pad_type)))
-        if prof.key == "pc":
+        platform = self._platform_profile()
+        game = self._game_profile()
+        self.windows.setText(", ".join(window_titles_for(platform.key, game.key)))
+        self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(platform.pad_type)))
+        if platform.captures_game_window:
             self.source.setCurrentIndex(0)  # PC: capture the game window itself
-        self._log(f"Platform: {prof.name}. {prof.note}")
+        self._log(f"Platform: {platform.name}. {platform.note}")
+        self._on_source_changed()
+
+    def _on_game_changed(self) -> None:
+        game = self._game_profile()
+        platform = self._platform_profile()
+        self.windows.setText(", ".join(window_titles_for(platform.key, game.key)))
+        self.open_map_btn.setCurrentText(game.open_map)
+        self.combo.setText(game.autodrive_combo)
+        self._log(f"Game profile: {game.name}.")
         self._on_source_changed()
 
     def _on_source_changed(self, restart: bool = True) -> None:
@@ -741,12 +764,14 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Autodrive sequence", str(exc))
             self.tabs.setCurrentIndex(self.tabs.indexOf(self.combo.parentWidget()))
             return
-        prof = self._profile()
+        platform = self._platform_profile()
+        game = self._game_profile()
         open_map = self.open_map_btn.currentText()
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=MinimapConfig(roi=roi))
-        rules = system_rules(prof.button_legend, open_map, self.combo.text().strip())
+        rules = system_rules(platform.button_legend, open_map, self.combo.text().strip(),
+                             game_name=game.name, game_context=game.prompt_context)
         api_key = secrets_store.load_key()
         if api_key is None and not secrets_store.env_key_present():
             box = QMessageBox(QMessageBox.Icon.Information, "Claude API key",
@@ -852,6 +877,7 @@ class MainWindow(QMainWindow):
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
                      ("roi_v2", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()),
+                     ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text())):
             self.settings.setValue(k, v)

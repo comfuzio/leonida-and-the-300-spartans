@@ -34,7 +34,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
-| `profiles.py` | Platform profiles (PlayStation / PC): window titles, button legend, map button, autodrive sequence |
+| `profiles.py` | Separate platform profiles (capture/input) and game profiles (game windows, map button and autodrive sequence) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective |
 | `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
@@ -61,9 +61,10 @@ python -m venv .venv
   - **DualShock 4** for Sony's PS Remote Play app (the default; it ignores Xbox pads).
   - **Xbox 360** for third-party clients such as Asobi (via Steam) or chiaki-ng, and for the PC game.
   - Use **Test input → START → Press once**: if the pause menu opens, input works. All Remote Play apps use Sony's Remote Play service, so keep more than one working option.
-- **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It sets the window titles, the button legend Claude is given, and the default control sequences.
+- **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It selects the video/input path and the controller-button legend Claude is given.
+- **Game** selects game-specific window-title matches and default controls. The current built-in game profile is GTA VI; other games need their own calibrated profile before Leonida can make game-specific navigation assumptions.
 - **Capture device: Elgato 4K X** reads the card directly. You don't need a viewer app and no overlay can get in the way. Only one program can use the card at a time, so **close Elgato Studio** first. The app shows the picture itself.
-- **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the PC game. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
+- **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the selected PC game's window. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
 
 ## Autodrive and the map (Controls tab)
 

@@ -29,7 +29,6 @@ try:
 except Exception:  # pragma: no cover
     pass
 
-DEFAULT_WINDOW_TITLES = ("Elgato Studio", "4K Capture Utility", "PS Remote Play", "Asobi")
 MAX_WIDTH = 1024
 
 
