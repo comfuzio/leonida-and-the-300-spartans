@@ -203,6 +203,16 @@ WEB_FETCH_TOOL = "web_fetch_20260318"
 FETCH_MODEL = "claude-haiku-5-5"  # the page text is input tokens; Haiku keeps a fetch to ~a cent
 
 
+_FETCH_ERRORS = {
+    "url_not_allowed": "that site does not let AI fetchers read it, or the address is not a public page. "
+                       "Use another guide site (Mission tab -> Find guides).",
+    "url_not_accessible": "the page could not be reached (wrong address, removed, or blocked). Check the link "
+                          "in a browser.",
+    "too_many_requests": "too many fetches right now - wait a minute and try again.",
+    "unsupported_content_type": "that address is not a web page Leonida can read (e.g. a video or PDF).",
+}
+
+
 def fetch_guide_via_claude(client, url: str, model: str = FETCH_MODEL, max_content_tokens: int = 40000,
                            pricing=None) -> tuple[Guide, float]:
     """Fetch a page with Claude's server-side web_fetch tool (runs on Anthropic's side, so sites that
@@ -223,7 +233,9 @@ def fetch_guide_via_claude(client, url: str, model: str = FETCH_MODEL, max_conte
                     continue
                 result = block.content
                 if getattr(result, "type", "") != "web_fetch_result":
-                    raise GuideError(f"Claude web fetch failed ({getattr(result, 'error_code', 'error')})")
+                    code = getattr(result, "error_code", "error")
+                    raise GuideError(f"Claude could not fetch {url} ({code}): " + _FETCH_ERRORS.get(
+                        code, "try again later or use another guide site."))
                 doc = result.content
                 src = doc.source
                 if getattr(src, "type", "") != "text":

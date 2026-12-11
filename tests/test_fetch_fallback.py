@@ -57,3 +57,12 @@ def test_claude_fetch_error_reported(monkeypatch):
     client = FetchClient(NS(type="web_fetch_tool_error", error_code="url_not_accessible"))
     with pytest.raises(GuideError, match="url_not_accessible"):
         fetch_guide("https://www.ign.com/wikis/x", client=client)
+
+
+def test_not_allowed_explains_and_names_the_page(monkeypatch):
+    monkeypatch.setattr(ign_scraper, "_fetch_direct", blocked)
+    client = FetchClient(NS(type="web_fetch_tool_error", error_code="url_not_allowed"))
+    with pytest.raises(GuideError) as err:
+        fetch_guide("https://www.ign.com/wikis/gta-6/Ahol_Street_Art", client=client)
+    msg = str(err.value)
+    assert "Ahol_Street_Art" in msg and "url_not_allowed" in msg and "another guide site" in msg
