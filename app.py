@@ -22,7 +22,8 @@ import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
+    QGridLayout,
     QScrollArea, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
     QTabWidget, QVBoxLayout, QWidget,
@@ -36,7 +37,8 @@ from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devi
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
 from claude_brain import estimate_cost, system_rules
 from controller import BUTTONS
-from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, game_profile, parse_combo,
+from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
+                      parse_combo, set_custom_games,
                       platform_profile, window_titles_for)
 from controller import Controller, PadState
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
@@ -54,6 +56,7 @@ from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
 from calibration import HudOverrides
+import custom_games
 
 log = logging.getLogger("leonida")
 from paths import LOG_DIR  # noqa: E402 - per-OS data folder
@@ -324,10 +327,27 @@ class MainWindow(QMainWindow):
         for prof in PLATFORM_PROFILES.values():
             self.platform.addItem(prof.name, prof.key)
         self.platform.setCurrentIndex(max(0, self.platform.findData(self.settings.value("platform", DEFAULT_PLATFORM))))
+        games, self._game_problems = custom_games.load_games()
+        set_custom_games(games)
         self.game = QComboBox()
-        for g in GAME_PROFILES.values():
-            self.game.addItem(g.name, g.key)
+        self._add_game_items()
         self.game.setCurrentIndex(max(0, self.game.findData(self.settings.value("game", DEFAULT_GAME))))
+        game_btns = QHBoxLayout()
+        game_btns.setSpacing(6)
+        self.game_buttons = {}
+        for key, text, tip, slot in (
+                ("add", "Add…", "Add a game of your own: window, controls, notes for the AI", self.on_add_game),
+                ("edit", "Edit…", "Change a game you added or imported", self.on_edit_game),
+                ("import", "Import…", "Add a game from a .leonida-game.json file someone shared", self.on_import_game),
+                ("export", "Export…", "Save this game with your calibration as a file to share", self.on_export_game),
+                ("delete", "Delete", "Remove a game you added or imported", self.on_delete_game)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setStyleSheet("padding: 5px 10px; font-weight: 500;")
+            b.clicked.connect(slot)
+            self.game_buttons[key] = b
+            game_btns.addWidget(b)
+        game_btns.addStretch(1)
         self.game.setToolTip("Game-specific window matches, map/autodrive controls and HUD notes for the AI")
         self.source = QComboBox()
         self.source.addItem("Viewer / game window", "window")
@@ -348,6 +368,7 @@ class MainWindow(QMainWindow):
         self.roi.setToolTip("Minimap box as fractions of the video area: x0, y0, x1, y1")
         sf.addRow("Platform", self.platform)
         sf.addRow("Game", self.game)
+        sf.addRow("", game_btns)
         self.game_hint = QLabel()
         self.game_hint.setObjectName("hint")
         self.game_hint.setWordWrap(True)
@@ -765,6 +786,8 @@ class MainWindow(QMainWindow):
         self.game.currentIndexChanged.connect(self._on_game_changed)
         self._roi_game = self._game().key
         self._update_game_hint()
+        for problem in self._game_problems:
+            self._log(f"Skipped a saved game: {problem}")
         self.bh_chars.editingFinished.connect(lambda: self._fill_characters())
         self.source.currentIndexChanged.connect(self._on_source_changed)
         self._on_source_changed(restart=False)
@@ -1700,7 +1723,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue(f"hud/{game.key}", "" if dlg.hud.empty else dlg.hud.to_json())
         self._update_game_hint()
         self._log(f"Calibration saved for {game.name}: minimap box {self.roi.text()}; colours: "
-                  f"{', '.join(n for n in dlg.hud.hsv_ranges(game.route_colors) if '~' not in n) or 'none'}")
+                  f"{', '.join(n for n in dlg.hud.hsv_ranges(game.route_colors, game.extra_colors) if '~' not in n) or 'none'}")
         if on_lab:
             self._lab_show(self._lab_index())
 
@@ -1713,8 +1736,146 @@ class MainWindow(QMainWindow):
             notes.append("HUD values are estimates: press Calibrate… with the game on screen")
         if not game.has_autodrive:
             notes.append("no autodrive")
+        if game.custom:
+            notes.append("your game")
         self.game_hint.setText(" · ".join(notes))
         self.game_hint.setVisible(bool(notes))
+        self.game_buttons["edit"].setEnabled(game.custom)
+        self.game_buttons["delete"].setEnabled(game.custom)
+
+    # ------------------------------------------------------------ your games
+    def _add_game_items(self) -> None:
+        for g in all_games().values():
+            self.game.addItem(f"{g.name}  ·  yours" if g.custom else g.name, g.key)
+
+    def _fill_games(self, select: str) -> None:
+        """Rebuild the Game list (after adding, importing, editing or deleting) and select a game."""
+        self.settings.setValue(f"roi/{self._roi_game}", self.roi.text())  # keep the current box
+        self.game.blockSignals(True)
+        self.game.clear()
+        self._add_game_items()
+        self.game.setCurrentIndex(max(0, self.game.findData(select)))
+        self.game.blockSignals(False)
+        self._roi_game = None  # already saved above
+        self._on_game_changed()
+
+    def _reload_games(self) -> None:
+        games, problems = custom_games.load_games()
+        set_custom_games(games)
+        for problem in problems:
+            self._log(f"Skipped a saved game: {problem}")
+
+    def on_add_game(self) -> None:
+        self._edit_game(None)
+
+    def on_edit_game(self) -> None:
+        if self._game().custom:
+            self._edit_game(self._game())
+
+    def _edit_game(self, game) -> None:
+        from game_editor import GameEditor
+
+        dlg = GameEditor(game, all_games().keys(), parent=self)
+        ui.style_title_bar(dlg)
+        if dlg.exec() != GameEditor.DialogCode.Accepted or dlg.result_game is None:
+            return
+        new = dlg.result_game
+        try:
+            custom_games.save_game(new)
+        except (OSError, custom_games.ProfileError) as exc:
+            QMessageBox.warning(self, "Game", f"Could not save the game: {exc}")
+            return
+        self._reload_games()
+        self._fill_games(new.key)
+        if game is None:
+            self._log(f"Added {new.name}. Open the game, then press Calibrate… to set up its minimap.")
+            self.windows.setText(", ".join(window_titles_for(self._profile().key, new.key)))
+        else:
+            self._log(f"Saved changes to {new.name}.")
+
+    def on_export_game(self) -> None:
+        game = self._game()
+        try:
+            roi = self._parse_roi()
+        except ValueError:
+            roi = game.minimap_roi
+        default = str(Path.home() / f"{game.key}{custom_games.SUFFIX}")
+        path, _ = QFileDialog.getSaveFileName(self, f"Export {game.name}", default,
+                                              "Leonida game (*.leonida-game.json)")
+        if not path:
+            return
+        if not path.endswith(custom_games.SUFFIX):
+            path = path.removesuffix(".json") + custom_games.SUFFIX
+        try:
+            custom_games.write_file(Path(path), game, roi, self._hud(game))
+        except OSError as exc:
+            QMessageBox.warning(self, "Export", f"Could not write the file: {exc}")
+            return
+        self._log(f"Exported {game.name} with your calibration -> {path}")
+
+    def on_import_game(self) -> None:
+        import html
+
+        path, _ = QFileDialog.getOpenFileName(self, "Import a game", str(Path.home()),
+                                              "Leonida game (*.leonida-game.json *.json)")
+        if not path:
+            return
+        try:
+            game = custom_games.import_key(custom_games.read_file(Path(path)))
+        except custom_games.ProfileError as exc:
+            QMessageBox.warning(self, "Import", f"{Path(path).name}: {exc}")
+            return
+        runs = " and ".join(PLATFORM_PROFILES[p].name for p in game.platforms)
+        notes = html.escape(game.prompt_context) or "<i>none</i>"
+        box = QMessageBox(QMessageBox.Icon.Question, "Import a game",
+                          f"<b>{html.escape(game.name)}</b><br>Runs on: {html.escape(runs)}<br>"
+                          f"Window title: {html.escape(', '.join(game.window_titles)) or '-'}<br><br>"
+                          f"<b>Notes for the AI</b> (they become part of its instructions, so check them):<br>"
+                          f"{notes}", parent=self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        replace_btn = keep_btn = None
+        if game.key in custom_games.GAME_PROFILES or game.key in all_games():
+            replace_btn = box.addButton(f"Replace my {all_games()[game.key].name}",
+                                        QMessageBox.ButtonRole.AcceptRole)
+            keep_btn = box.addButton("Keep both", QMessageBox.ButtonRole.AcceptRole)
+        else:
+            replace_btn = box.addButton("Import", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (replace_btn, keep_btn):
+            return
+        if clicked is keep_btn:
+            from dataclasses import replace as dc_replace
+            game = dc_replace(game, key=custom_games.unique_key(game.key, all_games()))
+        try:
+            custom_games.save_game(game)
+        except (OSError, custom_games.ProfileError) as exc:
+            QMessageBox.warning(self, "Import", f"Could not save the game: {exc}")
+            return
+        for k in (f"roi/{game.key}", f"hud/{game.key}"):  # the file brings its own calibration
+            self.settings.remove(k)
+        self._reload_games()
+        self._fill_games(game.key)
+        self._log(f"Imported {game.name} from {Path(path).name}.")
+
+    def on_delete_game(self) -> None:
+        game = self._game()
+        if not game.custom:
+            return
+        if QMessageBox.question(self, "Delete game", f"Delete {game.name} and its calibration from Leonida? "
+                                "Export it first if you want to keep a copy.") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            custom_games.delete_game(game.key)
+        except OSError as exc:
+            QMessageBox.warning(self, "Delete game", f"Could not delete the file: {exc}")
+            return
+        self._reload_games()
+        self._fill_games(DEFAULT_GAME)
+        for k in (f"roi/{game.key}", f"hud/{game.key}"):
+            self.settings.remove(k)
+        self._log(f"Deleted {game.name}.")
 
     def _source(self) -> str:
         return self.source.currentData() or "window"

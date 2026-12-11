@@ -50,7 +50,7 @@ class HudOverrides:
 
     center: tuple[float, float] | None = None  # player arrow inside the minimap box
     outer: float | None = None  # look-ahead radius, fractions of half the box
-    colors: list[str] | None = None  # built-in colour names to use; None = the profile's
+    colors: list[str] | None = None  # colour names to use (built-in or the profile's own); None = the profile's
     custom: list[CustomColor] = field(default_factory=list)
 
     @property
@@ -77,22 +77,34 @@ class HudOverrides:
         outer = d.get("outer")
         outer = max(0.2, min(2.0, float(outer))) if isinstance(outer, (int, float)) else None
         colors = d.get("colors")
-        colors = [c for c in colors if c in ROUTE_COLORS] if isinstance(colors, list) else None
+        colors = ([str(c)[:40] for c in colors if isinstance(c, str)][:20]
+                  if isinstance(colors, list) else None)  # unknown names are ignored when used
         custom = [CustomColor.from_dict(c) for c in d.get("custom") or [] if isinstance(c, dict)]
         return cls(center, outer, colors, [c for c in custom if c.ranges][:MAX_CUSTOM_COLORS])
 
-    def hsv_ranges(self, profile_colors: tuple[str, ...]) -> dict[str, HsvRange]:
-        """Every HSV range the route tracker should try: chosen built-ins plus sampled colours."""
-        names = self.colors if self.colors is not None else list(profile_colors)
-        out: dict[str, HsvRange] = {n: ROUTE_COLORS[n] for n in names if n in ROUTE_COLORS}
+    def hsv_ranges(self, profile_colors: tuple[str, ...], extra=()) -> dict[str, HsvRange]:
+        """Every HSV range the route tracker should try: the chosen built-in colours, the profile's
+        own sampled colours (``extra``: GameProfile.extra_colors) and colours sampled here."""
+        own = {e[0]: e[1] for e in extra}
+        names = self.colors if self.colors is not None else [*profile_colors, *own]
+        out: dict[str, HsvRange] = {}
+        for n in names:
+            if n in ROUTE_COLORS:
+                out[n] = ROUTE_COLORS[n]
+            elif n in own:
+                _add(out, n, own[n])
         for c in self.custom:
-            for i, rng in enumerate(c.ranges):
-                out[c.name if i == 0 else f"{c.name}~{i}"] = rng
+            _add(out, c.name, c.ranges)
         return out
 
     def next_custom_name(self) -> str:
         used = {c.name for c in self.custom}
         return next(f"sampled {i}" for i in range(1, 100) if f"sampled {i}" not in used)
+
+
+def _add(out: dict[str, HsvRange], name: str, ranges) -> None:
+    for i, rng in enumerate(ranges):
+        out[name if i == 0 else f"{name}~{i}"] = tuple(tuple(v) for v in rng)  # type: ignore[assignment]
 
 
 def _frac(v) -> float:
