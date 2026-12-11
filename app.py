@@ -2566,12 +2566,19 @@ def self_test() -> dict[str, str]:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    import crashlog
+    crashlog.install(LOG_DIR)
     testing = "--self-test" in sys.argv
     app = QApplication(sys.argv)
     app.setApplicationName("Leonida Autopilot")
     ui.apply_theme(app)
     win = MainWindow()
     win.show()
+    watchdog = crashlog.FreezeWatchdog()  # writes every thread's stack to crash.log if the window hangs
+    beat = QTimer()
+    beat.timeout.connect(watchdog.beat)
+    beat.start(500)
+    watchdog.start()
     if testing:
         # Show the window briefly, then report what loaded and exit (used to verify packaged builds).
         def finish() -> None:

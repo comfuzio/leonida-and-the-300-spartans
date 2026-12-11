@@ -104,6 +104,11 @@ class SdlPadReader:
             import sdl2  # raises ImportError when SDL is missing
         self.sdl = sdl2
         sdl2.SDL_SetHint(b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", b"1")  # read it while Asobi has focus
+        # Only READ controllers. SDL would otherwise write to every PlayStation pad it sees - lights,
+        # player LEDs, rumble mode - including Leonida's own virtual DualSense and the one DSX manages.
+        for hint in (b"SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", b"SDL_JOYSTICK_HIDAPI_PS4_RUMBLE",
+                     b"SDL_JOYSTICK_HIDAPI_PS5_PLAYER_LED"):
+            sdl2.SDL_SetHint(hint, b"0")
         if sdl2.SDL_Init(sdl2.SDL_INIT_GAMECONTROLLER) != 0:
             raise RuntimeError(f"SDL could not start: {sdl2.SDL_GetError().decode(errors='replace')}")
         self._ctrl = None
