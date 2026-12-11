@@ -168,6 +168,19 @@ class MainWindow(QMainWindow):
         if self.controller is not None:
             self.controller.release_all()
 
+    def _unplug_pad(self) -> None:
+        """Unplug the virtual controller so the user's own controller is the only one again. A second pad
+        left plugged in makes the console ask "who is playing" (Add player / L1+R1 to join in) and the
+        two fight over the game."""
+        pad, self.controller = self.controller, None
+        if pad is None:
+            return
+        live = not pad.dry_run
+        pad.close()
+        if live:
+            self._log(f"Unplugged the virtual {PAD_LABELS.get(pad.pad_type, pad.pad_type)} pad - your own "
+                      "controller can take over (press its PS button if the console asks who is playing).")
+
     def _ensure_controller(self) -> Controller:
         want_dry = self.dry_run.isChecked()
         pad_type = self._pad_type()
@@ -714,7 +727,12 @@ class MainWindow(QMainWindow):
         self.report_btn.setToolTip("Open the report of the last session (finds, skips, trophies, cost)")
         self.progress_btn = _button("Progress report", "", 32)
         self.progress_btn.setToolTip("All-time list of what is recorded as collected / unlocked")
+        self.clear_log_btn = _button("Clear log", "", 32)
+        self.clear_log_btn.setToolTip("Empty the log on screen (for a fresh retry or a clean screenshot). "
+                                      "The log file in the log folder keeps everything.")
+        self.clear_log_btn.clicked.connect(self.on_clear_log)
         log_btns = QHBoxLayout()
+        log_btns.addWidget(self.clear_log_btn)
         log_btns.addStretch(1)
         for b in (self.report_btn, self.progress_btn, self.logs_btn):
             log_btns.addWidget(b)
@@ -1028,6 +1046,15 @@ class MainWindow(QMainWindow):
         if self._logfile is not None:
             try:
                 self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+            except OSError:
+                self._logfile = None
+
+    def on_clear_log(self) -> None:
+        """Clear the on-screen log only; the session log file keeps the full history."""
+        self.log_view.clear()
+        if self._logfile is not None:
+            try:
+                self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  --- on-screen log cleared ---\n")
             except OSError:
                 self._logfile = None
 
@@ -2075,6 +2102,7 @@ class MainWindow(QMainWindow):
         def press() -> None:
             pad.hold(name)
             QTimer.singleShot(150, pad.release_all)
+            QTimer.singleShot(1500, self._unplug_after_test)
             self._log(f"Test input: pressed {name} once ({PAD_LABELS.get(pad.pad_type, pad.pad_type)}).")
 
         QTimer.singleShot(delay, press)
@@ -2101,7 +2129,12 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(delay, pad.release_all)
             delay += 600
         QTimer.singleShot(delay, lambda: (self.test_combo_btn.setEnabled(True),
-                                          self._log("Test input: sequence done.")))
+                                          self._log("Test input: sequence done."),
+                                          self._unplug_after_test()))
+
+    def _unplug_after_test(self) -> None:
+        if self.agent is None or not self.agent.running:  # never pull the pad out from under a run
+            self._unplug_pad()
 
     def on_start(self) -> None:
         if self.agent and self.agent.running:  # resume from pause / e-stop
@@ -2214,6 +2247,10 @@ class MainWindow(QMainWindow):
             self._log("Behaviour: " + ", ".join(on))
         if self.guide is None and not use_queue:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
+            if "guide" in objective.lower():
+                self._log("WARNING: the objective mentions a guide, but none is loaded, so the AI does not know "
+                          "where the item is and can only search the map blindly. Load one first: Mission tab "
+                          "-> Find guides, or paste its address under Guide and press Fetch.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
         self._log(f"START: {what} with {brain.model} (effort {brain.effort})")
         self._refresh_queue()
@@ -2247,7 +2284,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def on_agent_stopped(self) -> None:
-        self._release()
+        self._unplug_pad()
         self.agent = None
         live = getattr(self, "_live_behaviour", None)
         if live is not None and live.current_character:  # switches made during the run

@@ -4,6 +4,10 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **The virtual controller is unplugged when the agent stops and after Test input**, so your own controller is the only one again. Before, it stayed plugged in until Leonida closed: the console saw two controllers ("Add player", "Press L1+R1 to join in") and yours could not open the map.
+- **Clear log** button under the log: empties the on-screen log for a fresh retry or a clean screenshot. The log file keeps everything.
+- A warning at Start when the objective mentions a guide but none is loaded (the AI can then only search the map blindly).
+- Clearer guide-fetch errors: the page address and what the error means. For example, IGN does not let AI fetchers read its pages (`url_not_allowed`).
 - Corrected the VIIPER install instructions (in the app and the README): VIIPER has no winget package yet. Use its official installer, `irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex` in PowerShell, then restart Windows to finish the USBIP driver. Or run the release's `viiper-windows-amd64.exe install`.
 - VIIPER: the device stream now ends cleanly, so the last packet is never dropped (fixes a flaky test on Windows).
 
