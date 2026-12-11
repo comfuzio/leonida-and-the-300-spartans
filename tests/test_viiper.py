@@ -99,6 +99,7 @@ class FakeViiper:
                     break
                 buf += chunk
             self.packets.append(buf)
+            conn.close()
             return
         else:
             reply = {"status": 404, "title": "Not Found", "detail": path}
