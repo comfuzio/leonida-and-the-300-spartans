@@ -14,7 +14,7 @@ def _link(url: str, text: str | None = None) -> str:
 
 
 class AboutDialog(QDialog):
-    def __init__(self, parent, auto_check: bool, install_kind: str) -> None:
+    def __init__(self, parent, auto_check: bool, install_kind: str, beta: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"About {APP_NAME}")
         self.setMinimumWidth(460)
@@ -55,6 +55,12 @@ class AboutDialog(QDialog):
         self.auto = QCheckBox("Check for updates when Leonida starts (once a day)")
         self.auto.setChecked(auto_check)
         lay.addWidget(self.auto)
+        self.beta = QCheckBox("Include test builds (pre-releases)")
+        self.beta.setChecked(beta)
+        self.beta.setToolTip("Also offer test versions such as 0.6.2-beta.1, published to try new features "
+                             "before everyone gets them. They may have bugs. Untick it to go back to "
+                             "normal releases: you stay on the test build until a newer release comes out.")
+        lay.addWidget(self.beta)
 
         row = QHBoxLayout()
         self.check_btn = QPushButton("Check for updates")

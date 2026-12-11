@@ -1291,20 +1291,28 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ about / updates
     def on_about(self) -> None:
         dlg = self._about = AboutDialog(self, self.settings.value("update_auto_check", True, type=bool),
-                                        updater.install_kind())
+                                        updater.install_kind(), self._beta_channel())
         dlg.check_btn.clicked.connect(lambda: self.check_for_updates(manual=True))
+        dlg.beta.toggled.connect(lambda on: self.settings.setValue("update_beta", on))
         dlg.exec()
         self.settings.setValue("update_auto_check", dlg.auto.isChecked())
+        self.settings.setValue("update_beta", dlg.beta.isChecked())
         self._about = None
+
+    def _beta_channel(self) -> bool:
+        """True when the user asked to be offered test builds (GitHub pre-releases) too."""
+        return self.settings.value("update_beta", False, type=bool)
 
     def check_for_updates(self, manual: bool) -> None:
         if self._about is not None:
             self._about.check_btn.setEnabled(False)
             self._about.set_status("Checking GitHub for a newer version…")
 
+        beta = self._beta_channel()
+
         def work() -> None:
             try:
-                self.bridge.update_checked.emit(updater.check_latest(), "", manual)
+                self.bridge.update_checked.emit(updater.check_latest(include_beta=beta), "", manual)
             except Exception as exc:  # noqa: BLE001 - network problems must never bother the user
                 self.bridge.update_checked.emit(None, str(exc), manual)
 
@@ -1331,22 +1339,27 @@ class MainWindow(QMainWindow):
                 self._log(text)
             return
         link = f'<a style="color:{ui.ACCENT}" href="{rel.url}">release notes</a>'
+        what = "Test build" if rel.prerelease else "Version"
         if dlg is not None:
-            dlg.set_status(f"Version {rel.version} is available ({link}).", ui.INFO)
+            dlg.set_status(f"{what} {rel.version} is available ({link}).", ui.INFO)
         if not manual and self.settings.value("update_skip", "") == rel.version:
-            self._log(f"Version {rel.version} is available (skipped). Update from About when you want it.")
+            self._log(f"{what} {rel.version} is available (skipped). Update from About when you want it.")
             return
-        self._log(f"UPDATE: version {rel.version} is available (you have {__version__}).")
+        self._log(f"UPDATE: {what.lower()} {rel.version} is available (you have {__version__}).")
         self._offer_update(rel, manual)
 
     def _offer_update(self, rel, manual: bool) -> None:
         notes = rel.notes.strip()
         if len(notes) > 1200:
             notes = notes[:1200].rsplit("\n", 1)[0] + "\n…"
-        box = QMessageBox(QMessageBox.Icon.Information, "Update available",
-                          f"Leonida {rel.version} is available - you have {__version__}.", parent=self)
-        box.setInformativeText((notes or "No release notes.") + "\n\nUpdating closes Leonida, installs the new "
-                               "version in a console window and starts it again. Your settings, keys, records "
+        test = getattr(rel, "prerelease", False)
+        box = QMessageBox(QMessageBox.Icon.Information, "Test build available" if test else "Update available",
+                          f"Leonida {rel.version}{' (test build)' if test else ''} is available - you have "
+                          f"{__version__}.", parent=self)
+        warn = ("This is a test build for trying new features early: it may have bugs. Untick \"Include test "
+                "builds\" in About to go back to normal releases.\n\n") if test else ""
+        box.setInformativeText(warn + (notes or "No release notes.") + "\n\nUpdating closes Leonida, installs the "
+                               "new version in a console window and starts it again. Your settings, keys, records "
                                "and footage are kept.")
         update = box.addButton("Update now", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Later", QMessageBox.ButtonRole.RejectRole)

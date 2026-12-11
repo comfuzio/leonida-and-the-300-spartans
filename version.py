@@ -1,7 +1,8 @@
 """Version and project information shown in the About box and used by the updater.
 
 Bump ``__version__`` and add a CHANGELOG.md entry for every release; tag the release ``v<version>``
-on GitHub so the updater finds it.
+on GitHub so the updater finds it. A test build is a GitHub *pre-release* tagged like ``v0.6.2-beta.1``
+(with ``__version__ = "0.6.2-beta.1"``); only people who ticked "Include test builds" are offered it.
 """
 
 __version__ = "0.6.1"
@@ -51,5 +52,25 @@ def parse_version(text: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+_PRE_RANK = {"dev": 0, "alpha": 1, "a": 1, "beta": 2, "b": 2, "rc": 3, "pre": 3}
+
+
+def version_key(text: str) -> tuple[int, ...]:
+    """Sort key that knows test builds: 0.6.2-alpha.1 < 0.6.2-beta.1 < 0.6.2-beta.2 < 0.6.2-rc.1 < 0.6.2.
+    A suffix that is not a known test label (e.g. '+local') counts as the final version."""
+    import re
+    nums = parse_version(text)
+    rest = re.sub(r"^\s*v?\d+(?:\.\d+)*", "", text or "").lower()
+    m = re.match(r"[-.]?(dev|alpha|beta|rc|pre|a|b)(?![a-z])\.?(\d*)", rest)
+    if not m:
+        return nums + (9, 0)
+    return nums + (_PRE_RANK[m.group(1)], int(m.group(2) or 0))
+
+
+def is_prerelease(text: str) -> bool:
+    """True for a test build version such as 0.6.2-beta.1."""
+    return version_key(text)[-2] != 9
+
+
 def is_newer(candidate: str, current: str = __version__) -> bool:
-    return parse_version(candidate) > parse_version(current)
+    return version_key(candidate) > version_key(current)
