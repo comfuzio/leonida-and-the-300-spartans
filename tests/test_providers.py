@@ -10,7 +10,7 @@ import secrets_store
 from claude_brain import Decision
 
 DEC = dict(observation="o", reasoning="r", action="follow_gps", button="none", hold_seconds=99, speed=5,
-           stick_x=0, stick_y=0, zoom=0, progress_note="n", target_status="working", pickups_seen=[],
+           stick_x=0, stick_y=0, zoom=0, target_x=0.5, target_y=0.5, progress_note="n", target_status="working", pickups_seen=[],
            trophies_seen=[], needs_seen=[], hazards_seen=[])
 
 

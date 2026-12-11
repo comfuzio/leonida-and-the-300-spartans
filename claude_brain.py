@@ -37,8 +37,8 @@ PRICING: dict[str, tuple[float, float, float]] = {
 _FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-Action = Literal["follow_gps", "sprint", "autodrive", "open_map", "map_cursor", "interact",
-                 "unstuck_reverse", "wait", "complete"]
+Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
+                 "interact", "unstuck_reverse", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -53,9 +53,15 @@ class Decision(BaseModel):
     hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
                                             "how long to push the stick; for autodrive: when to check again.")
     speed: float = Field(description="Throttle/sprint intensity multiplier 0.2-1.0.")
-    stick_x: float = Field(description="map_cursor only: cursor direction -1 (left) .. 1 (right); else 0.")
-    stick_y: float = Field(description="map_cursor only: cursor direction -1 (down) .. 1 (up); else 0.")
+    stick_x: float = Field(description="map_cursor: cursor direction; look: camera turn. -1 (left) .. 1 (right); "
+                                       "else 0.")
+    stick_y: float = Field(description="map_cursor: cursor direction; look: camera tilt. -1 (down) .. 1 (up); "
+                                       "else 0.")
     zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
+    target_x: float = Field(description="approach only: horizontal position of the item in THIS frame, 0 (left "
+                                        "edge) .. 1 (right edge); else 0.5.")
+    target_y: float = Field(description="approach only: vertical position of the item in THIS frame, 0 (top) .. "
+                                        "1 (bottom); else 0.5.")
     progress_note: str = Field(description="Short memory for your next turn: progress, landmarks, next step.")
     target_status: TargetStatus = Field(description="State of the CURRENT target: working (still going), "
                                                     "collected_now (game just confirmed it), already_collected "
@@ -83,7 +89,16 @@ open-world game, through a virtual controller. {legend}
 A fast local reflex loop handles moment-to-moment control. Your actions:
 - follow_gps: steers along the GPS route line on the minimap, falling back to the waypoint pin on the \
 top compass bar when no route line is visible (vehicle: RT throttle; scale with `speed`).
-- sprint: on foot, runs forward and turns the camera toward the compass waypoint pin while tapping A.
+- sprint: on foot, runs forward and turns the camera toward the compass waypoint pin while tapping A. \
+For distance only: it overshoots small targets.
+- walk: on foot, moves without sprinting and turns the camera gently toward the pin/route (`speed` \
+0.3-0.7). Use it for the last 20-30 metres.
+- approach: on foot, when you can SEE the item (or its glow, icon or pickup spot) in the frame: give its \
+position in this frame as target_x, target_y (0..1, centre of the item). The reflex loop follows that spot \
+frame by frame, turns the camera to keep it centred and walks up to it, then stops and asks you again \
+(telemetry trigger says reached or lost). hold_seconds 3-8. Then interact with the on-screen prompt.
+- look: on foot, turns the camera in place without moving: stick_x -1..1 turns left/right, stick_y \
+tilts down/up, for hold_seconds (0.5-2). Use it to search around the guide's spot.
 - autodrive: in a vehicle with a destination set, triggers the game's built-in autodrive \
 (button sequence {autodrive}). The game then drives itself: the camera becomes cinematic and the \
 minimap disappears - that is expected. While autodriving keep choosing autodrive (it will not be \
@@ -102,6 +117,11 @@ Travel strategy (saves time and tokens): for long trips, open_map -> map_cursor 
 (use the guide's description and map landmarks) -> interact with the set-destination button -> close \
 the map -> get in a vehicle -> autodrive. Near the target, follow_gps / sprint and interact to \
 collect it.
+
+The last metres on foot: sprint only while the target is far. Within about 30 m (the pin is close, the \
+guide's landmark is in view) switch to walk. As soon as the item is visible on screen, use approach and \
+point at it. If it is not visible at the guide's spot, look around (a half turn at a time, then down) \
+before reporting not_here. When a pickup prompt appears, interact with its button right away.
 
 Collision awareness while under agent control:
 - Return hazards_seen using vehicle, pedestrian, animal, hostile_npc, or other (for an obstacle outside those
@@ -181,6 +201,8 @@ def clamp_decision(d: Decision) -> Decision:
     d.stick_x = min(1.0, max(-1.0, d.stick_x))
     d.stick_y = min(1.0, max(-1.0, d.stick_y))
     d.zoom = min(1.0, max(-1.0, d.zoom))
+    d.target_x = min(1.0, max(0.0, d.target_x))
+    d.target_y = min(1.0, max(0.0, d.target_y))
     d.pickups_seen = d.pickups_seen[:10]
     d.trophies_seen = d.trophies_seen[:5]
     d.needs_seen = list(dict.fromkeys(d.needs_seen))[:3]

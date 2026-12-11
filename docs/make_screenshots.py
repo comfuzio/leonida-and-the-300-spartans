@@ -63,7 +63,7 @@ def main() -> int:
     rec = footage.FootageRecorder({"provider": "claude", "model": "claude-sonnet-5-5", "effort": "low",
                                    "rules": "", "objective": "Letter Scraps"})
     base = dict(observation="Route continues right at the junction.", reasoning="Follow the GPS.",
-                action="follow_gps", button="none", hold_seconds=4, speed=0.7, stick_x=0, stick_y=0, zoom=0,
+                action="follow_gps", button="none", hold_seconds=4, speed=0.7, stick_x=0, stick_y=0, zoom=0, target_x=0.5, target_y=0.5,
                 progress_note="On route.", target_status="working", pickups_seen=[], trophies_seen=[],
                 needs_seen=[], hazards_seen=["vehicle"])
     for i in range(12):

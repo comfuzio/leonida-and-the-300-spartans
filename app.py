@@ -1514,7 +1514,8 @@ class MainWindow(QMainWindow):
             return
         s = rec.samples[self._lab_index()]
         actions = split_list(self.lab_actions.text())
-        allowed = {"follow_gps", "sprint", "autodrive", "open_map", "map_cursor", "interact", "unstuck_reverse",
+        allowed = {"follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
+                   "interact", "unstuck_reverse",
                    "wait", "complete"}
         bad = [a for a in actions if a not in allowed]
         if bad:
@@ -2234,7 +2235,7 @@ class MainWindow(QMainWindow):
     @Slot(dict)
     def on_stats(self, s: dict) -> None:
         action = s["action"]
-        color = {"follow_gps": ui.ACCENT, "sprint": ui.ACCENT, "wait": ui.MUTED, "complete": ui.SUCCESS,
+        color = {"follow_gps": ui.ACCENT, "sprint": ui.ACCENT, "walk": ui.ACCENT, "approach": ui.ACCENT, "wait": ui.MUTED, "complete": ui.SUCCESS,
                  "PAUSED": ui.WARN, "E-STOP": ui.DANGER}.get(action.split(" ")[0], ui.VIOLET)
         self.t_action.set(action.replace("_", " "), f"{s['fps']:.0f} fps · motion {s['stuck_diff']:.1f}", color)
         self._show_gps(s["gps"], s["err"], s["compass"], s["compass_err"])

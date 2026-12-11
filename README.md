@@ -167,7 +167,18 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 2. Move the cursor to the target with **map_cursor** (stick + triggers to zoom).
 3. Set the destination with **interact**, then close the map.
 4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected.
-5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot with follow_gps / sprint / interact, for example to pick up a collectible.
+5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+
+### The last metres on foot
+
+Sprinting gets the character close but overshoots small targets, so near the target the AI switches to slower, more precise moves:
+
+- **sprint** runs toward the compass pin or route. It's for distance only.
+- **walk** moves without sprinting and turns the camera gently. It's used for the last 20-30 metres.
+- **approach**: when the AI can see the item on screen, it points at it in the frame. A local tracker follows that spot frame by frame (no extra AI calls), turns the camera to keep it centred, walks up, and stops once it's at the character's feet. Then the AI is asked again and presses the pickup prompt. If the item leaves the view, it stops and asks the AI too. The video shows the tracked spot with a small box.
+- **look** turns the camera in place to search around the guide's spot before giving up on a target.
+
+On foot, a stuck character makes the AI re-plan instead of triggering the vehicle's automatic reverse.
 
 The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names. The default `DPAD_DOWN:1.2, START, B:1.2` means: hold D-pad down, tap Options, hold Circle. **Adjust these to what your game version actually needs.**
 
