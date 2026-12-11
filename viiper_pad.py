@@ -174,7 +174,8 @@ class ViiperPad:
         except Exception:
             self._remove_bus()
             raise
-        threading.Thread(target=self._drain, name="ViiperFeedback", daemon=True).start()
+        self._drainer = threading.Thread(target=self._drain, name="ViiperFeedback", daemon=True)
+        self._drainer.start()
         self.send(_Neutral())
         time.sleep(settle)  # let Windows/Linux finish plugging in the new USB device before input
         log.info("VIIPER %s: %s on bus %s, device %s", self.version, KINDS[kind], self.bus, self.dev)
@@ -209,10 +210,14 @@ class ViiperPad:
             sock, self._sock = self._sock, None
         if sock is None:
             return
+        # End our side cleanly (FIN) and let the feedback reader drain until VIIPER closes too. Closing
+        # with unread feedback would make Windows reset the connection and could drop the last
+        # (neutral) packet still in flight.
         try:
-            sock.shutdown(socket.SHUT_RDWR)  # a clean end, so the last (neutral) packet is not lost
+            sock.shutdown(socket.SHUT_WR)
         except OSError:
             pass
+        self._drainer.join(timeout=1.0)
         try:
             sock.close()
         finally:
