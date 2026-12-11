@@ -2,7 +2,7 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## 0.6.1 - unreleased
+## 0.6.1 - 2026-12-11
 
 - **Your own games**, with no code change (Capture tab, next to Game):
   - **Add…** a game: name, window title, PC and/or PlayStation, map button, autodrive and compass, and notes for the AI. Then calibrate its minimap with **Calibrate…**.
