@@ -455,8 +455,21 @@ class MainWindow(QMainWindow):
         test_hint.setWordWrap(True)
         cf.addRow("Test input", test_row)
         cf.addRow("", test_hint)
+        self.unplug_btn = _button("Unplug controller", "", 32)
+        self.unplug_btn.setToolTip("Disconnect Leonida's virtual controller so your own controller is the only "
+                                   "one again. Leonida plugs it back in at the next Start or Test input.")
+        self.unplug_after_run = QCheckBox("Unplug it after every run")
+        self.unplug_after_run.setChecked(self.settings.value("pad_unplug_after_run", False, type=bool))
+        self.unplug_after_run.setToolTip("Off (default): the virtual controller stays connected between tests and "
+                                         "runs - no connect/disconnect sounds, and the console keeps it as the same "
+                                         "player. On: it is unplugged when a run or test ends.")
+        unplug_row = QHBoxLayout()
+        unplug_row.addWidget(self.unplug_btn)
+        unplug_row.addWidget(self.unplug_after_run, 1)
+        cf.addRow("Virtual pad", unplug_row)
         self.test_press_btn.clicked.connect(self._test_press)
         self.test_combo_btn.clicked.connect(self._test_combo)
+        self.unplug_btn.clicked.connect(self.on_unplug_clicked)
         tabs.addTab(controls, "Controls")
 
         # ---- Behaviour: polite interactions, de-escalation, character care, character switching
@@ -2156,8 +2169,18 @@ class MainWindow(QMainWindow):
                                           self._unplug_after_test()))
 
     def _unplug_after_test(self) -> None:
-        if self.agent is None or not self.agent.running:  # never pull the pad out from under a run
+        if self.unplug_after_run.isChecked() and (self.agent is None or not self.agent.running):
+            self._unplug_pad()  # never pull the pad out from under a run
+
+    def on_unplug_clicked(self) -> None:
+        if self.agent is not None and self.agent.running:
+            QMessageBox.information(self, "Unplug controller", "Stop the agent first.")
+            return
+        if self.controller is None or self.controller.dry_run:
+            self._log("No virtual controller is connected.")
             self._unplug_pad()
+            return
+        self._unplug_pad()
 
     def on_start(self) -> None:
         if self.agent and self.agent.running:  # resume from pause / e-stop
@@ -2307,7 +2330,13 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def on_agent_stopped(self) -> None:
-        self._unplug_pad()
+        if self.unplug_after_run.isChecked():
+            self._unplug_pad()
+        else:
+            self._release()
+            if self.controller is not None and not self.controller.dry_run:
+                self._log("The virtual controller stays connected (no buttons held). Press Unplug controller "
+                          "under Controls when you want to play with your own controller.")
         self.agent = None
         live = getattr(self, "_live_behaviour", None)
         if live is not None and live.current_character:  # switches made during the run
@@ -2369,6 +2398,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- shutdown
     def _save_settings(self) -> None:
+        self.settings.setValue("pad_unplug_after_run", self.unplug_after_run.isChecked())
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
