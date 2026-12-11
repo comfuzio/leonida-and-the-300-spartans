@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.3 - 2026-12-11 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **VIIPER controllers, including a DualSense** (Controls → Controller): DualSense, DualShock 4 or Xbox 360 through [VIIPER](https://github.com/Alia5/VIIPER), a separate free program (`winget install Alia5.VIIPER`). It emulates a real USB controller, so Remote Play apps should see it like real hardware. ViGEmBus stays available. If VIIPER is not running, Start and Test input say how to install and start it.
 - **Test input and Start bring the input window to the front** (Asobi, PS Remote Play, chiaki-ng, or the PC game), because many apps ignore a controller while in the background. The log names the window, or says to click it.
