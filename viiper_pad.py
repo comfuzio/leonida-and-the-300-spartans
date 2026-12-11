@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
 PORT = 3242
+SEND_TIMEOUT = 2.0  # seconds; VIIPER reads input at about 1 kHz, so a stalled send means it is gone
 KINDS = {"xbox": "xbox360", "ds4": "dualshock4", "dualsense": "dualsense"}
 INSTALL_CMD = "irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex"
 INSTALL_HINT = ("VIIPER is not running. Install it with its official installer, in PowerShell: "
@@ -186,11 +187,14 @@ class ViiperPad:
     def _drain(self) -> None:
         """Read and drop rumble/LED feedback so the server never blocks on a full socket."""
         sock = self._sock
-        try:
-            while sock is not None and sock.recv(4096):
-                pass
-        except OSError:
-            pass
+        while sock is not None:
+            try:
+                if not sock.recv(4096):
+                    return  # VIIPER closed the stream
+            except TimeoutError:
+                continue  # no feedback for a while: normal
+            except OSError:
+                return
 
     def send(self, state) -> None:
         packet = self._encode(state)

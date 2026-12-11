@@ -2,6 +2,12 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **Crash and freeze log** (`crash.log` in the log folder): records native crashes, uncaught errors on any thread, and — if the window stops responding for 10 s — what every thread was doing at that moment. Added after a beta.6 report of the About button not responding and then a crash to desktop.
+- The VIIPER connection can no longer hang the app: sending to the virtual pad times out after 2 s and reports the connection as lost, instead of waiting forever while holding the pad's lock.
+- Co-pilot only reads controllers: SDL no longer writes lights, player LEDs or rumble mode to PlayStation pads, including Leonida's own virtual DualSense.
+
 ## 0.6.2-beta.6 - 2026-12-11 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.

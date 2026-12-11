@@ -287,6 +287,7 @@ The same works from the command line, with the keys saved in the app:
 - **IGN does not let AI fetchers read its pages at all**, so use **Paste guide**: open the guide in your own browser, press Ctrl+A then Ctrl+C, and press **Paste guide** (Mission tab, next to Fetch). Leonida keeps the page's headings, so it can pick the right entry ("#12") later. The address in the box is kept as the source.
 - If **Find guides** reports that your Anthropic organization limits web-search domains, Leonida retries without its site list and keeps only results from known guide sites.
 - Single-player only. Using automation online may break the game's terms.
+- **Crash or freeze**: Leonida writes `crash.log` in its log folder (Capture tab → Open log folder). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports.
 - **"No virtual controller" / `VIGEM_ERROR_BUS_NOT_FOUND`**: the ViGEmBus driver is missing on that PC. Run `winget install --id ViGEm.ViGEmBus`, then restart Leonida (a reboot may be needed). Until then, nothing Leonida chooses reaches the game.
 
 ## Contributing
