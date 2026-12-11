@@ -153,6 +153,8 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
   3. If the route is not found, click the route line: Leonida samples its colour (this also covers HUD colour options, colour-blind modes and white routes such as Cyberpunk's custom waypoint).
 
   The dialog runs the route tracker on every change and shows "Route found" or what is missing. It works on the live picture, or on a recorded frame when you open it from the Lab. **Save** keeps the calibration per game, on top of the built-in profile; **Reset to game defaults** undoes it.
+- **Add your own game**: press **Add…** under Game in the Capture tab. Enter its name, window title, where it runs, its map button, whether it has autodrive or a compass bar, and short notes for the AI. Then open the game and press **Calibrate…**. No code is needed.
+- **Share games**: **Export…** saves the selected game, with your calibration, as a `.leonida-game.json` file. **Import…** adds a file someone shared. Imported files are checked field by field and never replace a built-in game. Read the notes for the AI shown before importing: they become part of the AI's instructions.
 - **Cyberpunk**: a custom waypoint's route is white, which the route tracker cannot follow; track a quest or gig instead, or let the AI steer by the screen.
 - Games without autodrive or a compass bar tell the AI so, and an autodrive choice becomes plain GPS following.
 - Single-player only. Never use automation in online modes (GTA Online, etc.).

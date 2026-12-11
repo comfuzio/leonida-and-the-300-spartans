@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QRadioButton, QSizePolicy, QVBoxLayout, QWidget)
 
 import ui
@@ -164,14 +164,14 @@ class CalibrationDialog(QDialog):
         colors_title = QLabel("ROUTE COLOURS")
         colors_title.setObjectName("cardTitle")
         side.addWidget(colors_title)
-        builtin = QHBoxLayout()
+        builtin = QGridLayout()
+        builtin.setHorizontalSpacing(12)
         self.builtin: dict[str, QCheckBox] = {}
-        for name in ROUTE_COLORS:
+        for i, name in enumerate((*ROUTE_COLORS, *(e[0] for e in game.extra_colors))):  # built-in, then the game's
             cb = QCheckBox(name)
             cb.toggled.connect(self._on_builtin_toggled)
             self.builtin[name] = cb
-            builtin.addWidget(cb)
-        builtin.addStretch(1)
+            builtin.addWidget(cb, i // 3, i % 3)
         side.addLayout(builtin)
         self.custom_box = QVBoxLayout()
         self.custom_box.setSpacing(4)
@@ -224,7 +224,7 @@ class CalibrationDialog(QDialog):
         return self.hud.center if self.hud.center is not None else self.game.minimap_center
 
     def _sync_controls(self) -> None:
-        active = self.hud.colors if self.hud.colors is not None else list(self.game.route_colors)
+        active = self.hud.colors if self.hud.colors is not None else list(self.game.color_names)
         for name, cb in self.builtin.items():
             cb.blockSignals(True)
             cb.setChecked(name in active)

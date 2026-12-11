@@ -47,6 +47,9 @@ class GameProfile:
     has_autodrive: bool = True  # the game can drive itself to the waypoint
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
+    # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
+    extra_colors: tuple = ()
+    custom: bool = False  # made in the app or imported from a file (custom_games.py)
 
     @property
     def search_name(self) -> str:
@@ -55,16 +58,22 @@ class GameProfile:
     def vision(self, roi: tuple[float, float, float, float] | None = None, hud=None):
         """(MinimapConfig, CompassConfig) for this game; ``roi`` overrides the minimap box and ``hud``
         (calibration.HudOverrides) what the player calibrated: arrow position, look-ahead, colours."""
-        from vision_gps import CompassConfig, MinimapConfig, color_ranges
+        from calibration import HudOverrides
+        from vision_gps import CompassConfig, MinimapConfig
+        hud = hud if hud is not None else HudOverrides()
         minimap = MinimapConfig(roi=roi or self.minimap_roi, center=self.minimap_center,
-                                outer_radius=self.minimap_outer, hsv_ranges=color_ranges(self.route_colors))
-        if hud is not None:
-            if hud.center is not None:
-                minimap.center = tuple(hud.center)
-            if hud.outer is not None:
-                minimap.outer_radius = hud.outer
-            minimap.hsv_ranges = hud.hsv_ranges(self.route_colors)
+                                outer_radius=self.minimap_outer,
+                                hsv_ranges=hud.hsv_ranges(self.route_colors, self.extra_colors))
+        if hud.center is not None:
+            minimap.center = tuple(hud.center)
+        if hud.outer is not None:
+            minimap.outer_radius = hud.outer
         return minimap, CompassConfig(enabled=self.has_compass)
+
+    @property
+    def color_names(self) -> tuple[str, ...]:
+        """The colours this game can use: built-in names first, then its own sampled ones."""
+        return (*self.route_colors, *(e[0] for e in self.extra_colors))
 
     def ai_context(self) -> str:
         """HUD notes plus what the game cannot do, for the AI's instructions."""
@@ -163,13 +172,26 @@ GAME_PROFILES: dict[str, GameProfile] = {
 DEFAULT_PLATFORM = "playstation"
 DEFAULT_GAME = "gta_vi"
 
+# Games you made in the app or imported (custom_games.load_games fills this at start-up).
+CUSTOM_GAMES: dict[str, GameProfile] = {}
+
+
+def set_custom_games(games: dict[str, GameProfile]) -> None:
+    CUSTOM_GAMES.clear()
+    CUSTOM_GAMES.update({k: g for k, g in games.items() if k not in GAME_PROFILES})
+
+
+def all_games() -> dict[str, GameProfile]:
+    """Built-in games first, then yours (sorted by name)."""
+    return {**GAME_PROFILES, **dict(sorted(CUSTOM_GAMES.items(), key=lambda kv: kv[1].name.lower()))}
+
 
 def platform_profile(key: str | None) -> PlatformProfile:
     return PLATFORM_PROFILES.get(key or "", PLATFORM_PROFILES[DEFAULT_PLATFORM])
 
 
 def game_profile(key: str | None) -> GameProfile:
-    return GAME_PROFILES.get(key or "", GAME_PROFILES[DEFAULT_GAME])
+    return GAME_PROFILES.get(key or "") or CUSTOM_GAMES.get(key or "") or GAME_PROFILES[DEFAULT_GAME]
 
 
 def window_titles_for(platform_key: str | None, game_key: str | None) -> tuple[str, ...]:

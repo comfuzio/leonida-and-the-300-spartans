@@ -2,6 +2,15 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## 0.6.1 - unreleased
+
+- **Your own games**, with no code change (Capture tab, next to Game):
+  - **Add…** a game: name, window title, PC and/or PlayStation, map button, autodrive and compass, and notes for the AI. Then calibrate its minimap with **Calibrate…**.
+  - **Edit…** and **Delete** games you added or imported. They are saved as files in Leonida's data folder (`games/`).
+  - **Export…** any game, built-in or yours, with your calibration baked in (minimap box, player arrow, route colours, including sampled ones) as a `.leonida-game.json` file to share.
+  - **Import…** someone else's file. Every field is checked and capped, unknown fields are dropped, and an import never replaces a built-in game. You see the game's notes for the AI before importing, because they become part of the AI's instructions.
+- Calibration can switch a game's own sampled colours on and off like the built-in ones.
+
 ## 0.6.0 - 2026-12-10
 
 - **Local PC games**:

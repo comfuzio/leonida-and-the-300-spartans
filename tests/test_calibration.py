@@ -86,7 +86,8 @@ def test_overrides_round_trip_and_reject_junk():
     assert HudOverrides.from_json("[1, 2]").empty
     odd = HudOverrides.from_json('{"center": [2, -1], "outer": 9, "colors": ["teal", "rainbow"], '
                                  '"custom": [{"name": "x", "ranges": []}]}')
-    assert odd.center == (1.0, 0.0) and odd.outer == 2.0 and odd.colors == ["teal"] and odd.custom == []
+    assert odd.center == (1.0, 0.0) and odd.outer == 2.0 and odd.custom == []
+    assert set(odd.hsv_ranges(("purple",))) == {"teal"}  # unknown colour names are ignored when used
     assert hud.next_custom_name() == "sampled 2"
 
 
