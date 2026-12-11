@@ -2,8 +2,9 @@
 
 VIIPER is a separate program (GPL-3.0) that emulates USB controllers through USB/IP; Leonida only
 talks to it over its local TCP API, the same way it uses the ViGEmBus driver, and contains none of its
-code. Install it with ``winget install Alia5.VIIPER`` (or its install script) and keep it running
-(tray icon, or ``viiper server``).
+code. Install it with VIIPER's official installer (PowerShell: ``irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex``; it sets up the
+usbip-win2 driver, then restart Windows) or the release binary (``viiper-windows-amd64.exe install``), and
+keep it running (tray icon, or ``viiper server``). There is no winget package yet.
 
 Protocol (VIIPER 0.9):
 * API requests on 127.0.0.1:3242, one per TCP connection: ``<path> [payload]\\0``; the reply is one
@@ -31,9 +32,11 @@ log = logging.getLogger(__name__)
 HOST = "127.0.0.1"
 PORT = 3242
 KINDS = {"xbox": "xbox360", "ds4": "dualshock4", "dualsense": "dualsense"}
-INSTALL_HINT = ("VIIPER is not running. Install it with 'winget install Alia5.VIIPER' (it also installs the "
-                "usbip-win2 driver and asks for administrator rights once), start it from the Start menu or "
-                "tray, then try again.")
+INSTALL_CMD = "irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex"
+INSTALL_HINT = ("VIIPER is not running. Install it with its official installer, in PowerShell: "
+                f"{INSTALL_CMD} - it also sets up the usbip-win2 driver; restart Windows when it says so. "
+                "Or download viiper-windows-amd64.exe from github.com/Alia5/VIIPER/releases and run it with "
+                "'install'. Then start VIIPER (tray icon) and try again.")
 
 # ------------------------------------------------------------------ encoders
 _XBOX_BITS = {"DPAD_UP": 0x0001, "DPAD_DOWN": 0x0002, "DPAD_LEFT": 0x0004, "DPAD_RIGHT": 0x0008,

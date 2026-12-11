@@ -413,8 +413,8 @@ class MainWindow(QMainWindow):
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
         self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. Sony's Remote Play app only "
                                  "accepts PlayStation controllers; Asobi (via Steam) and chiaki-ng accept "
-                                 "Xbox ones too. VIIPER (a separate free program: winget install "
-                                 "Alia5.VIIPER) emulates a USB controller, including a DualSense, that "
+                                 "Xbox ones too. VIIPER (a separate free program, installed with its "
+                                 "official installer - see the README) emulates a USB controller, including a DualSense, that "
                                  "looks like real hardware. If Test input does nothing, try another one.")
         cf.addRow("Controller", self.pad_kind)
         cf.addRow("Open map", self.open_map_btn)

@@ -101,8 +101,8 @@ def driver_hint(error: str | None, platform: str | None = None) -> str:
     if not error or error == "Dry-run requested":
         return ""
     if error.startswith("VIIPER"):
-        from viiper_pad import INSTALL_HINT
-        return error if "winget install Alia5.VIIPER" in error else f"{error}. {INSTALL_HINT}"
+        from viiper_pad import INSTALL_CMD, INSTALL_HINT
+        return error if INSTALL_CMD in error else f"{error}. {INSTALL_HINT}"
     if (platform or sys.platform) == "win32":
         return ("The ViGEmBus driver is not installed or not running, so Leonida cannot plug in a virtual "
                 "controller and no button reaches the game. Install it in a terminal with "
