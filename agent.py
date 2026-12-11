@@ -80,7 +80,7 @@ class Agent:
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
                  guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None,
-                 behaviour: BehaviourConfig | None = None) -> None:
+                 behaviour: BehaviourConfig | None = None, copilot=None) -> None:
         """``capture``: an already-open capture (e.g. the GUI preview's) that the agent takes
         over and closes; None opens a new one. Sharing matters for capture cards, which only
         one reader can open at a time.
@@ -99,6 +99,8 @@ class Agent:
         self.guide_loader = guide_loader
         self.footage = footage  # FootageRecorder: saves every planner call for the Lab
         self.behaviour = behaviour or BehaviourConfig()
+        self.copilot = copilot  # Copilot: the player's own controller can take over at any time
+        self._player_drove = False
         self._care: CareRule | None = None  # active detour (sleep / eat / gym)
         self._care_saved: tuple[str, str, list[str]] | None = None  # objective, guide excerpt, notes to resume
         self._care_last: dict[str, float] = {}  # rule key -> when it last ran (monotonic)
@@ -239,12 +241,27 @@ class Agent:
                 compass = self.compass.analyze(frame)
                 self._collect_planner()
 
-                if self._paused.is_set():
+                if self.copilot is not None and self.copilot.player_has_control:
+                    # The player is driving through the co-pilot (it writes the pad); the AI only watches.
+                    if not self._player_drove:  # a plan asked for before the takeover is out of date
+                        self._pending = None
+                        self.autodriving = False
+                    self._player_drove = True
+                    self._macro, self._macro_held = [], None
+                    self.steer.reset()
+                    self._warm_up_stuck()
+                    label = "YOU (co-pilot)"
+                elif self._paused.is_set():
                     self.pad.release_all()
                     self.steer.reset()
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
                 else:
+                    if self._player_drove:  # control just came back: look again before acting
+                        self._player_drove = False
+                        self.action, self._action_until = "wait", 0.0
+                        self._foot_event = ("the player had the controller and just handed it back - look "
+                                            "again: they may have moved, set a new waypoint or changed the route")
                     pushing = self.action in MOVING and (
                         self.pad.state.rt > 0.2 or self.pad.state.ly > 0.2)
                     # In a dry run nothing moves the character, so "stuck" would only be noise.

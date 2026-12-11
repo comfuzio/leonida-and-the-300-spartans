@@ -41,6 +41,7 @@ from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PR
                       parse_combo, set_custom_games,
                       platform_profile, window_titles_for)
 from controller import PAD_LABELS, Controller, PadState
+from copilot import Copilot
 import capture
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
 from guide_sources import SOURCES
@@ -122,6 +123,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Leonida", "Autopilot")
         self.bridge = Bridge()
         self.controller: Controller | None = None  # created at START, per the dry-run box
+        self.copilot: Copilot | None = None  # the player's own controller, passed through the virtual pad
         self.agent: Agent | None = None
         self.guide: Guide | None = None
         self.store = ProgressStore()
@@ -147,6 +149,8 @@ class MainWindow(QMainWindow):
         self._set_state("preview")
         self._start_preview()
         logging.getLogger().addHandler(QtLogHandler(self.bridge))
+        if self.copilot_box.isChecked():
+            self._start_copilot()
 
         self.hotkey = GlobalHotkey(self.bridge.hotkey.emit)
         if not self.hotkey.start():
@@ -188,6 +192,8 @@ class MainWindow(QMainWindow):
                 or self.controller.pad_type != pad_type):
             if self.controller is not None:
                 self.controller.close()
+            if self.copilot is not None and not want_dry:
+                self.copilot.expect_virtual_pad()  # never read Leonida's own pad back as "the player"
             self.controller = Controller(dry_run=want_dry, pad_type=pad_type)
             if self.controller.dry_run:
                 why = "" if want_dry else f" ({self.controller.error})"
@@ -467,6 +473,40 @@ class MainWindow(QMainWindow):
         unplug_row.addWidget(self.unplug_btn)
         unplug_row.addWidget(self.unplug_after_run, 1)
         cf.addRow("Virtual pad", unplug_row)
+        self.copilot_box = QCheckBox("Co-pilot: pass my own controller through Leonida's")
+        self.copilot_box.setChecked(self.settings.value("copilot", False, type=bool))
+        self.copilot_box.setToolTip("Leonida reads your own controller and sends it through its virtual pad, so "
+                                    "the console sees one controller. Touch yours to take over; control goes back "
+                                    "to the AI after the idle time, or at once when you hold L3+R3.")
+        self.copilot_pick = QComboBox()
+        self.copilot_pick.setToolTip("Your physical controller (Leonida's own virtual pad is left out)")
+        saved_pick = self.settings.value("copilot_pad", "")
+        if saved_pick:
+            self.copilot_pick.addItem(saved_pick)
+        self.copilot_refresh = _button("Refresh", "", 32)
+        self.copilot_idle = QDoubleSpinBox()
+        self.copilot_idle.setRange(2.0, 60.0)
+        self.copilot_idle.setDecimals(0)
+        self.copilot_idle.setSuffix(" s idle")
+        self.copilot_idle.setValue(float(self.settings.value("copilot_idle", 5.0)))
+        self.copilot_idle.setToolTip("Seconds without input on your controller before the AI takes over again")
+        cp_row = QHBoxLayout()
+        cp_row.addWidget(self.copilot_pick, 1)
+        cp_row.addWidget(self.copilot_refresh)
+        cp_row.addWidget(self.copilot_idle)
+        cp_hint = QLabel("Hide your controller from the Remote Play app (HidHide on Windows, with Leonida allowed) "
+                         "so the console only sees Leonida's pad. See the README's Co-pilot section.")
+        cp_hint.setObjectName("hint")
+        cp_hint.setWordWrap(True)
+        cf.addRow("Co-pilot", self.copilot_box)
+        cf.addRow("", cp_row)
+        cf.addRow("", cp_hint)
+        self.copilot_box.toggled.connect(self.on_copilot_toggled)
+        self.copilot_refresh.clicked.connect(self._fill_copilot_pads)
+        self.copilot_pick.activated.connect(lambda _i: self.copilot is not None and self.copilot.use(
+            self.copilot_pick.currentText()))
+        self.copilot_idle.valueChanged.connect(lambda v: self.copilot is not None and setattr(
+            self.copilot.mixer, "idle_s", float(v)))
         self.test_press_btn.clicked.connect(self._test_press)
         self.test_combo_btn.clicked.connect(self._test_combo)
         self.unplug_btn.clicked.connect(self.on_unplug_clicked)
@@ -2172,6 +2212,45 @@ class MainWindow(QMainWindow):
         if self.unplug_after_run.isChecked() and (self.agent is None or not self.agent.running):
             self._unplug_pad()  # never pull the pad out from under a run
 
+    # ------------------------------------------------------------ co-pilot
+    def _start_copilot(self) -> None:
+        if self.copilot is not None:
+            return
+        if self.controller is not None and not self.controller.dry_run:
+            self._unplug_pad()  # replugged at the next Start/Test, so co-pilot can tell it from yours
+        self.copilot = Copilot(pad_getter=lambda: self.controller, log_fn=self.bridge.log.emit,
+                               prefer_name=self.copilot_pick.currentText(), idle_s=self.copilot_idle.value())
+        self.copilot.start()
+        QTimer.singleShot(1500, self._fill_copilot_pads)
+
+    def _stop_copilot(self) -> None:
+        if self.copilot is not None:
+            self.copilot.stop()
+            self.copilot = None
+            self._release()
+
+    def on_copilot_toggled(self, on: bool) -> None:
+        if self.agent is not None and self.agent.running:
+            self._log("Co-pilot changes take effect at the next Start.")
+        if on:
+            self._start_copilot()
+        else:
+            self._stop_copilot()
+            self._log("Co-pilot off: your controller is no longer passed through.")
+
+    def _fill_copilot_pads(self) -> None:
+        if self.copilot is None:
+            return
+        current = self.copilot_pick.currentText()
+        names = [p.name for p in self.copilot.pads]
+        self.copilot_pick.clear()
+        self.copilot_pick.addItems(names or ([current] if current else []))
+        if current in names:
+            self.copilot_pick.setCurrentText(current)
+        if not names:
+            self._log("Co-pilot: no controller found. Connect yours to the PC (and allow Leonida in HidHide), "
+                      "then press Refresh." if not self.copilot.error else self.copilot.error)
+
     def on_unplug_clicked(self) -> None:
         if self.agent is not None and self.agent.running:
             QMessageBox.information(self, "Unplug controller", "Stop the agent first.")
@@ -2285,7 +2364,8 @@ class MainWindow(QMainWindow):
                 self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
-                           guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg)
+                           guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
+                           copilot=self.copilot)
         self._live_behaviour = bcfg
         on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
             ["de-escalate"] if bcfg.defuse else [])
@@ -2399,6 +2479,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- shutdown
     def _save_settings(self) -> None:
         self.settings.setValue("pad_unplug_after_run", self.unplug_after_run.isChecked())
+        self.settings.setValue("copilot", self.copilot_box.isChecked())
+        self.settings.setValue("copilot_pad", self.copilot_pick.currentText())
+        self.settings.setValue("copilot_idle", self.copilot_idle.value())
         for k, v in (("objective", self.objective.text()), ("url", self.url.text()),
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
@@ -2416,6 +2499,7 @@ class MainWindow(QMainWindow):
             self._stop_preview()
             if self.agent:
                 self.agent.stop()
+            self._stop_copilot()
             self.hotkey.stop()
         finally:
             if self.controller is not None:
@@ -2445,8 +2529,16 @@ def self_test() -> dict[str, str]:
         else:
             results["pynput (X11 F12 listener)"] = "ok (not checked: no X display)"
     for mod in ("anthropic", "openai", "google.genai", "httpx2", "pydantic", "cv2", "numpy", "lxml.etree", "bs4",
-                "mss", *plat, "cv2_enumerate_cameras", "capture", "lab", "footage", "updater"):
+                "mss", *plat, "cv2_enumerate_cameras", "capture", "lab", "footage", "updater", "copilot"):
         check(mod, lambda m=mod: getattr(importlib.import_module(m), "__version__", ""))
+
+    def sdl() -> str:  # the co-pilot needs the bundled SDL2 library to load
+        from copilot import SdlPadReader
+        reader = SdlPadReader()
+        n = len(reader.pads())
+        reader.shutdown()
+        return f"SDL2 loaded, {n} controller(s)"
+    check("SDL2 (co-pilot)", sdl)
     if sys.platform == "win32":
         def vigem() -> str:
             # The build must bundle and load ViGEmClient.dll; whether the ViGEmBus driver is installed
