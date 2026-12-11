@@ -148,7 +148,7 @@ def test_errors_are_plain(fake):
     free = socket.create_server(("127.0.0.1", 0))
     port = free.getsockname()[1]
     free.close()
-    with pytest.raises(viiper_pad.ViiperError, match="winget install Alia5.VIIPER"):
+    with pytest.raises(viiper_pad.ViiperError, match="alia5.github.io/VIIPER/stable/install.ps1"):
         viiper_pad.request("ping", port=port)
     with pytest.raises(ValueError):
         viiper_pad.ViiperPad("gamecube")
@@ -173,6 +173,7 @@ def test_controller_without_viiper_explains(monkeypatch):
     free.close()
     monkeypatch.setattr(viiper_pad.ViiperPad.__init__, "__defaults__", ("127.0.0.1", port, 0.0))
     c = Controller(pad_type="viiper:dualsense")
-    assert c.dry_run and c.missing_driver and "winget install Alia5.VIIPER" in c.hint
-    assert "winget install Alia5.VIIPER" in driver_hint("VIIPER unavailable: boom")
+    assert c.dry_run and c.missing_driver and viiper_pad.INSTALL_CMD in c.hint
+    assert viiper_pad.INSTALL_CMD in driver_hint("VIIPER unavailable: boom")
+    assert "winget" not in viiper_pad.INSTALL_HINT  # VIIPER has no winget package (yet)
     c.close()

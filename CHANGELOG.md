@@ -2,11 +2,16 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- Corrected the VIIPER install instructions (in the app and the README): VIIPER has no winget package yet. Use its official installer, `irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex` in PowerShell, then restart Windows to finish the USBIP driver. Or run the release's `viiper-windows-amd64.exe install`.
+- VIIPER: the device stream now ends cleanly, so the last packet is never dropped (fixes a flaky test on Windows).
+
 ## 0.6.2-beta.3 - 2026-12-11 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
-- **VIIPER controllers, including a DualSense** (Controls → Controller): DualSense, DualShock 4 or Xbox 360 through [VIIPER](https://github.com/Alia5/VIIPER), a separate free program (`winget install Alia5.VIIPER`). It emulates a real USB controller, so Remote Play apps should see it like real hardware. ViGEmBus stays available. If VIIPER is not running, Start and Test input say how to install and start it.
+- **VIIPER controllers, including a DualSense** (Controls → Controller): DualSense, DualShock 4 or Xbox 360 through [VIIPER](https://github.com/Alia5/VIIPER), a separate free program (install it with its official installer; see the README). It emulates a real USB controller, so Remote Play apps should see it like real hardware. ViGEmBus stays available. If VIIPER is not running, Start and Test input say how to install and start it.
 - **Test input and Start bring the input window to the front** (Asobi, PS Remote Play, chiaki-ng, or the PC game), because many apps ignore a controller while in the background. The log names the window, or says to click it.
 
 ## 0.6.2-beta.2 - 2026-12-11 (test build)
