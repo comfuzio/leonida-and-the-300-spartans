@@ -115,6 +115,24 @@ def client_rect_on_screen(wid: int) -> tuple[int, int, int, int] | None:
             return None
 
 
+def focus_window(wid: int) -> bool:
+    """Ask the window manager to activate a window (_NET_ACTIVE_WINDOW), so it receives input."""
+    try:
+        from Xlib import X
+        from Xlib.protocol import event
+        with _lock:
+            d = _d()
+            root = d.screen().root
+            win = d.create_resource_object("window", wid)
+            ev = event.ClientMessage(window=win, client_type=_atom("_NET_ACTIVE_WINDOW"),
+                                     data=(32, [1, X.CurrentTime, 0, 0, 0]))
+            root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+            d.flush()
+        return True
+    except Exception:  # noqa: BLE001 - no window manager support: the user brings it forward
+        return False
+
+
 def window_alive(wid: int) -> bool:
     with _lock:
         try:

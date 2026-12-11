@@ -60,6 +60,16 @@ def client_rect_on_screen(hwnd: int) -> tuple[int, int, int, int] | None:
     return pt.x, pt.y, w, h
 
 
+def focus_window(hwnd: int) -> bool:
+    """Bring a window to the front (restoring it if minimised) so it receives controller input.
+    Windows allows this while Leonida itself is the foreground app, e.g. right after a button click."""
+    if not user32.IsWindow(hwnd):
+        return False
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    return bool(user32.SetForegroundWindow(hwnd))
+
+
 def window_alive(hwnd: int) -> bool:
     return bool(user32.IsWindow(hwnd))
 

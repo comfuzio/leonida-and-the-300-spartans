@@ -47,7 +47,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `paths.py` | Per-OS data folder (`%LOCALAPPDATA%\Leonida`, `~/.local/share/Leonida`) |
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
-| `controller.py` | Thread-safe virtual pad (DualShock 4 or Xbox 360): non-blocking taps, `release_all()`, dry-run mode |
+| `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
+| `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
@@ -130,6 +131,8 @@ Tests (no game, capture card or API calls needed):
 - **How input reaches the console**: the capture card only carries video, so controls go through a Remote Play app connected to the console. Pick the virtual controller under **Controls → Controller**:
   - **DualShock 4** for Sony's PS Remote Play app (the default; it ignores Xbox pads).
   - **Xbox 360** for third-party clients such as Asobi (via Steam) or chiaki-ng, and for the PC game.
+  - **VIIPER** options (DualSense, DualShock 4 or Xbox 360): [VIIPER](https://github.com/Alia5/VIIPER) is a separate free program that emulates a real USB controller through USB/IP, and it is the only way to get a **DualSense**. Install it with `winget install Alia5.VIIPER`. It installs the signed usbip-win2 driver and asks for administrator rights once. Keep it running (tray icon); Leonida talks to it on `127.0.0.1:3242`. VIIPER is GPL-3.0 and Leonida contains none of its code. It works on Linux too.
+  - Remote Play apps and Steam Input often ignore a controller while their window is in the background. So **Test input** and a live **Start** bring the Remote Play client (Asobi, PS Remote Play, chiaki-ng) or the PC game to the front first. If that fails, the log says so: click the window yourself.
   - Use **Test input → START → Press once**: if the pause menu opens, input works. All Remote Play apps use Sony's Remote Play service, so keep more than one working option.
 - **Platform** is either *PlayStation (capture card + Remote Play)* or *PC (native game window)*. It selects the video/input path, the viewer window titles and the controller-button legend the AI is given.
 - **Game** selects the game-specific parts: the game's window title (PC), the map button, the autodrive sequence, and what the AI is told about the HUD. The built-in profile is GTA VI. Other games need their own calibrated profile in `profiles.py` before Leonida can make navigation assumptions about them.
