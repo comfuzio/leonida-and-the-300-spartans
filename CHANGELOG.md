@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.4 - 2026-12-11 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **The virtual controller is unplugged when the agent stops and after Test input**, so your own controller is the only one again. Before, it stayed plugged in until Leonida closed: the console saw two controllers ("Add player", "Press L1+R1 to join in") and yours could not open the map.
 - **Clear log** button under the log: empties the on-screen log for a fresh retry or a clean screenshot. The log file keeps everything.
