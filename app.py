@@ -40,7 +40,8 @@ from controller import BUTTONS
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
                       platform_profile, window_titles_for)
-from controller import Controller, PadState
+from controller import PAD_LABELS, Controller, PadState
+import capture
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
 from guide_sources import SOURCES
 from ign_scraper import Guide, GuideError, combine_guides, fetch_guide
@@ -181,8 +182,7 @@ class MainWindow(QMainWindow):
                 if self.controller.hint:
                     self._log("FIX: " + self.controller.hint)
             else:
-                kind = "DualShock 4" if pad_type == "ds4" else "Xbox 360"
-                self._log(f"Controller: LIVE virtual {kind} pad connected via ViGEmBus.")
+                self._log(f"Controller: LIVE virtual {PAD_LABELS.get(pad_type, pad_type)} pad connected.")
         return self.controller
 
     # -------------------------------------------------------------------- UI
@@ -404,13 +404,18 @@ class MainWindow(QMainWindow):
         combo_hint.setObjectName("hint")
         combo_hint.setWordWrap(True)
         self.pad_kind = QComboBox()
-        self.pad_kind.addItem("DualShock 4  ·  Sony PS Remote Play", "ds4")
-        self.pad_kind.addItem("Xbox 360  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
+        self.pad_kind.addItem("DualShock 4  ·  ViGEmBus  ·  Sony PS Remote Play", "ds4")
+        self.pad_kind.addItem("Xbox 360  ·  ViGEmBus  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
+        self.pad_kind.addItem("DualSense  ·  VIIPER  ·  PS Remote Play / Asobi", "viiper:dualsense")
+        self.pad_kind.addItem("DualShock 4  ·  VIIPER", "viiper:ds4")
+        self.pad_kind.addItem("Xbox 360  ·  VIIPER", "viiper:xbox")
         saved_pad = self.settings.value("pad_type", plat.pad_type)
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
         self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. Sony's Remote Play app only "
                                  "accepts PlayStation controllers; Asobi (via Steam) and chiaki-ng accept "
-                                 "Xbox ones too. If Test input does nothing, try the other one.")
+                                 "Xbox ones too. VIIPER (a separate free program: winget install "
+                                 "Alia5.VIIPER) emulates a USB controller, including a DualSense, that "
+                                 "looks like real hardware. If Test input does nothing, try another one.")
         cf.addRow("Controller", self.pad_kind)
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
@@ -2038,12 +2043,24 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Test input", "Dry run is on, so nothing would be sent.\n\n"
                                     "Untick Dry run to send a real test input.")
             return False
-        target = ("the PlayStation via PS Remote Play (keep it open and connected)"
-                  if self._pad_type() == "ds4" else "the console/game via your Remote Play app")
+        target = ("the console via your Remote Play app (keep it open and connected)"
+                  if not self._profile().captures_game_window else "the game")
         ok = QMessageBox.question(self, "Send a real input?",
                                   f"This plugs in the virtual controller and sends {what} to {target}.\n\n"
                                   "Make sure nobody else is playing right now.")
         return ok == QMessageBox.StandardButton.Yes
+
+    def _focus_input_window(self) -> int:
+        """Bring the window that reads the controller to the front (the Remote Play client, or the PC
+        game itself) and return how many ms to wait before sending input."""
+        titles = self._titles() if self._profile().captures_game_window else capture.INPUT_CLIENT_TITLES
+        title = capture.focus_window(titles)
+        if title:
+            self._log(f"Brought '{title}' to the front so it receives the controller.")
+            return 600
+        self._log("Could not bring the Remote Play / game window to the front - click it yourself; many "
+                  "apps ignore a controller while their window is in the background.")
+        return 0
 
     def _test_press(self) -> None:
         name = self.test_btn_pick.currentText()
@@ -2053,9 +2070,14 @@ class MainWindow(QMainWindow):
         if pad.dry_run:
             self._log(f"Test input: controller unavailable. {pad.hint or pad.error}")
             return
-        pad.hold(name)
-        QTimer.singleShot(150, pad.release_all)
-        self._log(f"Test input: pressed {name} once.")
+        delay = self._focus_input_window()
+
+        def press() -> None:
+            pad.hold(name)
+            QTimer.singleShot(150, pad.release_all)
+            self._log(f"Test input: pressed {name} once ({PAD_LABELS.get(pad.pad_type, pad.pad_type)}).")
+
+        QTimer.singleShot(delay, press)
 
     def _test_combo(self) -> None:
         try:
@@ -2070,9 +2092,9 @@ class MainWindow(QMainWindow):
         if pad.dry_run:
             self._log(f"Test input: controller unavailable. {pad.hint or pad.error}")
             return
-        self._log(f"Test input: sending {text}")
         self.test_combo_btn.setEnabled(False)
-        delay = 0
+        delay = self._focus_input_window()
+        self._log(f"Test input: sending {text}")
         for name, hold in steps:  # press, hold, release, short gap - all on the GUI timer
             QTimer.singleShot(delay, lambda n=name: pad.hold(n))
             delay += int(hold * 1000)
@@ -2158,6 +2180,8 @@ class MainWindow(QMainWindow):
         cap, self._preview_cap = self._preview_cap, None
         self._stop_preview()
         pad = self._ensure_controller()
+        if not pad.dry_run:
+            self._focus_input_window()
         self.dry_run.setEnabled(False)  # mode is fixed while the agent runs
         cb = Callbacks(frame=self._emit_frame, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
                        stopped=self.bridge.stopped.emit, queue_changed=self.bridge.queue_changed.emit)

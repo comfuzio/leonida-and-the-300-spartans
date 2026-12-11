@@ -1,5 +1,8 @@
-"""Virtual controller (vgamepad: ViGEmBus on Windows, uinput on Linux): Xbox 360 or DualShock 4,
-with guaranteed-safe release.
+"""Virtual controller with guaranteed-safe release. Two drivers:
+
+* vgamepad (ViGEmBus on Windows, uinput on Linux): Xbox 360 or DualShock 4 - ``pad_type`` "xbox"/"ds4";
+* VIIPER (USB/IP, see viiper_pad.py): Xbox 360, DualShock 4 or DualSense - ``pad_type``
+  "viiper:xbox" / "viiper:ds4" / "viiper:dualsense".
 
 The rest of the app always uses Xbox button names; the DualShock 4 backend translates them
 (A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options). PS Remote Play only
@@ -53,7 +56,9 @@ BUTTONS: dict[str, str] = {
 }
 
 
-PAD_TYPES = ("xbox", "ds4")
+PAD_TYPES = ("xbox", "ds4", "viiper:xbox", "viiper:ds4", "viiper:dualsense")
+PAD_LABELS = {"xbox": "Xbox 360 (ViGEmBus)", "ds4": "DualShock 4 (ViGEmBus)", "viiper:xbox": "Xbox 360 (VIIPER)",
+              "viiper:ds4": "DualShock 4 (VIIPER)", "viiper:dualsense": "DualSense (VIIPER)"}
 
 # Logical name -> DS4_BUTTONS member (BACK and the D-pad are handled separately).
 DS4_MAP: dict[str, str] = {
@@ -95,6 +100,9 @@ def driver_hint(error: str | None, platform: str | None = None) -> str:
     or it was a requested dry run)."""
     if not error or error == "Dry-run requested":
         return ""
+    if error.startswith("VIIPER"):
+        from viiper_pad import INSTALL_HINT
+        return error if "winget install Alia5.VIIPER" in error else f"{error}. {INSTALL_HINT}"
     if (platform or sys.platform) == "win32":
         return ("The ViGEmBus driver is not installed or not running, so Leonida cannot plug in a virtual "
                 "controller and no button reaches the game. Install it in a terminal with "
@@ -117,8 +125,17 @@ class Controller:
         self._pad = None
         self.dry_run = True
         self.error: str | None = None
+        self._viiper = None  # ViiperPad when pad_type is "viiper:..."
         if dry_run or os.environ.get("LEONIDA_DRY_RUN", "").strip() not in ("", "0"):
             self.error = "Dry-run requested"
+        elif pad_type.startswith("viiper:"):
+            from viiper_pad import ViiperError, ViiperPad
+            try:
+                self._viiper = ViiperPad(pad_type.split(":", 1)[1])
+                self.dry_run = False
+            except ViiperError as exc:
+                msg = str(exc)
+                self.error = msg if msg.startswith("VIIPER") else f"VIIPER unavailable: {msg}"
         elif vg is None:
             self.error = f"vgamepad unavailable: {_VG_IMPORT_ERROR}"
         else:
@@ -147,6 +164,14 @@ class Controller:
 
     def _push(self) -> None:
         """Send the current state to the driver. Caller holds the lock."""
+        if self._viiper is not None:
+            try:
+                self._viiper.send(self._state)
+            except Exception as exc:  # VIIPER quit: stop sending, keep the app running
+                log.error("%s - no more controller input will be sent", exc)
+                self.error = f"VIIPER connection lost: {exc}"
+                self._viiper = None
+            return
         if self._pad is None:
             return
         s = self._state
@@ -249,6 +274,9 @@ class Controller:
         with self._lock:
             self._state = PadState()
             self._release_at.clear()
+            if self._viiper is not None:
+                self._push()
+                return
             if self._pad is None:
                 return
             try:
@@ -261,6 +289,9 @@ class Controller:
         self.release_all()
         with self._lock:
             self._pad = None  # vgamepad unplugs the device on garbage collection
+            viiper, self._viiper = self._viiper, None
+        if viiper is not None:
+            viiper.close()
 
     def __enter__(self) -> "Controller":
         return self

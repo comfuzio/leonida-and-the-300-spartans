@@ -55,6 +55,24 @@ def find_window(title_substrings: Iterable[str]) -> WindowInfo | None:
 
 client_rect_on_screen = _plat.client_rect_on_screen
 
+# Apps that read the virtual controller and send it to the console. The capture viewer (Elgato) only
+# shows video, so it is never the window that has to be in front.
+INPUT_CLIENT_TITLES = ("Asobi", "PS Remote Play", "chiaki-ng", "Chiaki", "Steam Link")
+
+
+def focus_window(title_substrings: Iterable[str]) -> str | None:
+    """Bring the first matching window to the front; returns its title, or None if none was found or
+    the system refused. Remote Play clients and Steam Input often ignore a controller while their
+    window is in the background."""
+    w = find_window(title_substrings)
+    if w is None:
+        return None
+    try:
+        return w.title if _plat.focus_window(w.hwnd) else None
+    except Exception:  # noqa: BLE001
+        log.debug("Could not focus %r", w.title, exc_info=True)
+        return None
+
 # --------------------------------------------------------------------- capture
 def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarray:
     h, w = frame.shape[:2]

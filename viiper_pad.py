@@ -1,0 +1,219 @@
+"""Virtual controllers through VIIPER (https://github.com/Alia5/VIIPER): Xbox 360, DualShock 4 or DualSense.
+
+VIIPER is a separate program (GPL-3.0) that emulates USB controllers through USB/IP; Leonida only
+talks to it over its local TCP API, the same way it uses the ViGEmBus driver, and contains none of its
+code. Install it with ``winget install Alia5.VIIPER`` (or its install script) and keep it running
+(tray icon, or ``viiper server``).
+
+Protocol (VIIPER 0.9):
+* API requests on 127.0.0.1:3242, one per TCP connection: ``<path> [payload]\\0``; the reply is one
+  JSON value, ended by the server closing the connection. Errors are ``{"status", "title", "detail"}``.
+* ``bus/create`` -> ``{"busId"}``; ``bus/{bus}/add {"type": ...}`` -> ``{"devId", ...}``.
+* Within 5 s a second, long-lived connection sends ``bus/{bus}/{dev}\\0`` and then raw little-endian
+  input packets; the server sends feedback (rumble, LEDs) back, which we read and ignore.
+* ``bus/remove {bus}`` unplugs the bus with its devices.
+
+The rest of the app uses Xbox button names and "positive Y = up" sticks; the PlayStation encoders
+translate (A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad click, START=Options, Y flipped).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import socket
+import struct
+import threading
+import time
+
+log = logging.getLogger(__name__)
+
+HOST = "127.0.0.1"
+PORT = 3242
+KINDS = {"xbox": "xbox360", "ds4": "dualshock4", "dualsense": "dualsense"}
+INSTALL_HINT = ("VIIPER is not running. Install it with 'winget install Alia5.VIIPER' (it also installs the "
+                "usbip-win2 driver and asks for administrator rights once), start it from the Start menu or "
+                "tray, then try again.")
+
+# ------------------------------------------------------------------ encoders
+_XBOX_BITS = {"DPAD_UP": 0x0001, "DPAD_DOWN": 0x0002, "DPAD_LEFT": 0x0004, "DPAD_RIGHT": 0x0008,
+              "START": 0x0010, "BACK": 0x0020, "L3": 0x0040, "R3": 0x0080, "LB": 0x0100, "RB": 0x0200,
+              "A": 0x1000, "B": 0x2000, "X": 0x4000, "Y": 0x8000}
+# PlayStation button bits are the same on DualShock 4 (u16) and DualSense (u32) for these names.
+_PS_BITS = {"X": 0x0010, "A": 0x0020, "B": 0x0040, "Y": 0x0080, "LB": 0x0100, "RB": 0x0200,
+            "START": 0x2000, "L3": 0x4000, "R3": 0x8000}
+_PS_L2, _PS_R2 = 0x0400, 0x0800
+_DS4_TOUCH, _DS5_TOUCH = 0x0002, 0x00020000
+_DPAD_BITS = {"DPAD_UP": 0x01, "DPAD_DOWN": 0x02, "DPAD_LEFT": 0x04, "DPAD_RIGHT": 0x08}
+TRIGGER_CLICK = 0.05  # a real pad also reports L2/R2 as pressed buttons once the trigger moves
+
+
+def _c(v: float) -> float:
+    return -1.0 if v < -1 else 1.0 if v > 1 else float(v)
+
+
+def _i16(v: float) -> int:
+    return int(round(_c(v) * 32767))
+
+
+def _i8(v: float) -> int:
+    return max(-128, min(127, int(round(_c(v) * 127))))
+
+
+def _u8(v: float) -> int:
+    return int(round(max(0.0, min(1.0, float(v))) * 255))
+
+
+def encode_xbox360(s) -> bytes:
+    """20 bytes: buttons u32, LT u8, RT u8, LX LY RX RY i16 (positive Y = up, as XInput), 6 reserved."""
+    buttons = sum(bit for name, bit in _XBOX_BITS.items() if name in s.buttons)
+    return struct.pack("<IBBhhhh6x", buttons, _u8(s.lt), _u8(s.rt), _i16(s.lx), _i16(s.ly), _i16(s.rx), _i16(s.ry))
+
+
+def _ps_common(s, touch_bit: int) -> tuple[int, int]:
+    buttons = sum(bit for name, bit in _PS_BITS.items() if name in s.buttons)
+    if "BACK" in s.buttons:
+        buttons |= touch_bit
+    if s.lt > TRIGGER_CLICK:
+        buttons |= _PS_L2
+    if s.rt > TRIGGER_CLICK:
+        buttons |= _PS_R2
+    dpad = sum(bit for name, bit in _DPAD_BITS.items() if name in s.buttons)
+    return buttons, dpad
+
+
+def _sticks(s) -> tuple[int, int, int, int]:
+    # PlayStation stick Y grows downward: flip so "positive = up" holds everywhere in the app.
+    return _i8(s.lx), _i8(-s.ly), _i8(s.rx), _i8(-s.ry)
+
+
+_REST_ACCEL_Z = -8192  # lying flat on a table
+
+
+def encode_ds4(s) -> bytes:
+    """31 bytes: LX LY RX RY i8, buttons u16, dpad u8, L2 R2 u8, two touch points (u16 x, u16 y, bool),
+    gyro xyz i16, accel xyz i16."""
+    buttons, dpad = _ps_common(s, _DS4_TOUCH)
+    return struct.pack("<bbbbHBBB HH? HH? hhh hhh".replace(" ", ""), *_sticks(s), buttons, dpad,
+                       _u8(s.lt), _u8(s.rt), 0, 0, False, 0, 0, False, 0, 0, 0, 0, 0, _REST_ACCEL_Z)
+
+
+def encode_dualsense(s) -> bytes:
+    """33 bytes: as DualShock 4 but with u32 buttons."""
+    buttons, dpad = _ps_common(s, _DS5_TOUCH)
+    return struct.pack("<bbbbIBBB HH? HH? hhh hhh".replace(" ", ""), *_sticks(s), buttons, dpad,
+                       _u8(s.lt), _u8(s.rt), 0, 0, False, 0, 0, False, 0, 0, 0, 0, 0, _REST_ACCEL_Z)
+
+
+class _Neutral:
+    lx = ly = rx = ry = lt = rt = 0.0
+    buttons: frozenset = frozenset()
+
+
+ENCODERS = {"xbox": encode_xbox360, "ds4": encode_ds4, "dualsense": encode_dualsense}
+
+
+# -------------------------------------------------------------------- client
+class ViiperError(RuntimeError):
+    pass
+
+
+def request(path: str, payload=None, host: str = HOST, port: int = PORT, timeout: float = 3.0):
+    """One API call on its own connection. Raises ViiperError (with a plain-language message when the
+    server is not running) or returns the decoded JSON reply."""
+    body = path if payload is None else f"{path} {payload if isinstance(payload, str) else json.dumps(payload)}"
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.sendall(body.encode() + b"\0")
+            chunks = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+    except ConnectionRefusedError as exc:
+        raise ViiperError(INSTALL_HINT) from exc
+    except OSError as exc:
+        raise ViiperError(f"Could not talk to VIIPER on {host}:{port}: {exc}") from exc
+    raw = b"".join(chunks).strip(b"\0 \r\n")
+    try:
+        reply = json.loads(raw.decode() or "null")
+    except ValueError as exc:
+        raise ViiperError(f"VIIPER sent an unexpected reply to {path!r}: {raw[:200]!r}") from exc
+    if isinstance(reply, dict) and "status" in reply and "title" in reply:
+        raise ViiperError(f"VIIPER: {reply.get('title')} - {reply.get('detail', '')} ({path})".strip())
+    return reply
+
+
+def version(host: str = HOST, port: int = PORT) -> str:
+    """VIIPER's version string, e.g. '0.9.0' (raises ViiperError when it is not running)."""
+    reply = request("ping", host=host, port=port)
+    return str((reply or {}).get("version", "")) if isinstance(reply, dict) else ""
+
+
+class ViiperPad:
+    """One virtual controller on its own VIIPER bus. ``send(state)`` writes the whole pad state; the
+    controller is unplugged by ``close()`` (or when the connection drops, after VIIPER's timeout)."""
+
+    def __init__(self, kind: str, host: str = HOST, port: int = PORT, settle: float = 1.0) -> None:
+        if kind not in KINDS:
+            raise ValueError(f"kind must be one of {sorted(KINDS)}")
+        self.kind, self.host, self.port = kind, host, port
+        self._encode = ENCODERS[kind]
+        self._lock = threading.Lock()
+        self._sock: socket.socket | None = None
+        self.version = version(host, port)
+        self.bus = int(request("bus/create", host=host, port=port)["busId"])
+        try:
+            dev = request(f"bus/{self.bus}/add", {"type": KINDS[kind]}, host=host, port=port)
+            self.dev = str(dev["devId"])
+            sock = socket.create_connection((host, port), timeout=3.0)
+            sock.sendall(f"bus/{self.bus}/{self.dev}\0".encode())
+            sock.settimeout(None)
+            self._sock = sock
+        except Exception:
+            self._remove_bus()
+            raise
+        threading.Thread(target=self._drain, name="ViiperFeedback", daemon=True).start()
+        self.send(_Neutral())
+        time.sleep(settle)  # let Windows/Linux finish plugging in the new USB device before input
+        log.info("VIIPER %s: %s on bus %s, device %s", self.version, KINDS[kind], self.bus, self.dev)
+
+    def _drain(self) -> None:
+        """Read and drop rumble/LED feedback so the server never blocks on a full socket."""
+        sock = self._sock
+        try:
+            while sock is not None and sock.recv(4096):
+                pass
+        except OSError:
+            pass
+
+    def send(self, state) -> None:
+        packet = self._encode(state)
+        with self._lock:
+            if self._sock is None:
+                raise ViiperError("VIIPER controller is closed")
+            try:
+                self._sock.sendall(packet)
+            except OSError as exc:
+                raise ViiperError(f"Lost the connection to VIIPER: {exc}") from exc
+
+    def _remove_bus(self) -> None:
+        try:
+            request("bus/remove", str(self.bus), host=self.host, port=self.port)
+        except ViiperError as exc:
+            log.debug("VIIPER bus %s not removed: %s", self.bus, exc)
+
+    def close(self) -> None:
+        with self._lock:
+            sock, self._sock = self._sock, None
+        if sock is None:
+            return
+        try:
+            sock.shutdown(socket.SHUT_RDWR)  # a clean end, so the last (neutral) packet is not lost
+        except OSError:
+            pass
+        try:
+            sock.close()
+        finally:
+            self._remove_bus()
