@@ -207,6 +207,15 @@ class Controller:
         pad.directional_pad(direction=getattr(vg.DS4_DPAD_DIRECTIONS, _ds4_dpad(s.buttons)))
         pad.update()
 
+    def set_state(self, state: PadState) -> None:
+        """Replace the whole pad state at once (co-pilot passthrough of the player's own controller)."""
+        with self._lock:
+            self._state = PadState(_clamp(state.lx), _clamp(state.ly), _clamp(state.rx), _clamp(state.ry),
+                                   _clamp(state.lt, 0.0), _clamp(state.rt, 0.0),
+                                   {b for b in state.buttons if b in BUTTONS})
+            self._release_at.clear()
+            self._push()
+
     # ------------------------------------------------------------- analogue
     def set_axes(
         self,

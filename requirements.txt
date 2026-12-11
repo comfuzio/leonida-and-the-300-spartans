@@ -15,6 +15,8 @@ pillow>=13.0.0
 beautifulsoup4>=4.15.0
 lxml>=6.2.1
 PySide6>=6.12.1
+pysdl2>=0.9.17             # co-pilot: reads your own controller in the background (SDL2)
+pysdl2-dll>=2.32.10        # the SDL2 library itself (Windows and Linux wheels)
 # Linux only: X11 window list, global F12, uinput gamepad backend used by vgamepad
 python-xlib>=0.33; sys_platform == "linux"
 pynput>=1.8.2; sys_platform == "linux"

@@ -49,6 +49,8 @@ def pyinstaller() -> Path:
         "--distpath", str(DIST), "--workpath", str(BUILD), "--specpath", str(BUILD),
         "--icon", str(ICON),
         "--collect-all", "vgamepad",  # ViGEmClient.dll / Linux uinput backend
+        "--collect-all", "sdl2dll",  # SDL2 library for the co-pilot (reads the player's own controller)
+        "--collect-submodules", "sdl2",
         "--collect-submodules", "google.genai",
         "--collect-submodules", "keyring.backends",
         "--copy-metadata", "keyring", "--copy-metadata", "anthropic", "--copy-metadata", "openai",

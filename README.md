@@ -163,6 +163,22 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
 - Games without autodrive or a compass bar tell the AI so, and an autodrive choice becomes plain GPS following.
 - Single-player only. Never use automation in online modes (GTA Online, etc.).
 
+## Co-pilot: your own controller and the AI together (Controls tab)
+
+With **Co-pilot** ticked, Leonida reads your own controller (for example a DualSense on the PC) and sends it through its virtual pad, so the console only ever sees **one** controller, always player 1:
+
+- While you don't touch your controller, the AI drives.
+- **Move a stick or press a button** and your input goes straight to the game. The AI pauses and the log says "YOU have the controller".
+- After the idle time (default 5 s) without input, or at once when you **hold L3+R3 for a second**, control goes back to the AI. It looks at the screen again first, so a new waypoint you set counts.
+- With the agent stopped, your controller still works through Leonida's pad, so you can just play.
+
+Setup (Windows):
+1. Install **HidHide**, a free tool from the makers of ViGEmBus, from [its releases page](https://github.com/nefarius/HidHide/releases). It asks for administrator rights once. DSX Premium's "hide controller" option uses HidHide too.
+2. Open **HidHide Configuration Client**. Under *Applications*, add `Leonida.exe` (or the `python.exe` you run Leonida with). Under *Devices*, tick your controller and **Enable device hiding**. Now Asobi / PS Remote Play no longer see your controller, but Leonida does.
+3. In Leonida: tick **Co-pilot**, press **Refresh**, pick your controller and set the idle time. Leonida's own virtual pad is never offered or read.
+
+Notes: the PS and Create buttons, touchpad gestures, rumble and lights are not passed through yet; a touchpad press is. On Linux, Leonida reads the controller the same way, but hiding it from the Remote Play client depends on that client.
+
 ## Autodrive and the map (Controls tab)
 
 The agent can use the game's own drive-to-waypoint feature. This is the cheapest way to travel: while the game drives, the agent sends no input and calls Claude only rarely. The planner's travel strategy is:
