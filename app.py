@@ -727,7 +727,12 @@ class MainWindow(QMainWindow):
         self.report_btn.setToolTip("Open the report of the last session (finds, skips, trophies, cost)")
         self.progress_btn = _button("Progress report", "", 32)
         self.progress_btn.setToolTip("All-time list of what is recorded as collected / unlocked")
+        self.clear_log_btn = _button("Clear log", "", 32)
+        self.clear_log_btn.setToolTip("Empty the log on screen (for a fresh retry or a clean screenshot). "
+                                      "The log file in the log folder keeps everything.")
+        self.clear_log_btn.clicked.connect(self.on_clear_log)
         log_btns = QHBoxLayout()
+        log_btns.addWidget(self.clear_log_btn)
         log_btns.addStretch(1)
         for b in (self.report_btn, self.progress_btn, self.logs_btn):
             log_btns.addWidget(b)
@@ -1041,6 +1046,15 @@ class MainWindow(QMainWindow):
         if self._logfile is not None:
             try:
                 self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+            except OSError:
+                self._logfile = None
+
+    def on_clear_log(self) -> None:
+        """Clear the on-screen log only; the session log file keeps the full history."""
+        self.log_view.clear()
+        if self._logfile is not None:
+            try:
+                self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  --- on-screen log cleared ---\n")
             except OSError:
                 self._logfile = None
 
