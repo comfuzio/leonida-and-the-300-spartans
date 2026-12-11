@@ -162,3 +162,32 @@ def test_rules_and_overlay():
     img = _scene(320, 180)
     draw_target(img, _track(0.5, 0.5))
     assert draw_target(img, None) is img
+
+
+def test_dry_run_is_in_the_telemetry(tmp_path):
+    a, logs, *_ = make_agent(tmp_path)
+    a.pad = AxesPad()
+    a.pad.dry_run = True
+    submitted = []
+    a._pool.submit = lambda *args: submitted.append(args) or Future()
+    a._last_plan_t = time.monotonic() - 60
+    a._maybe_plan(_scene(1, 1), _no(), _no(), False)
+    telemetry = submitted[0][3]
+    assert "dry_run: True" in telemetry and "not a failed press" in telemetry
+    a.pad.dry_run = False
+    submitted.clear()
+    a._pending = None  # the first request is still 'in flight'
+    a._last_plan_t = time.monotonic() - 60
+    a._maybe_plan(_scene(1, 1), _no(), _no(), False)
+    assert "dry_run" not in submitted[0][3]
+    a._pool.shutdown(wait=False)
+
+
+def test_driver_hint_explains_missing_driver():
+    from controller import Controller, driver_hint
+    assert driver_hint(None) == "" and driver_hint("Dry-run requested") == ""
+    win = driver_hint("vgamepad unavailable: Error: VIGEM_ERROR_BUS_NOT_FOUND", platform="win32")
+    assert "winget install --id ViGEm.ViGEmBus" in win and "restart Leonida" in win
+    assert "/dev/uinput" in driver_hint("Cannot create a virtual gamepad", platform="linux")
+    c = Controller(dry_run=True)  # a requested dry run is not a missing driver
+    assert c.dry_run and not c.missing_driver and c.hint == ""

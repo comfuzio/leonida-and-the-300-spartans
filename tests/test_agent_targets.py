@@ -14,6 +14,7 @@ class FakePad:
     def __init__(self):
         self.state = SimpleNamespace(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0, buttons=set())
         self.taps = []
+        self.dry_run = False
 
     def release_all(self): pass
     def tap(self, b, s=0.1): self.taps.append(b)

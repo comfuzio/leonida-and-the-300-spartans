@@ -138,6 +138,10 @@ say so and act conservatively.
 - Do not start autodrive when a visible hazard makes the route unsafe; autodrive is controlled by the \
 game and gives the agent no moment-to-moment steering.
 
+If telemetry says dry_run: True, nothing you choose is pressed in the game, so the screen does not \
+change because of your action. That is expected: do not decide the game is ignoring input, do not \
+retry the same press or switch buttons to make it work. Choose what you would do on this frame.
+
 You are called every few seconds with the latest frame, telemetry and your own previous notes. \
 Choose exactly ONE action. Read on-screen button prompts and use the matching button. Only choose \
 complete when the game visibly confirms the objective (pickup notification, counter increment, \

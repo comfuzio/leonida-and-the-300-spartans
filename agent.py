@@ -247,7 +247,9 @@ class Agent:
                 else:
                     pushing = self.action in MOVING and (
                         self.pad.state.rt > 0.2 or self.pad.state.ly > 0.2)
-                    is_stuck = self.stuck.update(frame, pushing) and time.monotonic() >= self._stuck_ready_at
+                    # In a dry run nothing moves the character, so "stuck" would only be noise.
+                    is_stuck = (not self.pad.dry_run and self.stuck.update(frame, pushing)
+                                and time.monotonic() >= self._stuck_ready_at)
                     self._maybe_plan(frame, reading, compass, is_stuck)
                     if self._macro or self._macro_held:
                         self._run_macro()
@@ -358,6 +360,9 @@ class Agent:
                      f"- autodrive_failed_before: {self._autodrive_failed} (if True, do not choose autodrive "
                      f"again; drive with follow_gps)\n"
                      f"- pad: {self._pad_str()}")
+        if self.pad.dry_run:
+            telemetry += ("\n- dry_run: True (no input reaches the game; the screen will not react to your "
+                          "actions - that is expected, not a failed press)")
         if self.action == "approach" and self._approach_track is not None:
             t = self._approach_track
             telemetry += (f"\n- approach_target: {'tracked' if t.found else 'not visible'} at x {t.x:.2f}, "

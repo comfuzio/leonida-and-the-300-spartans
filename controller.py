@@ -90,6 +90,19 @@ class PadState:
         return PadState(self.lx, self.ly, self.rx, self.ry, self.lt, self.rt, set(self.buttons))
 
 
+def driver_hint(error: str | None, platform: str | None = None) -> str:
+    """What to do when the virtual pad could not be created, in plain words ('' when there is no error
+    or it was a requested dry run)."""
+    if not error or error == "Dry-run requested":
+        return ""
+    if (platform or sys.platform) == "win32":
+        return ("The ViGEmBus driver is not installed or not running, so Leonida cannot plug in a virtual "
+                "controller and no button reaches the game. Install it in a terminal with "
+                "'winget install --id ViGEm.ViGEmBus', then restart Leonida (Windows may need a reboot).")
+    return ("Leonida cannot create a virtual controller: load the uinput module and allow your user to "
+            "write /dev/uinput (see the README's Linux section), then restart Leonida.")
+
+
 class Controller:
     """Thread-safe wrapper around a virtual Xbox 360 or DualShock 4 pad."""
 
@@ -116,9 +129,15 @@ class Controller:
                 self.error = (f"ViGEmBus not reachable: {exc}" if sys.platform == "win32" else
                               f"Cannot create a virtual gamepad ({exc}). Load uinput and allow your user to "
                               "write /dev/uinput - see the README's Linux section.")
+        self.hint = "" if dry_run else driver_hint(self.error)
         if self.error:
             log.warning("%s - controller running in DRY-RUN mode", self.error)
         atexit.register(self.release_all)
+
+    @property
+    def missing_driver(self) -> bool:
+        """True when a live pad was wanted but the virtual-pad driver could not be reached."""
+        return bool(self.hint)
 
     # ---------------------------------------------------------------- state
     @property

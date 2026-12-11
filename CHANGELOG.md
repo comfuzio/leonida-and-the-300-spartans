@@ -2,6 +2,12 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **Missing controller driver is no longer silent.** With Dry run unticked and no ViGEmBus driver (Windows) or uinput access (Linux), **Start** now explains what is missing and how to install it, and asks whether to start as a dry run or cancel. Before, it quietly ran a dry run while the AI kept pressing buttons that never arrived. The log and **Test input** show the same fix.
+- In a dry run, the AI is told that its presses are not sent. It no longer concludes the game is ignoring input and retries the map button over and over.
+- No "stuck" detection or automatic reverse in a dry run, where the character cannot move anyway.
+
 ## 0.6.2-beta.1 - 2026-12-11 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
