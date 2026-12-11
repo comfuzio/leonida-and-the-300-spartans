@@ -30,7 +30,7 @@ def test_test_build_versions():
     assert not is_newer("v0.6.2-beta.1", "0.6.2-beta.1")
     assert version_key("0.6.2b1") == version_key("0.6.2-beta.1")
     assert is_prerelease("v0.6.2-beta.1") and is_prerelease("1.0.0-rc2")
-    assert not is_prerelease("0.6.2") and not is_prerelease("0.6.2+local") and not is_prerelease(__version__)
+    assert not is_prerelease("0.6.2") and not is_prerelease("0.6.2+local")
 
 
 class FakeClient:

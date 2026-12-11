@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.1 - 2026-12-11 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **Test builds (beta update channel)**: tick **Include test builds (pre-releases)** in About to be offered GitHub pre-releases such as `0.6.2-beta.1` as well as normal releases. Everyone else stays on normal releases. Versions now order test builds correctly (alpha < beta < rc < final), so a tester moves on to the final release when it is out. The update box marks test builds. `updater.py --beta` checks from the command line.
 - **On-foot precision** for the last metres to a collectible:
