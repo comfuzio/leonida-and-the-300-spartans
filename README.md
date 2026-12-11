@@ -291,7 +291,13 @@ Leonida checks [GitHub Releases](https://github.com/comfuzio/leonida-and-the-300
 - **Downloaded copy**: downloads the release from GitHub (only github.com addresses are accepted). Each file it replaces is saved first to `%LOCALAPPDATA%\Leonida\update-backup\<old version>\`.
 - Then it installs the requirements into the same environment. A log is written to `%LOCALAPPDATA%\Leonida\logs\update-*.log`. If anything fails, the version you had starts again.
 
-Check from the command line with `.venv\Scripts\python updater.py`. Changes per version are in [CHANGELOG.md](CHANGELOG.md).
+### Test builds
+
+New features are first published as **test builds**: GitHub pre-releases tagged like `v0.6.2-beta.1`. Nobody gets them unless they tick **Include test builds (pre-releases)** in About. With it ticked, Leonida offers the newest version of either kind, so a tester goes 0.6.2-beta.1 → beta.2 → the final 0.6.2. The update box says when something is a test build.
+
+Untick it to go back to normal releases. You keep the test build you have until a newer normal release comes out (the final 0.6.2 counts as newer than any 0.6.2 test build). If a test build gives you trouble, the previous version is in `update-backup`, or download any release from the Releases page.
+
+Check from the command line with `.venv\Scripts\python updater.py` (add `--beta` to include test builds). Changes per version are in [CHANGELOG.md](CHANGELOG.md).
 
 ## About
 

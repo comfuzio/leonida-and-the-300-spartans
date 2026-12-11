@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 import updater
-from version import __version__, is_newer, parse_version
+from version import __version__, is_newer, is_prerelease, parse_version, version_key
 
 
 def test_versions():
@@ -21,13 +21,26 @@ def test_versions():
     assert is_newer("0.10.0", "0.9.9")
 
 
+def test_test_build_versions():
+    # the final release is newer than its test builds, and test builds are ordered
+    assert is_newer("0.6.2", "0.6.2-beta.1")
+    assert is_newer("0.6.2-beta.2", "0.6.2-beta.1") and is_newer("0.6.2-beta.10", "0.6.2-beta.9")
+    assert is_newer("0.6.2-rc.1", "0.6.2-beta.3") and is_newer("0.6.2-beta.1", "0.6.2-alpha.4")
+    assert is_newer("0.6.2-beta.1", "0.6.1") and not is_newer("0.6.2-beta.1", "0.6.2")
+    assert not is_newer("v0.6.2-beta.1", "0.6.2-beta.1")
+    assert version_key("0.6.2b1") == version_key("0.6.2-beta.1")
+    assert is_prerelease("v0.6.2-beta.1") and is_prerelease("1.0.0-rc2")
+    assert not is_prerelease("0.6.2") and not is_prerelease("0.6.2+local") and not is_prerelease(__version__)
+
+
 class FakeClient:
-    def __init__(self, status, payload=None, headers=None):
+    def __init__(self, status, payload=None, headers=None, url=None):
+        self.url = url or updater.API_LATEST
         self.resp = NS(status_code=status, headers=headers or {}, json=lambda: payload,
                        raise_for_status=lambda: None)
 
     def get(self, url):
-        assert url == updater.API_LATEST
+        assert url == self.url
         return self.resp
 
 
@@ -39,6 +52,31 @@ def test_check_latest():
     assert updater.check_latest(FakeClient(404)) is None
     with pytest.raises(updater.UpdateError, match="rate limit"):
         updater.check_latest(FakeClient(403, headers={"x-ratelimit-remaining": "0"}))
+    assert not rel.prerelease
+
+
+def _listing(*rels):
+    return [{"tag_name": t, "name": t, "draft": d, "prerelease": p, "html_url": f"https://github.com/x/{t}",
+             "assets": [{"name": f"Leonida-{t[1:]}-windows-x64.zip", "browser_download_url": f"https://github.com/{t}"}]}
+            for t, p, d in rels]
+
+
+def test_check_latest_with_test_builds():
+    url = updater.API_RELEASES
+    # newest test build wins over an older stable release; drafts are never offered
+    rel = updater.check_latest(FakeClient(200, _listing(("v98.0.0", False, False), ("v98.1.0-beta.2", True, False),
+                                                        ("v98.1.0-beta.1", True, False), ("v99.0.0", True, True)),
+                                          url=url), include_beta=True)
+    assert rel.version == "98.1.0-beta.2" and rel.prerelease and rel.newer
+    assert "Leonida-98.1.0-beta.2-windows-x64.zip" in rel.assets
+    # once the final is out it beats its test builds, whatever order GitHub lists them in
+    rel = updater.check_latest(FakeClient(200, _listing(("v98.1.0-beta.2", True, False), ("v98.1.0", False, False)),
+                                          url=url), include_beta=True)
+    assert rel.version == "98.1.0" and not rel.prerelease
+    assert updater.check_latest(FakeClient(200, [], url=url), include_beta=True) is None
+    assert updater.check_latest(FakeClient(200, _listing(("v99.0.0", True, True)), url=url), include_beta=True) is None
+    with pytest.raises(updater.UpdateError, match="rate limit"):
+        updater.check_latest(FakeClient(403, headers={"x-ratelimit-remaining": "0"}, url=url), include_beta=True)
 
 
 def _zip(files: dict[str, bytes]) -> bytes:

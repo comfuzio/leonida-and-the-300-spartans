@@ -4,6 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **Test builds (beta update channel)**: tick **Include test builds (pre-releases)** in About to be offered GitHub pre-releases such as `0.6.2-beta.1` as well as normal releases. Everyone else stays on normal releases. Versions now order test builds correctly (alpha < beta < rc < final), so a tester moves on to the final release when it is out. The update box marks test builds. `updater.py --beta` checks from the command line.
 - **On-foot precision** for the last metres to a collectible:
   - New **walk** action: no sprint button, gentler stick and camera, for the final 20-30 metres.
   - New **approach** action: the AI points at the item in the frame (`target_x`, `target_y`). A local template tracker follows it every frame, turns the camera to keep it centred, walks up while easing off, and stops at the character's feet. Reaching it or losing it asks the AI right away, with the reason in the telemetry. The video marks the tracked spot.

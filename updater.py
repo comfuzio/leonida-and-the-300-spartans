@@ -1,7 +1,9 @@
 """Check GitHub Releases for a newer Leonida and update in place - only when the user says so.
 
 * ``check_latest()`` asks the GitHub API for the latest published release of comfuzio's repository
-  (no login, nothing about you is sent beyond a generic User-Agent).
+  (no login, nothing about you is sent beyond a generic User-Agent). With ``include_beta=True`` it
+  also considers test builds (GitHub pre-releases, tagged like ``v0.6.2-beta.1``) and returns
+  whichever is newest; drafts are never offered.
 * ``launch_update()`` starts this file as a separate helper in its own console window and the app
   quits. The helper waits for the app to close (Windows keeps loaded files such as PySide6 locked),
   then updates:
@@ -27,12 +29,13 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from version import APP_NAME, REPO, __version__, asset_name, exe_name, is_newer
+from version import APP_NAME, REPO, __version__, asset_name, exe_name, is_newer, version_key
 
 # Packaged build: the folder holding Leonida.exe. Source install: the folder holding this file.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 from paths import DATA_DIR  # noqa: E402 - per-OS data folder
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+API_RELEASES = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 _ALLOWED_HOSTS = ("api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
                   "release-assets.githubusercontent.com")
 _SKIP_DIRS = {".venv", "venv", ".git", "__pycache__", ".claude", ".pytest_cache"}
@@ -50,6 +53,7 @@ class Release:
     zip_url: str
     published: str = ""
     assets: dict[str, str] = field(default_factory=dict)  # file name -> download URL
+    prerelease: bool = False  # a test build (GitHub pre-release)
 
     def build_url(self) -> str | None:
         """Download URL of the packaged build for this PC, if the release has one."""
@@ -69,13 +73,15 @@ def _client(timeout: float = 20.0):
     return httpx2.Client(headers=_HEADERS, follow_redirects=True, timeout=timeout)
 
 
-def check_latest(client=None) -> Release | None:
-    """The latest published (non-draft, non-prerelease) release, or None if there is none yet."""
+def check_latest(client=None, include_beta: bool = False) -> Release | None:
+    """The latest published release, or None if there is none yet. Stable channel: GitHub's "latest"
+    (never a draft or pre-release). With ``include_beta``: the newest non-draft release, test builds
+    included, so a tester on 0.6.2-beta.1 is offered beta.2 and then the final 0.6.2."""
     import httpx2
     own = client is None
     client = client or _client()
     try:
-        resp = client.get(API_LATEST)
+        resp = client.get(API_RELEASES if include_beta else API_LATEST)
         if resp.status_code == 404:
             return None
         if resp.status_code == 403 and resp.headers.get("x-ratelimit-remaining") == "0":
@@ -87,12 +93,22 @@ def check_latest(client=None) -> Release | None:
     finally:
         if own:
             client.close()
+    if include_beta:
+        found = [r for r in data or [] if isinstance(r, dict) and not r.get("draft") and r.get("tag_name")]
+        if not found:
+            return None
+        data = max(found, key=lambda r: version_key(r["tag_name"]))
+    return _release(data)
+
+
+def _release(data: dict) -> Release:
     tag = data.get("tag_name") or ""
     assets = {a.get("name", ""): a.get("browser_download_url", "") for a in data.get("assets") or []
               if a.get("state", "uploaded") == "uploaded"}
     return Release(version=tag.lstrip("vV"), tag=tag, name=data.get("name") or tag, notes=data.get("body") or "",
                    url=data.get("html_url") or "", zip_url=data.get("zipball_url") or "",
-                   published=(data.get("published_at") or "")[:10], assets=assets)
+                   published=(data.get("published_at") or "")[:10], assets=assets,
+                   prerelease=bool(data.get("prerelease")))
 
 
 # ------------------------------------------------------------- install kinds
@@ -459,9 +475,11 @@ def helper_main(plan_path: str) -> int:
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--apply":
         sys.exit(helper_main(sys.argv[2]))
-    rel = check_latest()
+    beta = "--beta" in sys.argv[1:]
+    rel = check_latest(include_beta=beta)
     if rel is None:
         print(f"{APP_NAME} {__version__}: no published release yet.")
     else:
-        print(f"{APP_NAME} {__version__}: latest release {rel.version} "
+        kind = "test build" if rel.prerelease else "release"
+        print(f"{APP_NAME} {__version__}: latest {kind} {rel.version} "
               f"({'newer - update from the About box' if rel.newer else 'you are up to date'})")
