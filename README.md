@@ -265,6 +265,7 @@ The same works from the command line, with the keys saved in the app:
   This is model guidance, not a guaranteed object detector. Built-in autodrive remains controlled by the game.
 - Many guide sites (IGN, Fandom, PSNProfiles) answer scripts with HTTP 403. With an API key saved, Leonida then fetches the page through Claude's web_fetch tool on Claude Haiku 5.5 (about a cent per page). If that fails too, the agent runs on screen + objective only.
 - Single-player only. Using automation online may break the game's terms.
+- **"No virtual controller" / `VIGEM_ERROR_BUS_NOT_FOUND`**: the ViGEmBus driver is missing on that PC. Run `winget install --id ViGEm.ViGEmBus`, then restart Leonida (a reboot may be needed). Until then, nothing Leonida chooses reaches the game.
 
 ## Contributing
 

@@ -178,6 +178,8 @@ class MainWindow(QMainWindow):
             if self.controller.dry_run:
                 why = "" if want_dry else f" ({self.controller.error})"
                 self._log(f"Controller: DRY RUN - no inputs will be sent{why}.")
+                if self.controller.hint:
+                    self._log("FIX: " + self.controller.hint)
             else:
                 kind = "DualShock 4" if pad_type == "ds4" else "Xbox 360"
                 self._log(f"Controller: LIVE virtual {kind} pad connected via ViGEmBus.")
@@ -2009,6 +2011,24 @@ class MainWindow(QMainWindow):
         else:
             self.t_gps.set("No target", "set a waypoint on the map", ui.MUTED)
 
+    def _pad_ready_or_dry_ok(self) -> bool:
+        """Dry run is off: plug the pad in now. If the driver is missing, say so and let the user choose
+        between a dry run and cancelling, instead of silently running with no input reaching the game."""
+        pad = self._ensure_controller()
+        if not pad.dry_run:
+            return True
+        box = QMessageBox(QMessageBox.Icon.Warning, "No virtual controller",
+                          "Dry run is off, but no controller input can be sent.", parent=self)
+        box.setInformativeText((pad.hint or pad.error or "The virtual controller is unavailable.")
+                               + "\n\nStart anyway as a dry run (the AI watches and plans, nothing is pressed)?")
+        dry = box.addButton("Start as dry run", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not dry:
+            return False
+        self.dry_run.setChecked(True)
+        return True
+
     # ------------------------------------------------- manual input test
     def _test_allowed(self, what: str) -> bool:
         if self.agent is not None and self.agent.running:
@@ -2031,7 +2051,7 @@ class MainWindow(QMainWindow):
             return
         pad = self._ensure_controller()
         if pad.dry_run:
-            self._log(f"Test input: controller unavailable ({pad.error}).")
+            self._log(f"Test input: controller unavailable. {pad.hint or pad.error}")
             return
         pad.hold(name)
         QTimer.singleShot(150, pad.release_all)
@@ -2048,7 +2068,7 @@ class MainWindow(QMainWindow):
             return
         pad = self._ensure_controller()
         if pad.dry_run:
-            self._log(f"Test input: controller unavailable ({pad.error}).")
+            self._log(f"Test input: controller unavailable. {pad.hint or pad.error}")
             return
         self._log(f"Test input: sending {text}")
         self.test_combo_btn.setEnabled(False)
@@ -2106,6 +2126,8 @@ class MainWindow(QMainWindow):
                     QMessageBox.warning(self, "Characters", f"Switch sequence for {ch.name}: {exc}")
                     self.tabs.setCurrentWidget(self.behaviour_tab)
                     return
+        if not self.dry_run.isChecked() and not self._pad_ready_or_dry_ok():
+            return
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
                              game_name=game.name, game_context=game.ai_context(),
                              behaviour=bcfg.prompt_section())
