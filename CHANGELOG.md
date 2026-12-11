@@ -2,6 +2,10 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **The virtual controller stays connected between tests and runs.** Beta.4 unplugged it after every test and run, so Windows played its connect and disconnect sounds and the console saw a "new" controller each time. Now **Controls → Unplug controller** hands control back when you want to play. Tick **Unplug it after every run** for the beta.4 behaviour. Keep your own controller off while Leonida drives: a PS5 game only listens to player 1.
+
 ## 0.6.2-beta.5 - 2026-12-11 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
