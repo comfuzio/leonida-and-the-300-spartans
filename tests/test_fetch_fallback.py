@@ -66,3 +66,25 @@ def test_not_allowed_explains_and_names_the_page(monkeypatch):
         fetch_guide("https://www.ign.com/wikis/gta-6/Ahol_Street_Art", client=client)
     msg = str(err.value)
     assert "Ahol_Street_Art" in msg and "url_not_allowed" in msg and "another guide site" in msg
+
+
+
+def test_guide_from_clipboard_keeps_headings_from_browser_html():
+    from ign_scraper import guide_from_clipboard, relevant_excerpt
+    items = "".join(f"<h3>Letter Scrap #{i}</h3><p>Scrap {i} lies {'behind the motel' if i == 12 else 'somewhere'} "
+                    f"{'x' * 400}.</p>" for i in range(1, 30))
+    html = f"<html><body><nav>menu</nav><h1>Letter Scraps</h1><ul><li>Tip one</li></ul>{items}<script>x()</script></body></html>"
+    g = guide_from_clipboard(html, "plain text fallback", url="https://www.ign.com/wikis/gta-6/x")
+    assert g.title == "Letter Scraps" and g.url.endswith("/x")
+    assert any(s.heading == "Letter Scrap #12" for s in g.sections)
+    assert "menu" not in g.text and "x()" not in g.text
+    assert "behind the motel" in relevant_excerpt(g, "Collect Letter Scrap #12")
+
+
+def test_guide_from_clipboard_plain_text_and_errors():
+    from ign_scraper import guide_from_clipboard
+    text = "Ahol Street Art\n" + "\n".join(f"Piece {i}: on the wall near block {i}, {'y' * 300}" for i in range(60))
+    g = guide_from_clipboard("", text)
+    assert g.title == "Ahol Street Art" and len(g.sections) > 3  # long text without headings is chunked
+    with pytest.raises(GuideError, match="Ctrl\\+A"):
+        guide_from_clipboard("", "   ")

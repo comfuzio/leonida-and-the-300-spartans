@@ -197,6 +197,46 @@ def parse_text_guide(text: str, url: str = "", title: str = "") -> Guide:
     return Guide(url=url, title=title or url, sections=sections)
 
 
+MAX_PASTE_CHARS = 2_000_000
+_CHUNK = 1500
+
+
+def guide_from_clipboard(html: str, text: str, url: str = "") -> Guide:
+    """A guide from what the user copied in their own browser (Ctrl+A, Ctrl+C on the guide page).
+    Browsers put both HTML and plain text on the clipboard; the HTML keeps the headings, which lets
+    Leonida pick the right section ("#12") later. Plain text without headings is cut into chunks."""
+    md = ""
+    if html and len(html) <= MAX_PASTE_CHARS * 4:
+        soup = BeautifulSoup(html, "lxml")
+        for tag in soup(list(_STRIP_TAGS)):
+            tag.decompose()
+        for level in range(1, 5):
+            for h in soup.find_all(f"h{level}"):
+                h.replace_with(f"\n{'#' * level} {_clean(h.get_text(' '))}\n")
+        for li in soup.find_all("li"):
+            li.insert(0, "- ")
+        md = soup.get_text("\n")
+    body = md if md.strip() else (text or "")
+    body = body[:MAX_PASTE_CHARS]
+    if len(body.strip()) < 40:
+        raise GuideError("The clipboard holds no guide text. Open the guide page in your browser, press "
+                         "Ctrl+A then Ctrl+C, and try again.")
+    lines = [_clean(ln) for ln in body.splitlines() if ln.strip()]
+    first = lines[0]
+    if any(ln.startswith("#") for ln in lines):
+        return parse_text_guide("\n".join(lines), url, title="" if first.startswith("#") else first[:120])
+    # No headings (plain text): keep the lines and cut them into parts so the right part can be picked.
+    chunks: list[GuideSection] = []
+    size = _CHUNK + 1
+    for ln in lines[1:] or lines:
+        if size > _CHUNK:
+            chunks.append(GuideSection(f"Part {len(chunks) + 1}"))
+            size = 0
+        chunks[-1].lines.append(ln)
+        size += len(ln)
+    return Guide(url=url, title=first[:120], sections=chunks)
+
+
 # Statuses that usually mean "bot protection", where fetching through Claude still works.
 _BLOCKED = {401, 403, 406, 429, 451, 503}
 WEB_FETCH_TOOL = "web_fetch_20260318"
@@ -205,7 +245,8 @@ FETCH_MODEL = "claude-haiku-5-5"  # the page text is input tokens; Haiku keeps a
 
 _FETCH_ERRORS = {
     "url_not_allowed": "that site does not let AI fetchers read it, or the address is not a public page. "
-                       "Use another guide site (Mission tab -> Find guides).",
+                       "Open it in your browser, press Ctrl+A then Ctrl+C, and use Paste guide - or use "
+                       "another guide site (Mission tab -> Find guides).",
     "url_not_accessible": "the page could not be reached (wrong address, removed, or blocked). Check the link "
                           "in a browser.",
     "too_many_requests": "too many fetches right now - wait a minute and try again.",
