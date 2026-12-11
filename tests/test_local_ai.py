@@ -12,7 +12,7 @@ from local_ai import (DEFAULT_URLS, LocalBrain, LocalProviderError, list_local_m
                       verify_local_vision)
 
 DECISION = {"observation": "A marked test scene.", "reasoning": "Continue.", "action": "wait", "button": "none",
-            "hold_seconds": 1.0, "speed": 0.8, "stick_x": 0.0, "stick_y": 0.0, "zoom": 0.0,
+            "hold_seconds": 1.0, "speed": 0.8, "stick_x": 0.0, "stick_y": 0.0, "zoom": 0.0, "target_x": 0.5, "target_y": 0.5,
             "progress_note": "Test.", "target_status": "working", "pickups_seen": ["Letter Scrap #3"],
             "trophies_seen": [], "needs_seen": [], "hazards_seen": []}
 

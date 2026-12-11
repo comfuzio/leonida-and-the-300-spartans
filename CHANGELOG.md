@@ -2,6 +2,15 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **On-foot precision** for the last metres to a collectible:
+  - New **walk** action: no sprint button, gentler stick and camera, for the final 20-30 metres.
+  - New **approach** action: the AI points at the item in the frame (`target_x`, `target_y`). A local template tracker follows it every frame, turns the camera to keep it centred, walks up while easing off, and stops at the character's feet. Reaching it or losing it asks the AI right away, with the reason in the telemetry. The video marks the tracked spot.
+  - New **look** action: turns the camera in place to search the guide's spot before reporting not_here.
+  - The AI's rules cover the last metres: sprint far, walk near, approach what you can see, look around before giving up.
+  - On foot, "stuck" re-plans instead of using the vehicle's automatic reverse. Stuck detection also covers walking.
+
 ## 0.6.1 - 2026-12-11
 
 - **Your own games**, with no code change (Capture tab, next to Game):

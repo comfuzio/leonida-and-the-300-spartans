@@ -19,6 +19,7 @@ import numpy as np
 from capture import encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
+from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 
 ONE_SHOT = {"interact", "open_map"}
 NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive"}
+MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
 
 @dataclass
@@ -108,6 +110,13 @@ class Agent:
         self._guide_tried: set[int] = set()
         self._not_here = 0
         self._pending_jpeg: bytes | None = None
+        self._pending_frame: np.ndarray | None = None  # the frame the planner is looking at
+        # On-foot approach: the AI points at the item, the tracker follows it locally.
+        self._approach: TargetTracker | None = None
+        self._approach_start: tuple[np.ndarray, float, float] | None = None
+        self._approach_track: TrackResult | None = None
+        self._approach_ctl = ApproachController()
+        self._foot_event: str | None = None  # ask the planner now (target reached / lost)
         self.guide_excerpt = relevant_excerpt(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
         self.compass = CompassTracker(cfg.compass)
@@ -236,14 +245,14 @@ class Agent:
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
                 else:
-                    pushing = self.action in ("follow_gps", "sprint") and (
-                        self.pad.state.rt > 0.2 or self.pad.state.ly > 0.5)
+                    pushing = self.action in MOVING and (
+                        self.pad.state.rt > 0.2 or self.pad.state.ly > 0.2)
                     is_stuck = self.stuck.update(frame, pushing) and time.monotonic() >= self._stuck_ready_at
                     self._maybe_plan(frame, reading, compass, is_stuck)
                     if self._macro or self._macro_held:
                         self._run_macro()
                     else:
-                        self._apply(reading, compass, is_stuck)
+                        self._apply(reading, compass, is_stuck, frame)
                     self._check_care_timers()
                     label = "autodriving" if self.autodriving and self.action == "autodrive" else self.action
                     if time.monotonic() < self._unstuck_until:
@@ -252,7 +261,10 @@ class Agent:
                 fps_n += 1
                 if t0 - fps_t >= 1.0:
                     fps, fps_n, fps_t = fps_n / (t0 - fps_t), 0, t0
-                self.cb.frame(draw_overlay(frame, reading, compass))
+                shown = draw_overlay(frame, reading, compass)
+                if self.action == "approach":
+                    draw_target(shown, self._approach_track)
+                self.cb.frame(shown)
                 u = self.brain.usage
                 self.cb.stats({"fps": fps, "gps": reading.found, "gps_color": reading.color,
                                "err": reading.error, "compass": compass.found,
@@ -293,7 +305,8 @@ class Agent:
         route_lost = (self._route_lost_since is not None
                       and now - self._route_lost_since > self.cfg.lost_route_s)
 
-        if is_stuck and self.cfg.auto_unstuck and now >= self._unstuck_until:
+        if is_stuck and self.cfg.auto_unstuck and now >= self._unstuck_until and self.action == "follow_gps":
+            # Reversing is for vehicles; on foot a stuck character just asks the planner (below).
             self._unstuck_until = now + 1.5
             self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
             self.stuck.reset()
@@ -322,14 +335,18 @@ class Agent:
         if gap >= self.cfg.planner_interval_s:
             reason = "interval"
         elif gap >= self.cfg.min_planner_gap_s and (is_stuck or route_lost or expired or hud_back
-                                                    or autodrive_failed):
+                                                    or autodrive_failed or self._foot_event):
             reason = ("autodrive sequence sent but autodrive did not engage" if autodrive_failed
+                      else self._foot_event if self._foot_event
                       else "stuck" if is_stuck else "route lost / arrived?" if route_lost
                       else "minimap returned - autodrive ended?" if hud_back else "action finished")
-        if (self.autodriving or self._macro or self._macro_held) and reason == "interval":
-            reason = None  # while the game drives, only check back when the chosen hold expires
+        busy = self.autodriving or self._macro or self._macro_held or (
+            self.action == "approach" and (self._approach is not None or self._approach_start is not None))
+        if busy and reason == "interval":
+            reason = None  # while the game drives or the approach runs, check back when it ends
         if reason is None:
             return
+        self._foot_event = None
 
         jpeg = encode_jpeg(frame, self.cfg.jpeg_quality)
         telemetry = (f"- trigger: {reason}\n- gps_route_visible: {reading.found} ({reading.color})\n"
@@ -341,6 +358,10 @@ class Agent:
                      f"- autodrive_failed_before: {self._autodrive_failed} (if True, do not choose autodrive "
                      f"again; drive with follow_gps)\n"
                      f"- pad: {self._pad_str()}")
+        if self.action == "approach" and self._approach_track is not None:
+            t = self._approach_track
+            telemetry += (f"\n- approach_target: {'tracked' if t.found else 'not visible'} at x {t.x:.2f}, "
+                          f"y {t.y:.2f} of the frame")
         if self.behaviour.current_character:
             telemetry += f"\n- playing_as: {self.behaviour.current_character}"
         if self._care is not None:
@@ -357,6 +378,7 @@ class Agent:
                              if self._not_here else ""))
         self._last_plan_t = now
         self._pending_jpeg = jpeg
+        self._pending_frame = frame.copy()
         self._pending = self._pool.submit(self._decide, jpeg, self.cfg.objective, telemetry, list(self.history))
 
     def _decide(self, jpeg: bytes, objective: str, telemetry: str, history: list[str]) -> BrainResult:
@@ -560,6 +582,7 @@ class Agent:
             return
         self._pending = None
         jpeg, self._pending_jpeg = self._pending_jpeg, None
+        seen, self._pending_frame = self._pending_frame, None
         try:
             res = fut.result()
         except Exception as exc:
@@ -576,8 +599,14 @@ class Agent:
             self.cb.log(f"[{who}] decision '{d.action}' discarded (paused).")
             return
         self.decision = d
-        if d.action in ("follow_gps", "sprint") and self.action != d.action:
+        if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
+        self._approach = self._approach_track = self._approach_start = None
+        if d.action == "approach":
+            if seen is None:
+                d.action = "walk"
+            else:  # start from the very frame the AI pointed in; it is matched to the live picture
+                self._approach_start = (seen, d.target_x, d.target_y)
         if d.action not in ("autodrive", "wait") and self.autodriving:
             self.autodriving = False
             self.cb.log("Autodrive considered finished.")
@@ -589,6 +618,8 @@ class Agent:
         self.cb.log(f"[{who}{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
+                    + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action == "look" else "")
+                    + (f" target=({d.target_x:.2f},{d.target_y:.2f})" if d.action == "approach" else "")
                     + "\n"
                     f"  NOTE:    {d.progress_note}"
                     + (f"\n  TARGET:  {d.target_status}" if d.target_status != "working" else ""))
@@ -641,7 +672,7 @@ class Agent:
             self.pad.tap(btn, 0.15)
 
     # --------------------------------------------------------------- actions
-    def _apply(self, reading, compass, is_stuck: bool) -> None:
+    def _apply(self, reading, compass, is_stuck: bool, frame: np.ndarray | None = None) -> None:
         now = time.monotonic()
         speed = self.decision.speed if self.decision else 0.8
         if now < self._unstuck_until or (self.action == "unstuck_reverse" and now < self._action_until):
@@ -661,6 +692,16 @@ class Agent:
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
+        if act == "look":  # turn the camera in place to search the surroundings
+            d = self.decision
+            if d is not None and now < self._action_until:
+                self.pad.set_axes(lx=0.0, ly=0.0, rx=0.6 * d.stick_x, ry=0.6 * d.stick_y, lt=0.0, rt=0.0)
+            else:
+                self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return
+        if act == "approach":
+            self._apply_approach(frame, speed, now)
+            return
         # Driving follows the minimap route (it knows the roads) and falls back to the compass;
         # on foot the compass bearing comes first.
         source = steering_source(reading, compass, prefer_compass=(act == "sprint"))
@@ -673,6 +714,49 @@ class Agent:
             if now - self._sprint_tap_t > 0.25:
                 self._sprint_tap_t = now
                 self.pad.tap("A", 0.08)
+        elif act == "walk":
+            # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
+            self.pad.set_axes(lx=0.0, ly=0.7 * speed, rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
+
+    def _apply_approach(self, frame: np.ndarray | None, speed: float, now: float) -> None:
+        """Walk to the spot the AI pointed at, keeping it centred with the camera."""
+        neutral = dict(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+        if frame is None:
+            self.pad.set_axes(**neutral)
+            return
+        if self._approach_start is not None:
+            seen, x, y = self._approach_start
+            self._approach_start = None
+            if seen.shape[:2] != frame.shape[:2]:
+                import cv2
+                seen = cv2.resize(seen, (frame.shape[1], frame.shape[0]))
+            # wide first search: the camera kept moving while the AI was thinking
+            self._approach = TargetTracker(seen, x, y, search=0.35)
+        tracker = self._approach
+        if tracker is None:  # finished (reached or lost): hold still until the planner answers
+            self.pad.set_axes(**neutral)
+            return
+        track = self._approach_track = tracker.update(frame)
+        tracker.search = 0.22
+        out = self._approach_ctl.update(track, speed)
+        if out.arrived:
+            self._approach = None
+            self.pad.set_axes(**neutral)
+            self._foot_event = ("approach: target reached (low in the view, at the character's feet) - look "
+                                "for the pickup prompt and interact")
+            self.cb.log("On foot: reached the target - asking the AI for the prompt.")
+            return
+        if tracker.lost:
+            self._approach = None
+            self.pad.set_axes(**neutral)
+            self._foot_event = "approach: lost sight of the target - point at it again, or look around"
+            self.cb.log("On foot: lost sight of the target - asking the AI again.")
+            return
+        if now >= self._action_until:
+            self._approach = None
+            self.pad.set_axes(**neutral)
+            return  # hold time over: the planner is asked because the action finished
+        self.pad.set_axes(lx=out.lx, ly=out.ly, rx=out.rx, ry=out.ry, lt=0.0, rt=0.0)
 
     def _run_macro(self) -> None:
         """Advance the current button sequence: hold each button, release, pause, next."""
