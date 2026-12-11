@@ -44,7 +44,7 @@ from controller import PAD_LABELS, Controller, PadState
 import capture
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
 from guide_sources import SOURCES
-from ign_scraper import Guide, GuideError, combine_guides, fetch_guide
+from ign_scraper import Guide, GuideError, combine_guides, fetch_guide, guide_from_clipboard
 import lab as labmod
 import updater
 from about import AboutDialog
@@ -285,6 +285,10 @@ class MainWindow(QMainWindow):
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
         self.fetch_btn = _button("Fetch", "", 36)
+        self.paste_guide_btn = _button("Paste guide", "", 36)
+        self.paste_guide_btn.setToolTip("For sites Leonida cannot read (e.g. IGN): open the guide in your own "
+                                        "browser, press Ctrl+A then Ctrl+C, then press this. The page address "
+                                        "in the box is kept as the guide's source.")
         self.find_btn = _button("Find guides", "", 36)
         self.find_btn.setToolTip("Search " + ", ".join(s.name for s in SOURCES[:8]) + " and more for the "
                                  "objective, and load the best matches (one Claude call + a few web searches).")
@@ -292,6 +296,7 @@ class MainWindow(QMainWindow):
         url_row.setSpacing(8)
         url_row.addWidget(self.url, 1)
         url_row.addWidget(self.fetch_btn)
+        url_row.addWidget(self.paste_guide_btn)
         url_row.addWidget(self.find_btn)
         self.guide_status = QLabel("No guide loaded")
         self.guide_status.setObjectName("hint")
@@ -746,6 +751,7 @@ class MainWindow(QMainWindow):
 
     def _wire(self) -> None:
         self.fetch_btn.clicked.connect(self.on_fetch)
+        self.paste_guide_btn.clicked.connect(self.on_paste_guide)
         self.find_btn.clicked.connect(self.on_find_guides)
         self.plan_btn.clicked.connect(self.on_plan)
         self.achievement.returnPressed.connect(self.on_plan)
@@ -1088,6 +1094,23 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, name="GuideFetch", daemon=True).start()
 
+    def on_paste_guide(self) -> None:
+        """Guide text copied from the user's own browser - for sites that block scripts and AI fetchers."""
+        data = QApplication.clipboard().mimeData()
+        html = data.html() if data is not None and data.hasHtml() else ""
+        text = data.text() if data is not None and data.hasText() else ""
+        try:
+            guide = guide_from_clipboard(html, text, self.url.text().strip())
+        except GuideError as exc:
+            self.guide_status.setText(str(exc))
+            self._log(f"Paste guide: {exc}")
+            return
+        self.guide = guide
+        self.guide_status.setText(f"{guide.title} · {len(guide.sections)} sections · {guide.char_count:,} chars "
+                                  "(pasted)")
+        self._log(f"Guide loaded from the clipboard: {guide.title} ({len(guide.sections)} sections, "
+                  f"{guide.char_count:,} characters)")
+
     @Slot(object, str)
     def on_guide_done(self, guide: Guide | None, err: str) -> None:
         self._busy(False)
@@ -1151,7 +1174,7 @@ class MainWindow(QMainWindow):
             return None
 
     def _busy(self, busy: bool) -> None:
-        for b in (self.plan_btn, self.find_btn, self.fetch_btn):
+        for b in (self.plan_btn, self.find_btn, self.fetch_btn, self.paste_guide_btn):
             b.setEnabled(not busy)
 
     def on_find_guides(self) -> None:

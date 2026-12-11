@@ -43,6 +43,33 @@ def test_find_guides_ranks_and_filters():
     assert tool["type"] == "web_search_20260318" and "ign.com" in tool["allowed_domains"]
 
 
+class PolicyMessages(FakeMessages):
+    """An organization whose web-search domain policy rejects our allowed_domains list."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def create(self, **kw):
+        import anthropic
+        self.calls.append(kw)
+        if "allowed_domains" in kw["tools"][0]:
+            response = NS(status_code=400, headers={}, request=NS(method="POST", url="https://api.anthropic.com"))
+            raise anthropic.BadRequestError(
+                "400 `allowed_domains` contains domains that are not allowed by the organization's policy",
+                response=response, body=None)
+        return super().create(**kw)
+
+
+def test_find_guides_retries_without_domains_under_org_policy():
+    client = NS(messages=PolicyMessages())
+    res = guide_finder.find_guides(client, "Letter Scrap #12")
+    assert len(client.messages.calls) == 2 and "allowed_domains" not in client.messages.calls[1]["tools"][0]
+    assert "Search only these guide sites" in client.messages.calls[1]["messages"][0]["content"]
+    assert [h.url for h in res.hits][0] == "https://www.powerpyx.com/gta-6-letters/"  # spam still filtered
+    assert all("spam.example" not in h.url for h in res.hits) and "limits web-search domains" in res.note
+
+
 def test_plan_achievement_builds_queue(monkeypatch):
     guide = parse_guide("<article><h2>Letter Scrap #1</h2><p>" + "Behind the diner on Ocean Drive. " * 10
                         + "</p></article>", "https://www.powerpyx.com/gta-6-letters/")

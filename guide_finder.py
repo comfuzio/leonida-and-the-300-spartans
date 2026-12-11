@@ -42,23 +42,48 @@ class SearchResult:
     note: str = ""
 
 
-def _web_search_tool(max_uses: int) -> dict:
-    return {"type": WEB_SEARCH_TOOL, "name": "web_search", "max_uses": max_uses,
-            "allowed_domains": all_domains()}
+def _web_search_tool(max_uses: int, restrict: bool = True) -> dict:
+    tool = {"type": WEB_SEARCH_TOOL, "name": "web_search", "max_uses": max_uses}
+    if restrict:
+        tool["allowed_domains"] = all_domains()
+    return tool
+
+
+def _domain_policy_error(exc: Exception) -> bool:
+    """An organization can limit which domains web search may use; then our allowed_domains list is
+    rejected with a 400. Searching without the list (results are still filtered to known guide sites
+    here) works under such a policy."""
+    return isinstance(exc, anthropic.BadRequestError) and "allowed_domains" in str(exc)
 
 
 def find_guides(client: anthropic.Anthropic, query: str, game: str = "GTA VI",
                 model: str = "claude-sonnet-5-5", max_hits: int = 5, max_searches: int = 4,
                 pricing: Callable[[str, object], float] | None = None) -> SearchResult:
     """Search the guide sites for ``query`` (an objective or an achievement/trophy name)."""
-    messages: list[dict] = [{"role": "user", "content": _search_prompt(query, game, max_hits)}]
+    try:
+        return _find_guides(client, query, game, model, max_hits, max_searches, pricing, restrict=True)
+    except anthropic.BadRequestError as exc:
+        if not _domain_policy_error(exc):
+            raise
+        result = _find_guides(client, query, game, model, max_hits, max_searches, pricing, restrict=False)
+        result.note = (result.note + " " if result.note else "") + (
+            "(your Anthropic organization limits web-search domains, so Leonida searched without its site "
+            "list and kept only known guide sites)")
+        return result
+
+
+def _find_guides(client, query, game, model, max_hits, max_searches, pricing, restrict: bool) -> SearchResult:
+    prompt = _search_prompt(query, game, max_hits)
+    if not restrict:
+        prompt += " Search only these guide sites: " + ", ".join(all_domains()) + "."
+    messages: list[dict] = [{"role": "user", "content": prompt}]
     seen: dict[str, GuideHit] = {}
     ranked_text = ""
     cost = 0.0
     searches = 0
     for _ in range(4):  # pause_turn continuations
         resp = client.messages.create(model=model, max_tokens=4000, messages=messages,
-                                      tools=[_web_search_tool(max_searches)],
+                                      tools=[_web_search_tool(max_searches, restrict)],
                                       output_config={"effort": "low"})
         if pricing is not None:
             cost += pricing(resp.model or model, resp.usage)
