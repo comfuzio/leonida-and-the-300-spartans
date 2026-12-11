@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.5 - 2026-12-11 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **Paste guide** (Mission tab, next to Fetch), for sites that block scripts and AI fetchers, such as IGN. Open the guide in your own browser, press Ctrl+A then Ctrl+C, then press Paste guide. The browser's headings are kept, so the right entry ("#12") is picked later.
 - **Find guides** works when your Anthropic organization limits web-search domains. It used to fail with "`allowed_domains` contains domains that are not allowed by the organization's policy". Now it retries without the site list and still keeps only known guide sites.

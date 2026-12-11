@@ -5,7 +5,7 @@ on GitHub so the updater finds it. A test build is a GitHub *pre-release* tagged
 (with ``__version__ = "0.6.2-beta.1"``); only people who ticked "Include test builds" are offered it.
 """
 
-__version__ = "0.6.2-beta.4"
+__version__ = "0.6.2-beta.5"
 
 APP_NAME = "Leonida Autopilot"
 AUTHOR = "comfuzio"
