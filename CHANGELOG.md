@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.6 - 2026-12-11 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **Co-pilot** (Controls tab): Leonida reads your own controller and sends it through its virtual pad, so the console sees one controller.
   - Touch your controller to take over; the AI pauses.
