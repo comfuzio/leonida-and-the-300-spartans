@@ -2,14 +2,16 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.6 - 2026-12-11 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **Co-pilot** (Controls tab): Leonida reads your own controller and sends it through its virtual pad, so the console sees one controller.
   - Touch your controller to take over; the AI pauses.
   - Control goes back to the AI after an idle time (default 5 s) or when you hold L3+R3, and it looks at the screen again first.
   - With the agent stopped, you can play through it.
   - Needs your controller hidden from the Remote Play app (HidHide) and the new SDL2 dependency (`pysdl2`, `pysdl2-dll`). Leonida's own virtual pad is never read back.
-- **The virtual controller stays connected between tests and runs.** Beta.4 unplugged it after every test and run, so Windows played its connect and disconnect sounds and the console saw a "new" controller each time. Now **Controls → Unplug controller** hands control back when you want to play. Tick **Unplug it after every run** for the beta.4 behaviour. Keep your own controller off while Leonida drives: a PS5 game only listens to player 1.
+- **The virtual controller stays connected between tests and runs.** Beta.4 unplugged it after every test and run, so Windows played its connect and disconnect sounds and the console saw a "new" controller each time. Now **Controls → Unplug controller** hands control back when you want to play. Tick **Unplug it after every run** for the beta.4 behaviour. Without Co-pilot, keep your own controller off while Leonida drives: a PS5 game only listens to player 1.
 
 ## 0.6.2-beta.5 - 2026-12-11 (test build)
 
