@@ -1,9 +1,12 @@
 """Regenerate the README screenshots (docs/screenshots/*.png) from the real GUI.
 
-    .venv\\Scripts\\python docs\\make_screenshots.py
+    .venv\\Scripts\\python docs\\make_screenshots.py [--frames DIR]
 
-Runs Qt offscreen with demo content: a generated demo frame (no game footage is shipped), an example
-achievement queue and a demo Lab recording. Your saved settings are restored afterwards.
+Runs Qt offscreen with an example achievement queue, example session numbers and a Lab recording.
+The video frames come from ``--frames DIR`` (real captures, *.png in name order: the first is used for
+the main window and calibration, all of them for the Lab recording); without it a generated demo frame
+is used. Only the finished screenshots go in the repo, never the raw captures. Your saved settings are
+restored afterwards.
 """
 
 from __future__ import annotations
@@ -54,8 +57,32 @@ def demo_frame(w: int = 1024, h: int = 576, phase: int = 0) -> np.ndarray:
     return img
 
 
+def load_frames(argv: list[str]) -> list[np.ndarray]:
+    """Real captures from --frames DIR, resized to the 1024x576 the agent works at."""
+    if "--frames" not in argv:
+        return []
+    folder = Path(argv[argv.index("--frames") + 1])
+    frames = [cv2.resize(cv2.imread(str(f)), (1024, 576), interpolation=cv2.INTER_AREA)
+              for f in sorted(folder.glob("*.png"))]
+    if not frames:
+        raise SystemExit(f"No .png frames in {folder}")
+    return frames
+
+
+def route_pixel(reading) -> tuple[int, int] | None:
+    """A route-line pixel near the player arrow, in frame coordinates (for the calibration click)."""
+    if not reading.found or reading.mask is None:
+        return None
+    ys, xs = np.nonzero(reading.mask)
+    x0, y0 = reading.roi_px[0], reading.roi_px[1]
+    cx, cy = reading.center_px
+    i = int(np.argmin((xs + x0 - cx) ** 2 + (ys + y0 - cy) ** 2))
+    return int(xs[i] + x0), int(ys[i] + y0)
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
+    real = load_frames(sys.argv)
     tmp = Path(tempfile.mkdtemp(prefix="leonida-shots-"))
     import footage
     footage.FOOTAGE_DIR = tmp / "footage"
@@ -67,7 +94,7 @@ def main() -> int:
                 progress_note="On route.", target_status="working", pickups_seen=[], trophies_seen=[],
                 needs_seen=[], hazards_seen=["vehicle"])
     for i in range(12):
-        ok, buf = cv2.imencode(".jpg", demo_frame(phase=i * 3))
+        ok, buf = cv2.imencode(".jpg", real[i % len(real)] if real else demo_frame(phase=i * 3))
         rec.record(buf.tobytes(), "Collect Letter Scrap #3", "", f"tele {i}", [],
                    BrainResult(Decision(**base), 1.2, 0.004, 2600, 220, "claude-sonnet-5-5"), "Letter Scrap #3")
 
@@ -91,7 +118,7 @@ def main() -> int:
         win.show()
         win._stop_preview()
 
-        frame = demo_frame()
+        frame = real[0] if real else demo_frame()
         reading, compass = GpsTracker(MinimapConfig()).analyze(frame), CompassTracker().analyze(frame)
         rgb = cv2.cvtColor(draw_overlay(frame, reading, compass), cv2.COLOR_BGR2RGB)
         win.video.set_image(QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1],
@@ -102,7 +129,8 @@ def main() -> int:
         win.t_cost.set("$0.142", "61k cached")
         win.capture_pill.set("Capture device: Elgato 4K X", "ok")
         win.log_view.clear() if hasattr(win.log_view, "clear") else None
-        for line in ("Demo screenshot: generated frame, no game or AI connected.",
+        for line in (("Screenshot: real PS5 footage from the capture card; the session numbers are examples."
+                      if real else "Demo screenshot: generated frame, no game or AI connected."),
                      "TARGET 3/6: Letter Scrap #3\n  Collect Letter Scrap #3. Location: under the pier at Vice Beach",
                      "Skipping 'Letter Scrap #2': already collected (in your records (incidental)).",
                      "Picked up on the way: Letter Scrap #5 (it was queued - will skip it)"):
@@ -153,10 +181,11 @@ def main() -> int:
         w, h = frame.shape[1], frame.shape[0]
         x0, y0, x1, y1 = int(0.017 * w), int(0.758 * h), int(0.234 * w), int(0.970 * h)
         cx, cy = x0 + int(0.495 * (x1 - x0)), y0 + int(0.76 * (y1 - y0))
+        px, py = route_pixel(reading) or (cx + 4, cy - 15)
         cal._set_mode(MODE_COLOR)
         for b in cal.modes.buttons():
             b.setChecked(b.property("mode") == MODE_COLOR)
-        cal._press(cal.canvas, cx + 4, cy - 15)  # sample the route line
+        cal._press(cal.canvas, px, py)  # sample the route line
         shot("calibrate", cal)
         cal.reject()
         dlg = AboutDialog(win, True, "frozen")

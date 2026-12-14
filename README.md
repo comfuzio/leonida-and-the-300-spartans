@@ -6,7 +6,7 @@
 
 ## Screenshots
 
-![Leonida working through an achievement queue: the minimap route and compass pin are tracked on the video](docs/screenshots/main.png)
+![Leonida on real GTA VI footage: the minimap route and the compass waypoint pin are tracked on the video](docs/screenshots/main.png)
 
 | AI providers and models | Behaviour | Footage lab | About |
 |---|---|---|---|
@@ -14,7 +14,7 @@
 
 ![HUD calibration: drag the minimap box, click the player arrow and the route line](docs/screenshots/calibrate.png)
 
-The video in these screenshots is a generated demo frame (no game footage is included). Regenerate them with `.venv\Scripts\python docs\make_screenshots.py`.
+The video in these screenshots is real PS5 footage of GTA VI from the capture card, controlled by Leonida's virtual DualSense through VIIPER and Asobi. The minimap box, route arrow and compass pin are Leonida's own detection on that frame; the queue and session numbers are example values. Regenerate them with `.venv\Scripts\python docs\make_screenshots.py --frames <folder of captured .png frames>` (without `--frames` a generated demo frame is used). Only the screenshots are in the repo, not raw game captures.
 
 The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
 
