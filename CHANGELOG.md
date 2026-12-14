@@ -2,6 +2,12 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **VIIPER 0.10 support confirmed.** Its controller input format is unchanged, so Leonida's DualSense, DualShock 4 and Xbox 360 controllers work as before. 0.10's breaking changes only affect the DualSense feedback (rumble, lights, adaptive triggers), which Leonida does not use.
+- Fixed: the updater could fail on Windows set to a non-English language (for example Greek), because git's output was read with the Windows code page instead of UTF-8.
+- VIIPER now has a winget package: install or update it with `winget install Alia5.VIIPER`. The app's hint and the README say so; VIIPER's own installer still works.
+
 ## 0.6.2-beta.7 - 2026-12-11 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.

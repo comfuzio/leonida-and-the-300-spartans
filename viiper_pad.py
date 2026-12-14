@@ -2,11 +2,12 @@
 
 VIIPER is a separate program (GPL-3.0) that emulates USB controllers through USB/IP; Leonida only
 talks to it over its local TCP API, the same way it uses the ViGEmBus driver, and contains none of its
-code. Install it with VIIPER's official installer (PowerShell: ``irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex``; it sets up the
-usbip-win2 driver, then restart Windows) or the release binary (``viiper-windows-amd64.exe install``), and
-keep it running (tray icon, or ``viiper server``). There is no winget package yet.
+code. Install it with winget (``winget install Alia5.VIIPER``, VIIPER 0.10+), its official installer
+(PowerShell: ``irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex``) or the release binary
+(``viiper-windows-amd64.exe install``); restart Windows when it asks, to finish the usbip-win2 driver. Keep it
+running (tray icon, or ``viiper server``).
 
-Protocol (VIIPER 0.9):
+Protocol (VIIPER 0.9 and 0.10; 0.10 changed only the DualSense feedback packets, which we ignore):
 * API requests on 127.0.0.1:3242, one per TCP connection: ``<path> [payload]\\0``; the reply is one
   JSON value, ended by the server closing the connection. Errors are ``{"status", "title", "detail"}``.
 * ``bus/create`` -> ``{"busId"}``; ``bus/{bus}/add {"type": ...}`` -> ``{"devId", ...}``.
@@ -33,9 +34,11 @@ HOST = "127.0.0.1"
 PORT = 3242
 SEND_TIMEOUT = 2.0  # seconds; VIIPER reads input at about 1 kHz, so a stalled send means it is gone
 KINDS = {"xbox": "xbox360", "ds4": "dualshock4", "dualsense": "dualsense"}
-INSTALL_CMD = "irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex"
-INSTALL_HINT = ("VIIPER is not running. Install it with its official installer, in PowerShell: "
-                f"{INSTALL_CMD} - it also sets up the usbip-win2 driver; restart Windows when it says so. "
+INSTALL_CMD = "winget install Alia5.VIIPER"
+INSTALL_CMD_ALT = "irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex"
+INSTALL_HINT = ("VIIPER is not running. Install or update it in PowerShell with: "
+                f"{INSTALL_CMD} (or its own installer: {INSTALL_CMD_ALT}) - restart Windows when it says so, "
+                "to finish the usbip-win2 driver. "
                 "Or download viiper-windows-amd64.exe from github.com/Alia5/VIIPER/releases and run it with "
                 "'install'. Then start VIIPER (tray icon) and try again.")
 

@@ -26,3 +26,5 @@ captures/
 Thumbs.db
 desktop.ini
 dist-linux/
+# An unzipped release build kept next to the source
+/Leonida/
