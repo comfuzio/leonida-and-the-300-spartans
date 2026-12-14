@@ -198,7 +198,7 @@ def test_frozen_swap_script_really_runs(tmp_path):
     script = tmp_path / "u.ps1"
     script.write_text(updater.frozen_update_script(app, new, backup, 0, log, start_app=False), encoding="utf-8-sig")
     p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, errors="replace", timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
     assert (app / "Leonida.exe").read_text() == "exe new"
     assert (app / "_internal" / "core.dll").read_text() == "core new"
@@ -259,3 +259,11 @@ def test_extract_tar_keeps_exec_bit_and_blocks_escape(tmp_path):
         assert (root / "Leonida" / "Leonida").stat().st_mode & 0o100
     with pytest.raises(updater.UpdateError, match="Unsafe"):
         updater._extract(tgz([("../evil", b"x", 0o644)]), root)
+
+def test_git_output_is_read_as_utf8(tmp_path):
+    """Non-ASCII git output (an em dash, Greek) must not depend on the Windows code page."""
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "Fix — Ελλάδα ✓")
+    lines = []
+    out = updater._run([updater._git(), "log", "-1", "--format=%s"], tmp_path, lines.append)
+    assert out == "Fix — Ελλάδα ✓"

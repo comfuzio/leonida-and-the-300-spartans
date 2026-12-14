@@ -175,5 +175,6 @@ def test_controller_without_viiper_explains(monkeypatch):
     c = Controller(pad_type="viiper:dualsense")
     assert c.dry_run and c.missing_driver and viiper_pad.INSTALL_CMD in c.hint
     assert viiper_pad.INSTALL_CMD in driver_hint("VIIPER unavailable: boom")
-    assert "winget" not in viiper_pad.INSTALL_HINT  # VIIPER has no winget package (yet)
+    assert "winget install Alia5.VIIPER" in viiper_pad.INSTALL_HINT  # winget package since VIIPER 0.10
+    assert viiper_pad.INSTALL_CMD_ALT in viiper_pad.INSTALL_HINT  # official installer stays as a fallback
     c.close()

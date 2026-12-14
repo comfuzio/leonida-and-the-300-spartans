@@ -131,7 +131,9 @@ def _git() -> str:
 def _run(cmd: list[str], cwd: Path, log) -> str:
     log("$ " + " ".join(cmd))
     env = {**os.environ, "GCM_INTERACTIVE": "never", "GIT_TERMINAL_PROMPT": "0"}
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
+    # git writes UTF-8; without an explicit encoding Python would use the Windows code page (e.g. cp1253)
+    # and crash on non-ASCII output such as an em dash in a commit message.
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     out = (p.stdout + p.stderr).strip()
     if out:
         log(out)
@@ -144,9 +146,9 @@ def git_blocker(app_dir: Path = APP_DIR) -> str | None:
     """Why a git checkout cannot be updated automatically, or None if it can."""
     try:
         branch = subprocess.run([_git(), "rev-parse", "--abbrev-ref", "HEAD"], cwd=app_dir, capture_output=True,
-                                text=True).stdout.strip()
+                                text=True, encoding="utf-8", errors="replace").stdout.strip()
         dirty = subprocess.run([_git(), "status", "--porcelain", "--untracked-files=no"], cwd=app_dir,
-                               capture_output=True, text=True).stdout.strip()
+                               capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
     except OSError as exc:
         return f"git is not available ({exc})"
     if branch != "main":
