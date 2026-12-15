@@ -1,12 +1,16 @@
 """GTA VI's HUD as measured on real PS5 footage: two minimap sizes, a minimap that hides, map icons that
 are not a route, and the ringed compass pin. Frames are drawn here; the sizes and colours are real."""
 
+import math
+import time
+
 import cv2
 import numpy as np
 import pytest
 
+from capture import detect_video_rect
 from profiles import GAME_PROFILES
-from vision_gps import CompassTracker, GpsTracker
+from vision_gps import CompassTracker, GpsReading, GpsTracker, SteeringController
 
 W, H = 1024, 576
 TEAL = (215, 190, 10)  # BGR
@@ -125,3 +129,77 @@ def test_boxes_saved_by_older_versions_still_get_both_sizes_but_custom_ones_do_n
     old_default = (0.017, 0.758, 0.234, 0.970)
     assert GAME.vision(old_default)[0].alternatives and GAME.vision(old_default)[0].roi == GAME.minimap_roi
     assert not GAME.vision((0.05, 0.70, 0.30, 0.95))[0].alternatives
+
+
+def _arrow(img, cx, cy, deg, inverted=False):
+    """The real marker: a ~6 px notched triangle on a disc, drawn large and shrunk like the game does."""
+    k, n = 16, 17
+    fg, bg = ((0,) * 3, (255,) * 3) if inverted else ((255,) * 3, (40,) * 3)
+    big = np.full((n * k, n * k, 3), 110, np.uint8)
+    mid = n * k // 2
+    cv2.circle(big, (mid, mid), int(5.5 * k), bg, -1)
+    a = math.radians(deg)
+    pts = [(0, -3.4), (2.9, 3.1), (0, 1.6), (-2.9, 3.1)]
+    turned = [(mid + k * (x * math.cos(a) - y * math.sin(a)), mid + k * (x * math.sin(a) + y * math.cos(a)))
+              for x, y in pts]
+    cv2.fillPoly(big, [np.int32(turned)], fg)
+    h = n // 2
+    img[cy - h:cy + h + 1, cx - h:cx + h + 1] = cv2.resize(big, (n, n), interpolation=cv2.INTER_AREA)
+
+
+@pytest.mark.parametrize("layout", [BIG, SMALL], ids=["always visible", "dynamic"])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_vehicle_direction_is_read_from_the_arrow(layout, inverted):
+    for deg in range(-170, 181, 35):
+        img = _scene()
+        cx, cy = _minimap(img, layout, [(0, -12), (0, -50)])
+        _arrow(img, cx, cy, deg, inverted)
+        r = _tracker().analyze(img)
+        assert r.found and r.heading is not None
+        assert abs(math.remainder(r.heading - math.radians(deg), math.tau)) < math.radians(12), deg
+
+
+def test_driving_error_counts_from_the_vehicle_not_the_camera():
+    # The route goes right on the map, and the vehicle already points that way: nothing to correct.
+    r = GpsReading(True, math.radians(50), 0.55, 99, (0, 0, 1, 1), (0, 0), heading=math.radians(50))
+    assert abs(r.for_vehicle().error) < 0.01 and r.error == 0.55
+    across = GpsReading(True, math.radians(170), 1.0, 99, (0, 0, 1, 1), (0, 0), heading=math.radians(-170))
+    assert across.for_vehicle().error == pytest.approx(-20 / 90)  # the short way round
+    unread = GpsReading(True, 0.5, 0.3, 99, (0, 0, 1, 1), (0, 0))
+    assert unread.for_vehicle() is unread
+
+
+def test_parked_with_the_route_behind_it_still_sets_off(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    steer = SteeringController()
+    behind = GpsReading(True, math.pi, 1.0, 99, (0, 0, 1, 1), (0, 0))
+    first = steer.update(behind, 0.5)
+    assert first.brake > 0  # a moving vehicle still slows down for the turn
+    for _ in range(60):
+        now[0] += 0.05
+        out = steer.update(behind, 0.5)
+    assert out.brake == 0 and out.throttle > 0.2  # above 0.2 the stuck detector watches too
+    steer.update(GpsReading(True, 0.0, 0.0, 99, (0, 0, 1, 1), (0, 0)), 0.5)
+    assert steer.update(behind, 0.5).brake > 0  # the next sharp turn brakes again
+
+
+def _night():
+    """Dark street: only the middle is lit, the HUD sits in the dark part."""
+    rng = np.random.default_rng(3)
+    img = rng.integers(4, 12, (H, W, 3)).astype(np.uint8)
+    img[200:540, 330:900] = 70
+    _minimap(img, BIG)
+    return img
+
+
+def test_dark_scenery_is_not_cut_off_as_a_border():
+    assert detect_video_rect(_night()) == (0.0, 0.0, 1.0, 1.0)
+
+
+def test_game_picture_is_still_found_inside_a_viewer_window():
+    window = np.full((1000, 1600, 3), 31, np.uint8)
+    window[80:755, 200:1400] = cv2.resize(_scene(), (1200, 675))
+    cv2.putText(window, "Viewer", (60, 950), 0, 1, (230, 230, 230), 2)
+    got = detect_video_rect(window)
+    assert got == pytest.approx((200 / 1600, 0.08, 1400 / 1600, 0.755), abs=0.01)

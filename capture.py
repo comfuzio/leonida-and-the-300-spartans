@@ -96,7 +96,9 @@ def detect_video_rect(frame_bgr: np.ndarray, aspect: float = 16 / 9) -> Rect | N
     h, w = g.shape
     edge = max(2, w // 100)
     bg = int(np.median(np.concatenate([g[:, :edge].ravel(), g[:, -edge:].ravel()])))
-    diff = np.abs(g - bg) > 12
+    away = np.abs(g - bg)
+    diff = away > 12
+    full_screen = abs(w / h - aspect) < 0.03 * aspect
     cols = np.nonzero(diff.mean(0) > 0.35)[0]
     if cols.size == 0:
         return None
@@ -115,6 +117,11 @@ def detect_video_rect(frame_bgr: np.ndarray, aspect: float = 16 / 9) -> Rect | N
     csum = np.concatenate([[0.0], np.cumsum(row_score)])
     window = csum[vh:] - csum[: h - vh + 1]
     y0 = int(np.argmax(window))
+    # Only viewer chrome is perfectly flat. A night scene is nearly as dark at its edges but never
+    # flat, and the HUD is there too: cutting it off would take the minimap away.
+    beside = np.hstack([away[y0:y0 + vh, :max(0, x0 - 2)], away[y0:y0 + vh, x1 + 2:]])
+    if beside.size and float((beside <= 3).mean()) < 0.97:
+        return (0.0, 0.0, 1.0, 1.0) if full_screen else None
     return x0 / w, y0 / h, x1 / w, (y0 + vh) / h
 
 

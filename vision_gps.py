@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -76,6 +76,16 @@ class GpsReading:
     center_px: tuple[int, int]
     color: str | None = None
     mask: np.ndarray | None = None
+    # Where the vehicle points on the minimap (same scale as ``angle``). The map turns with the
+    # camera, which lags behind the vehicle in turns. None = the game's arrow could not be read.
+    heading: float | None = None
+
+    def for_vehicle(self) -> "GpsReading":
+        """The same route with the error measured from the vehicle's nose instead of the camera."""
+        if not self.found or self.heading is None:
+            return self
+        turn = math.remainder(self.angle - self.heading, math.tau)
+        return replace(self, error=max(-1.0, min(1.0, turn / (math.pi / 2))))
 
 
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
@@ -110,6 +120,84 @@ def _disc_score(gray: np.ndarray, cx: float, cy: float, radius: float) -> int:
     return best
 
 
+_ARROW_N = 96  # side of the arrow picture below
+_ARROW_UNIT = 24.0  # its scale: pixels per sqrt(arrow area)
+
+
+def _arrow_picture() -> np.ndarray:
+    """GTA VI's player arrow (a triangle with a notch in its tail) pointing up, area 1 in units of
+    ``_ARROW_UNIT``, its centre of mass in the middle, blurred like the few pixels it has on screen."""
+    pts = np.array([(0.0, -0.56), (0.47, 0.50), (0.0, 0.26), (-0.47, 0.50)]) * 100
+    big = np.zeros((201, 201), np.uint8)
+    cv2.fillPoly(big, [np.int32(np.rint(pts + 100))], 255)
+    m = cv2.moments(big, binaryImage=True)
+    k = _ARROW_UNIT / math.sqrt(m["m00"])
+    mid = (_ARROW_N - 1) / 2
+    move = np.array([[k, 0, mid - k * m["m10"] / m["m00"]], [0, k, mid - k * m["m01"] / m["m00"]]])
+    pic = cv2.warpAffine(big, move, (_ARROW_N, _ARROW_N), flags=cv2.INTER_AREA).astype(np.float32) / 255
+    return cv2.GaussianBlur(pic, (0, 0), 0.11 * _ARROW_UNIT)
+
+
+_ARROW = _arrow_picture()
+_ANGLES = np.deg2rad(np.arange(0, 360, 5)).astype(np.float32)
+
+
+def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
+    """Which way the player arrow points: radians, 0 = minimap up, + = right. Compares the arrow with
+    a picture of it at every angle; it is only ~6 pixels tall, too few to look for its tip."""
+    h, w = gray.shape[:2]
+    x0, y0, x1, y1 = lay.roi
+    box_h = (y1 - y0) * h
+    cx = round((x0 + lay.center[0] * (x1 - x0)) * w)
+    cy = round((y0 + lay.center[1] * (y1 - y0)) * h)
+    r = max(6, round(0.085 * box_h))
+    if not (r <= cx < w - r and r <= cy < h - r):
+        return None
+    patch = gray[cy - r:cy + r + 1, cx - r:cx + r + 1].astype(np.float32)
+    n = 2 * r + 1
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    k = max(1, round(0.016 * box_h))
+    core = patch[r - k:r + k + 1, r - k:r + k + 1]
+    disc = patch[np.hypot(xx - r, yy - r) <= 0.05 * box_h]
+    if core.mean() < np.median(disc):  # black arrow on a white disc
+        patch, core, disc = 255 - patch, 255 - core, 255 - disc
+    lo, hi = float(np.percentile(disc, 20)), float(core.max())
+    if hi - lo < 60:
+        return None
+    ink = np.clip((patch - lo) / (hi - lo), 0.0, 1.0)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((ink > 0.5).astype(np.uint8), connectivity=8)
+    ky, kx = np.unravel_index(int(np.argmax(core)), core.shape)
+    i = int(labels[r - k + ky, r - k + kx])  # the shape in the middle of the disc
+    if i == 0:
+        return None
+    bx, by, bw, bh, area = stats[i]
+    if bx == 0 or by == 0 or bx + bw == n or by + bh == n or area < 8:
+        return None  # joined to something else: an icon covers the arrow
+    weight = np.where(cv2.dilate((labels == i).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, ink, 0.0)
+    weight[weight < 0.25] = 0.0
+    total = float(weight.sum())
+    dx = xx - float((weight * xx).sum()) / total
+    dy = yy - float((weight * yy).sum()) / total
+    near = np.hypot(dx, dy) < 0.06 * box_h
+    dx, dy, seen = dx[near], dy[near], weight[near]
+    k = _ARROW_UNIT / math.sqrt(total)
+    sin, cos = np.sin(_ANGLES)[:, None], np.cos(_ANGLES)[:, None]
+    # every pixel turned back by every angle, then looked up in the picture
+    u = np.rint((cos * dx + sin * dy) * k + (_ARROW_N - 1) / 2).astype(int).clip(0, _ARROW_N - 1)
+    v = np.rint((cos * dy - sin * dx) * k + (_ARROW_N - 1) / 2).astype(int).clip(0, _ARROW_N - 1)
+    want = _ARROW[v, u]
+    want = want - want.mean(axis=1, keepdims=True)
+    seen = seen - seen.mean()
+    score = want @ seen / (np.linalg.norm(want, axis=1) * float(np.linalg.norm(seen)) + 1e-6)
+    i = int(np.argmax(score))
+    if score[i] < 0.8:
+        return None
+    a, b, c = float(score[i - 1]), float(score[i]), float(score[(i + 1) % len(score)])
+    bend = a - 2 * b + c
+    fine = 0.5 * (a - c) / bend if bend < -1e-9 else 0.0  # between two steps
+    return math.remainder(float(_ANGLES[i]) + fine * math.radians(5), math.tau)
+
+
 ARROW_CONTRAST = 140  # _disc_score on real footage: ~210 with the arrow there, under 100 without
 
 
@@ -138,6 +226,7 @@ class GpsTracker:
         self.cfg = cfg or MinimapConfig()
         self.layout = 0  # which of cfg.roi + cfg.alternatives is on screen
         self._presence = _HudPresence()
+        self._heading: float | None = None  # of the arrow in the current frame
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self._weights: np.ndarray | None = None
 
@@ -147,14 +236,17 @@ class GpsTracker:
         return self._presence.hidden
 
     def _pick_layout(self, frame: np.ndarray) -> MinimapLayout:
+        self._heading = None
         layouts = (MinimapLayout(self.cfg.roi, self.cfg.center), *self.cfg.alternatives)
         if len(layouts) == 1:
             return layouts[0]
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         scores = [_arrow_score(gray, lay) for lay in layouts]
         best = int(np.argmax(scores))
-        if self._presence.update(scores[best], self.cfg.hide_after) and best != self.layout:
-            self.layout, self._weights = best, None
+        if self._presence.update(scores[best], self.cfg.hide_after):
+            self._heading = _arrow_heading(gray, layouts[best])
+            if best != self.layout:
+                self.layout, self._weights = best, None
         return layouts[self.layout]
 
     def _lines_only(self, mask: np.ndarray, min_len: float) -> np.ndarray:
@@ -247,7 +339,7 @@ class GpsTracker:
         mx, my = px - cx, py - cy
         angle = math.atan2(mx, -my)  # 0 = up, +right
         error = max(-1.0, min(1.0, angle / (math.pi / 2)))
-        return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask)
+        return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading)
 
 
 @dataclass
@@ -349,15 +441,19 @@ class SteeringController:
     """PD steering with EMA smoothing; throttle backs off in sharp turns."""
 
     def __init__(self, kp: float = 1.4, kd: float = 0.25, smooth: float = 0.35,
-                 cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2) -> None:
+                 cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2,
+                 brake_s: float = 1.2) -> None:
         self.kp, self.kd, self.smooth = kp, kd, smooth
         self.cruise, self.min_throttle, self.search_throttle = cruise, min_throttle, search_throttle
+        self.brake_s = brake_s  # longest braking for one sharp turn
+        self._brake_since: float | None = None
         self._prev_err = 0.0
         self._prev_t = time.monotonic()
         self._steer = 0.0
 
     def reset(self) -> None:
         self._prev_err, self._steer = 0.0, 0.0
+        self._brake_since = None
         self._prev_t = time.monotonic()
 
     def update(self, reading: GpsReading, speed_scale: float = 1.0) -> ReflexOutput:
@@ -374,8 +470,16 @@ class SteeringController:
         raw = max(-1.0, min(1.0, self.kp * err + self.kd * d * 0.05))
         self._steer += self.smooth * (raw - self._steer)
         a = abs(err)
-        throttle = max(self.min_throttle, self.cruise * (1.0 - 0.7 * a)) * speed_scale
-        brake = 0.35 if a > 0.85 else 0.0  # U-turn-ish: scrub speed
+        # The floor holds at any speed setting: less gas than this does not move a parked vehicle.
+        throttle = max(self.min_throttle, self.cruise * (1.0 - 0.7 * a) * speed_scale) if speed_scale > 0 else 0.0
+        # U-turn-ish: scrub speed, but only for a moment. Parked with the route behind (the camera
+        # often faces the vehicle after getting in), braking for as long as the error stays would
+        # hold the vehicle still forever.
+        if a <= 0.85:
+            self._brake_since = None
+        elif self._brake_since is None:
+            self._brake_since = now
+        brake = 0.35 if self._brake_since is not None and now - self._brake_since < self.brake_s else 0.0
         return ReflexOutput(self._steer, min(1.0, throttle), brake)
 
 

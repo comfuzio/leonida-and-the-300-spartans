@@ -726,7 +726,9 @@ class Agent:
             return
         # Driving follows the minimap route (it knows the roads) and falls back to the compass;
         # on foot the compass bearing comes first.
-        source = steering_source(reading, compass, prefer_compass=(act == "sprint"))
+        # In a vehicle the error counts from its nose, not from the camera that lags behind it.
+        route = reading.for_vehicle() if act == "follow_gps" else reading
+        source = steering_source(route, compass, prefer_compass=(act == "sprint"))
         out = self.steer.update(source, speed)
         if act == "follow_gps":
             self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=out.throttle, lt=out.brake)
