@@ -16,7 +16,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - Fixed: on dark roads, Leonida kept thinking it was stuck and reversed while it was driving normally. It now compares the picture over a full second and also checks whether the minimap moves, which finds a vehicle spinning its wheels against a wall too.
 - **GTA VI: the AI knows how to get around without trouble.** It checks that the nearest vehicle is its own before getting in, gets back on the bike after a fall, and can call a RydeMe cab from the phone to the location set on the map. Destinations go on a road, not on grass or water.
 - **The AI looks after its action has reached the screen.** It took the next picture too early, while the stream still showed the old screen, so it pushed the map cursor too far and pressed buttons twice.
-- The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster.
+- The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
 - PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
 - Fixed: a parked vehicle with the route behind it never set off, because Leonida held the brake for as long as the turn was sharp.
 - Fixed: in dark scenes, Leonida could mistake the night for a black border when it started watching a full-screen window, and cut the minimap out of the picture.

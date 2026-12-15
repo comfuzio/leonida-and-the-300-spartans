@@ -6,6 +6,7 @@ from concurrent.futures import Future
 import cv2
 import numpy as np
 
+from agent import look_stick
 from claude_brain import BrainResult, clamp_decision, system_rules
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from test_agent_targets import FakePad, decision, make_agent
@@ -218,3 +219,20 @@ def test_next_picture_waits_until_the_action_shows(tmp_path):
         a._maybe_plan(_scene(1, 1), _no(), _no(), False)
         assert len(calls) == 1
     a._pool.shutdown(wait=False)
+
+
+def test_slow_steps_still_move_the_character(tmp_path):
+    for y in (0.5, 0.6, 0.75):
+        assert ApproachController().update(_track(0.5, y), speed=0.2).ly >= 0.35
+    a, *_ = make_agent(tmp_path)
+    a.pad = AxesPad()
+    _feed_with_frame(a, decision(action="walk", speed=0.3, hold_seconds=2), None)
+    a._apply(_no(), _no(), False, None)
+    assert a.pad.state.ly >= 0.35
+    a._pool.shutdown(wait=False)
+
+
+def test_small_camera_turns_are_strong_enough_to_show():
+    assert look_stick(0.0) == 0.0 and look_stick(0.02) == 0.0
+    assert look_stick(0.4) > 0.6 and look_stick(-0.4) < -0.6  # 0.4 itself hardly moves the camera
+    assert look_stick(1.0) == 1.0 and look_stick(-1.0) == -1.0

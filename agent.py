@@ -20,7 +20,7 @@ import numpy as np
 from capture import encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
-from foot import ApproachController, TargetTracker, TrackResult, draw_target
+from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
@@ -33,6 +33,14 @@ log = logging.getLogger(__name__)
 
 ONE_SHOT = {"interact", "open_map"}
 NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive"}
+LOOK_DEAD = 0.4  # GTA VI barely turns the camera below this (measured: 0.4 for 0.4 s moves the view by 7 px)
+
+
+def look_stick(v: float) -> float:
+    """Camera stick for a wanted turn of -1..1, so that small turns are visible too."""
+    return 0.0 if abs(v) < 0.05 else math.copysign(LOOK_DEAD + (1 - LOOK_DEAD) * min(1.0, abs(v)), v)
+
+
 AIMED = {"map_cursor", "look", "interact", "open_map"}  # judged by their result on the next picture
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
@@ -652,7 +660,7 @@ class Agent:
         self.cb.log(f"[{who}{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
-                    + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action == "look" else "")
+                    + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action in ("look", "walk") else "")
                     + (f" target=({d.target_x:.2f},{d.target_y:.2f})" if d.action == "approach" else "")
                     + "\n"
                     f"  NOTE:    {d.progress_note}"
@@ -729,7 +737,7 @@ class Agent:
         if act == "look":  # turn the camera in place to search the surroundings
             d = self.decision
             if d is not None and now < self._action_until:
-                self.pad.set_axes(lx=0.0, ly=0.0, rx=d.stick_x, ry=0.6 * d.stick_y, lt=0.0, rt=0.0)
+                self.pad.set_axes(lx=0.0, ly=0.0, rx=look_stick(d.stick_x), ry=0.6 * look_stick(d.stick_y), lt=0.0, rt=0.0)
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
@@ -758,7 +766,7 @@ class Agent:
                                   rx=0.0, ry=0.0, lt=0.0, rt=0.0)
                 return
             # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
-            self.pad.set_axes(lx=0.0, ly=0.7 * speed, rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
+            self.pad.set_axes(lx=0.0, ly=max(MIN_WALK, 0.7 * speed), rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
 
     def _apply_approach(self, frame: np.ndarray | None, speed: float, now: float) -> None:
         """Walk to the spot the AI pointed at, keeping it centred with the camera."""

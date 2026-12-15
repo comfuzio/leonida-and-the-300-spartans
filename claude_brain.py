@@ -101,7 +101,7 @@ the goal is in the middle of the view, then walk straight ahead.
 - approach: on foot, when you can SEE the item (or its glow, icon or pickup spot) in the frame: give its \
 position in this frame as target_x, target_y (0..1, centre of the item). The reflex loop follows that spot \
 frame by frame, turns the camera to keep it centred and walks up to it, then stops and asks you again \
-(telemetry trigger says reached or lost). hold_seconds 3-8. Then interact with the on-screen prompt.
+(telemetry trigger says reached or lost). Point at a part that your own character does not cover. hold_seconds 3-8. Then interact with the on-screen prompt.
 - look: on foot, turns the camera in place without moving: stick_x -1..1 turns left/right, stick_y \
 tilts down/up, for hold_seconds (0.3-2). stick_x 1 for 0.7 s turns roughly 90 degrees. Use it to search around the guide's spot.
 - autodrive: in a vehicle with a destination set, triggers the game's built-in autodrive \
