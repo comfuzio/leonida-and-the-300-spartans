@@ -303,7 +303,12 @@ class MainWindow(QMainWindow):
         url_row.addWidget(self.url, 1)
         url_row.addWidget(self.fetch_btn)
         url_row.addWidget(self.paste_guide_btn)
-        url_row.addWidget(self.find_btn)
+        # "Find guides" searches by the objective, so it sits on that row (like "Plan it" beside the
+        # achievement); four controls on one row clipped every label in the ~470 px panel.
+        obj_row = QHBoxLayout()
+        obj_row.setSpacing(8)
+        obj_row.addWidget(self.objective, 1)
+        obj_row.addWidget(self.find_btn)
         self.guide_status = QLabel("No guide loaded")
         self.guide_status.setObjectName("hint")
         self.guide_status.setWordWrap(True)
@@ -338,7 +343,7 @@ class MainWindow(QMainWindow):
         self.queue_status.setObjectName("hint")
         self.queue_status.setWordWrap(True)
         mf.addRow("Achievement", ach_row)
-        mf.addRow("Objective", self.objective)
+        mf.addRow("Objective", obj_row)
         mf.addRow("Guide", url_row)
         mf.addRow("", self.guide_status)
         mf.addRow("Queue", self.queue_list)
@@ -776,7 +781,13 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(False)
         rl.addWidget(ctl)
 
-        log_card = ui.Card("AI brain & logic log", margins=14)
+        log_card = ui.Card(margins=14)
+        log_head = QHBoxLayout()
+        log_title = QLabel("AI BRAIN & LOGIC LOG")
+        log_title.setObjectName("cardTitle")
+        log_head.addWidget(log_title)
+        log_head.addStretch(1)
+        log_card.body.addLayout(log_head)
         self.log_view = ui.LogView()
         log_card.body.addWidget(self.log_view, 1)
         self.logs_btn = _button("Open log folder", "", 32)
@@ -789,11 +800,15 @@ class MainWindow(QMainWindow):
         self.clear_log_btn.setToolTip("Empty the log on screen (for a fresh retry or a clean screenshot). "
                                       "The log file in the log folder keeps everything.")
         self.clear_log_btn.clicked.connect(self.on_clear_log)
+        # "Clear log" acts on the log itself, so it sits in the card header; the three report buttons
+        # then fit on one row of the ~470 px panel without clipping.
+        self.clear_log_btn.setStyleSheet("padding: 3px 12px;")
+        log_head.addWidget(self.clear_log_btn)
         log_btns = QHBoxLayout()
-        log_btns.addWidget(self.clear_log_btn)
-        log_btns.addStretch(1)
+        log_btns.setSpacing(8)
         for b in (self.report_btn, self.progress_btn, self.logs_btn):
-            log_btns.addWidget(b)
+            b.setMinimumHeight(36)
+            log_btns.addWidget(b, 1)
         log_card.body.addLayout(log_btns)
         rl.addWidget(log_card, 1)
 
