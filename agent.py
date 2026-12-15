@@ -8,6 +8,7 @@ background worker so network latency never stalls steering. Whatever happens
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -32,6 +33,7 @@ log = logging.getLogger(__name__)
 
 ONE_SHOT = {"interact", "open_map"}
 NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive"}
+AIMED = {"map_cursor", "look", "interact", "open_map"}  # judged by their result on the next picture
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
 
@@ -47,6 +49,9 @@ class AgentConfig:
     fps: float = 24.0
     planner_interval_s: float = 6.0  # 4-8 s recommended
     min_planner_gap_s: float = 1.5  # floor for event-triggered calls
+    # After a press or a push, wait this long before taking the next picture: the stream is late and
+    # menus animate, so an earlier picture still shows the screen from before the action.
+    settle_s: float = 0.8
     jpeg_quality: int = 75
     auto_unstuck: bool = True
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
@@ -353,7 +358,8 @@ class Agent:
         if self._pending is not None:
             return
         gap = now - self._last_plan_t
-        expired = now >= self._action_until and self.action not in ("follow_gps",)
+        settled = now >= self._action_until + self.cfg.settle_s
+        expired = settled and self.action not in ("follow_gps",)
         reason = None
         if gap >= self.cfg.planner_interval_s:
             reason = "interval"
@@ -367,6 +373,8 @@ class Agent:
             self.action == "approach" and (self._approach is not None or self._approach_start is not None))
         if busy and reason == "interval":
             reason = None  # while the game drives or the approach runs, check back when it ends
+        if reason == "interval" and not settled and self.action in AIMED:
+            reason = None  # a picture taken mid-push shows a position that is already wrong
         if reason is None:
             return
         self._foot_event = None
@@ -721,7 +729,7 @@ class Agent:
         if act == "look":  # turn the camera in place to search the surroundings
             d = self.decision
             if d is not None and now < self._action_until:
-                self.pad.set_axes(lx=0.0, ly=0.0, rx=0.6 * d.stick_x, ry=0.6 * d.stick_y, lt=0.0, rt=0.0)
+                self.pad.set_axes(lx=0.0, ly=0.0, rx=d.stick_x, ry=0.6 * d.stick_y, lt=0.0, rt=0.0)
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
@@ -743,6 +751,12 @@ class Agent:
                 self._sprint_tap_t = now
                 self.pad.tap("A", 0.08)
         elif act == "walk":
+            d = self.decision
+            if d is not None and math.hypot(d.stick_x, d.stick_y) > 0.2:  # a direction instead of the pin
+                going = now < self._action_until
+                self.pad.set_axes(lx=d.stick_x if going else 0.0, ly=d.stick_y if going else 0.0,
+                                  rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+                return
             # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
             self.pad.set_axes(lx=0.0, ly=0.7 * speed, rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
 

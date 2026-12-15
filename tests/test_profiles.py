@@ -49,5 +49,10 @@ def test_gta_vi_ai_knows_how_to_get_around_without_stealing_cars():
     assert all("RydeMe" not in g.ai_context() for k, g in GAME_PROFILES.items() if k != "gta_vi")
 
 
+def test_playstation_cross_is_not_mistaken_for_the_x_button():
+    legend = PLATFORM_PROFILES["playstation"].button_legend
+    assert "looks like an X) is button A" in legend and "button X is the square" in legend
+
+
 def test_old_rules_call_still_works():
     assert "open-world driving/action game" in system_rules("legend", "BACK", "B")  # old 3-argument call

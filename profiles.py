@@ -109,7 +109,8 @@ PLATFORM_PROFILES: dict[str, PlatformProfile] = {
         button_legend=("Video comes from a capture card or a viewer window. The virtual controller is relayed to "
                        "the console through a Remote Play app. Action buttons use Xbox names: A=Cross, B=Circle, "
                        "X=Square, Y=Triangle, LB=L1, RB=R1, LT=L2, RT=R2, BACK=Touchpad, START=Options. On-screen "
-                       "prompts show PlayStation symbols - translate them with this table."),
+                       "prompts show PlayStation symbols - translate them with this table. Careful: the cross symbol (it "
+                       "looks like an X) is button A; button X is the square symbol."),
         # Sony's Remote Play app (Windows) only takes PlayStation pads; chiaki-ng (Linux) takes any SDL pad.
         pad_type="ds4" if _WIN else "xbox",
         note=("Video from the capture card (or a viewer window); input: virtual DualShock 4 -> PS Remote Play."
@@ -154,9 +155,12 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "closer and press Y again.\n"
             "- No vehicle of your own nearby, or a trip you would rather not drive: take a RydeMe cab. It is cheap "
             "(about $20 for 500 m). 1) Set the destination on the map and close the map. 2) On foot, interact with "
-            "DPAD_UP to open the phone. 3) Move with the D-pad until the name under the icons says RydeMe, then "
+            "DPAD_UP to open the phone. 3) Press the D-pad one step at a time until the name under the icons says RydeMe, then "
             "press A. 4) Check the destination and press A on Book Ryde. 5) Wait: a cab icon appears on the "
-            "compass and minimap. It may stop some 50 m away, so when the icon stops moving, walk to it. "
+            "compass and minimap. It may stop some 50 m away, so when the icon stops moving go there: use look until the cab icon is in the middle of "
+            "the compass, walk straight ahead (stick_y 1), and once you see the cab use approach on it. "
+            "The cab can be any ordinary car: it is the one with the cab icon floating above it, standing still. It is "
+            "waiting for you, so do not wait for it to drive off. "
             "6) Press Y only when the game says 'to get in your ride'. 7) During the ride choose wait with "
             "hold_seconds 10-15: the driver steers, although the route line stays visible (not follow_gps). "
             "You are dropped off next to the pin.\n"

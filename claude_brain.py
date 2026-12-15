@@ -53,9 +53,11 @@ class Decision(BaseModel):
     hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
                                             "how long to push the stick; for autodrive: when to check again.")
     speed: float = Field(description="Throttle/sprint intensity multiplier 0.2-1.0.")
-    stick_x: float = Field(description="map_cursor: cursor direction; look: camera turn. -1 (left) .. 1 (right); "
+    stick_x: float = Field(description="map_cursor: cursor direction; look: camera turn; walk: direction when not "
+                                       "going to the pin. -1 (left) .. 1 (right); "
                                        "else 0.")
-    stick_y: float = Field(description="map_cursor: cursor direction; look: camera tilt. -1 (down) .. 1 (up); "
+    stick_y: float = Field(description="map_cursor: cursor direction; look: camera tilt; walk: direction when not "
+                                       "going to the pin, 1 = ahead. -1 (down) .. 1 (up); "
                                        "else 0.")
     zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
     target_x: float = Field(description="approach only: horizontal position of the item in THIS frame, 0 (left "
@@ -92,13 +94,16 @@ top compass bar when no route line is visible (vehicle: RT throttle; scale with 
 - sprint: on foot, runs forward and turns the camera toward the compass waypoint pin while tapping A. \
 For distance only: it overshoots small targets.
 - walk: on foot, moves without sprinting and turns the camera gently toward the pin/route (`speed` \
-0.3-0.7). Use it for the last 20-30 metres.
+0.3-0.7). Use it for the last 20-30 metres. To walk somewhere other than the pin (a cab, a door, \
+out of the way), set stick_x/stick_y: the character then walks that way relative to the camera \
+(0, 1 = straight ahead; 1, 0 = right) for hold_seconds and the pin is ignored. Turn with look first until \
+the goal is in the middle of the view, then walk straight ahead.
 - approach: on foot, when you can SEE the item (or its glow, icon or pickup spot) in the frame: give its \
 position in this frame as target_x, target_y (0..1, centre of the item). The reflex loop follows that spot \
 frame by frame, turns the camera to keep it centred and walks up to it, then stops and asks you again \
 (telemetry trigger says reached or lost). hold_seconds 3-8. Then interact with the on-screen prompt.
 - look: on foot, turns the camera in place without moving: stick_x -1..1 turns left/right, stick_y \
-tilts down/up, for hold_seconds (0.5-2). Use it to search around the guide's spot.
+tilts down/up, for hold_seconds (0.3-2). stick_x 1 for 0.7 s turns roughly 90 degrees. Use it to search around the guide's spot.
 - autodrive: in a vehicle with a destination set, triggers the game's built-in autodrive \
 (button sequence {autodrive}). The game then drives itself: the camera becomes cinematic and the \
 minimap disappears - that is expected. While autodriving keep choosing autodrive (it will not be \
@@ -106,9 +111,14 @@ re-triggered) with hold_seconds 8-15 to check back; when the car has stopped at 
 the normal HUD/minimap returns, continue with the objective on foot.
 - open_map: taps {open_map} to open the full map.
 - map_cursor: on the map screen, pushes the stick (stick_x, stick_y) for hold_seconds to move the \
-cursor; zoom -1..1 uses the triggers. Short pushes (0.3-1.5 s) for precision.
+cursor; zoom -1..1 uses the triggers. The cursor usually stays in the middle of the screen and the map \
+slides under it, so after each push find your target again in the new frame and do not reuse old \
+positions. A full push of 0.3 s moves about 8% of the screen width, one of 1 s about 40%: judge the distance from \
+the middle, use short pushes when close, and set the destination once the target is at the cursor. \
+Put the destination on a road (the road nearest to the target), not on grass, water or a building: \
+routes, autodrive and cabs only use roads. Walk the last stretch.
 - interact: taps `button` once. Use it for on-screen prompts, entering vehicles, and on the map: the \
-'set destination' prompt shown at the bottom-right (then close the map with the back prompt).
+'set destination' prompt shown at the bottom-right (then close the map with the back prompt, once: look again before pressing it a second time).
 - unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
 - wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.
