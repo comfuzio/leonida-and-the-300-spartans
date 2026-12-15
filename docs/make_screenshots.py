@@ -127,9 +127,9 @@ def main() -> int:
         win.t_action.set("follow gps", "24 fps · motion 3.1", ui.ACCENT)
         win.t_claude.set("38 calls", "102k in · 8.4k out")
         win.t_cost.set("$0.142", "61k cached")
-        win.capture_pill.set("Capture device: Elgato 4K X", "ok")
+        win.capture_pill.set("Window capture: Asobi", "ok")
         win.log_view.clear() if hasattr(win.log_view, "clear") else None
-        for line in (("Screenshot: real PS5 footage from the capture card; the session numbers are examples."
+        for line in (("Screenshot: real PS5 footage through Asobi (Remote Play); the session numbers are examples."
                       if real else "Demo screenshot: generated frame, no game or AI connected."),
                      "TARGET 3/6: Letter Scrap #3\n  Collect Letter Scrap #3. Location: under the pier at Vice Beach",
                      "Skipping 'Letter Scrap #2': already collected (in your records (incidental)).",
