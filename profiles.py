@@ -41,6 +41,7 @@ class GameProfile:
     open_map: str  # button that opens the full map
     autodrive_combo: str  # button sequence that starts the game's autodrive to the waypoint
     prompt_context: str  # what the AI should know about this game's HUD
+    travel_notes: str = ""  # how to get around in this game, for the AI (built-in games only)
     guide_name: str = ""  # how guide sites name the game ("GTA VI"); defaults to ``name``
     # HUD geometry for the local trackers (fractions of the video; tune the minimap box in the Capture tab)
     minimap_roi: tuple[float, float, float, float] = (0.017, 0.758, 0.234, 0.970)
@@ -93,7 +94,8 @@ class GameProfile:
             extra.append("This game has no autodrive: never choose autodrive - drive with follow_gps.")
         if not self.has_compass:
             extra.append("There is no compass bar at the top of the screen; the minimap route is the guide.")
-        return " ".join([self.prompt_context, *extra])
+        notes = "\n\n" + self.travel_notes if self.travel_notes else ""
+        return " ".join([self.prompt_context, *extra]) + notes
 
 
 _WIN = sys.platform == "win32"
@@ -141,6 +143,24 @@ GAME_PROFILES: dict[str, GameProfile] = {
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint."),
+        # Tried on a PS5 on 15 December 2026 ("Y" etc. are the pad names every platform legend explains).
+        travel_notes=(
+            "Getting around in GTA VI:\n"
+            "- Never take someone else's vehicle: the police come, and an arrest costs thousands. Y takes the "
+            "NEAREST vehicle, so before pressing it check that the nearest one is yours and that no other car "
+            "is close or driving past. If one is, wait or walk away from it first.\n"
+            "- Fallen off your bike: it is shown as a motorbike icon on the minimap. Walk right up to it, on the side "
+            "without a pole or wall in between, and press Y. If nothing happens, use look to face the bike, step "
+            "closer and press Y again.\n"
+            "- No vehicle of your own nearby, or a trip you would rather not drive: take a RydeMe cab. It is cheap "
+            "(about $20 for 500 m). 1) Set the destination on the map and close the map. 2) On foot, interact with "
+            "DPAD_UP to open the phone. 3) Move with the D-pad until the name under the icons says RydeMe, then "
+            "press A. 4) Check the destination and press A on Book Ryde. 5) Wait: a cab icon appears on the "
+            "compass and minimap. It may stop some 50 m away, so when the icon stops moving, walk to it. "
+            "6) Press Y only when the game says 'to get in your ride'. 7) During the ride choose wait with "
+            "hold_seconds 10-15: the driver steers, although the route line stays visible (not follow_gps). "
+            "You are dropped off next to the pin.\n"
+            "- The phone's Scooter Bros app lists your own vehicles, for when yours is lost."),
     ),
     # PC games: run them in borderless/windowed mode so the window can be captured, single-player only.
     "gta_v_enhanced": GameProfile(

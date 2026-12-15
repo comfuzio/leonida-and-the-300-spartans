@@ -40,4 +40,14 @@ def test_game_reaches_the_ai_prompt():
                          game_name=game.name, game_context=game.prompt_context)
     assert "playing Grand Theft Auto VI" in rules and "minimap" in rules and "BACK=View" in rules
     assert game.search_name == "GTA VI"
+
+
+def test_gta_vi_ai_knows_how_to_get_around_without_stealing_cars():
+    ctx = GAME_PROFILES["gta_vi"].ai_context()
+    for word in ("Never take someone else's vehicle", "RydeMe", "DPAD_UP", "press Y again"):
+        assert word in ctx
+    assert all("RydeMe" not in g.ai_context() for k, g in GAME_PROFILES.items() if k != "gta_vi")
+
+
+def test_old_rules_call_still_works():
     assert "open-world driving/action game" in system_rules("legend", "BACK", "B")  # old 3-argument call

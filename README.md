@@ -187,7 +187,7 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 1. Open the map with **open_map**.
 2. Move the cursor to the target with **map_cursor** (stick + triggers to zoom).
 3. Set the destination with **interact**, then close the map.
-4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected.
+4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected. Without a vehicle of its own, in GTA VI it can call a **RydeMe** cab from the phone instead of taking someone's car.
 5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
 
 ### The last metres on foot
