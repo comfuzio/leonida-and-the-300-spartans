@@ -6,7 +6,7 @@
 
 ## Screenshots
 
-![Leonida working through an achievement queue: the minimap route and compass pin are tracked on the video](docs/screenshots/main.png)
+![Leonida on real GTA VI footage: the minimap route and the compass waypoint pin are tracked on the video](docs/screenshots/main.png)
 
 | AI providers and models | Behaviour | Footage lab | About |
 |---|---|---|---|
@@ -14,7 +14,7 @@
 
 ![HUD calibration: drag the minimap box, click the player arrow and the route line](docs/screenshots/calibrate.png)
 
-The video in these screenshots is a generated demo frame (no game footage is included). Regenerate them with `.venv\Scripts\python docs\make_screenshots.py`.
+The video in these screenshots is real PS5 footage of GTA VI from the capture card, controlled by Leonida's virtual DualSense through VIIPER and Asobi. The minimap box, route arrow and compass pin are Leonida's own detection on that frame; the queue and session numbers are example values. Regenerate them with `.venv\Scripts\python docs\make_screenshots.py --frames <folder of captured .png frames>` (without `--frames` a generated demo frame is used). Only the screenshots are in the repo, not raw game captures.
 
 The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
 
@@ -152,6 +152,7 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
 | **Cyberpunk 2077** | `Cyberpunk 2077` | round minimap top-right; yellow = tracked quest, teal = gig | BACK (check your bindings) | no |
 
 - **Run the game borderless or windowed**: exclusive fullscreen may not be capturable. GTA V supports `-borderless` in its launch options.
+- **GTA VI's minimap setting** can be always visible or dynamic: Leonida recognises both sizes by itself. Always visible is the better choice for long drives, because there is no route to read while the dynamic map is hidden (Leonida then steers by the compass pin).
 - **Calibrate once**: the GTA V and Cyberpunk HUD values are estimates. Set a waypoint in the game so a route shows on the minimap, then press **Calibrate…** next to the Minimap box in the Capture tab:
   1. Drag a box around the minimap.
   2. Click the player arrow.
