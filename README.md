@@ -151,6 +151,7 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
 | **Cyberpunk 2077** | `Cyberpunk 2077` | round minimap top-right; yellow = tracked quest, teal = gig | BACK (check your bindings) | no |
 
 - **Run the game borderless or windowed**: exclusive fullscreen may not be capturable. GTA V supports `-borderless` in its launch options.
+- **GTA VI's minimap setting** can be always visible or dynamic: Leonida recognises both sizes by itself. Always visible is the better choice for long drives, because there is no route to read while the dynamic map is hidden (Leonida then steers by the compass pin).
 - **Calibrate once**: the GTA V and Cyberpunk HUD values are estimates. Set a waypoint in the game so a route shows on the minimap, then press **Calibrate…** next to the Minimap box in the Capture tab:
   1. Drag a box around the minimap.
   2. Click the player arrow.

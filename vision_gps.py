@@ -31,6 +31,14 @@ def color_ranges(names) -> dict[str, HsvRange]:
     return {n: ROUTE_COLORS[n] for n in names if n in ROUTE_COLORS}
 
 
+@dataclass(frozen=True)
+class MinimapLayout:
+    """One size the game draws its minimap at (GTA VI: depends on the player's minimap setting)."""
+
+    roi: tuple[float, float, float, float]
+    center: tuple[float, float]
+
+
 @dataclass
 class MinimapConfig:
     # Minimap bounding box as fractions of the frame (x0, y0, x1, y1).
@@ -46,6 +54,16 @@ class MinimapConfig:
     # Player-arrow position inside the minimap (fractions of its box).
     center: tuple[float, float] = (0.495, 0.76)
     min_pixels: int = 25
+    # Steer toward the point this far along the route (fractions of the minimap half-size).
+    look_ahead: float = 1.0
+    # A route is a line: pieces shorter than this (fraction of the frame height) are map icons, the
+    # ring around the destination, or scenery. GTA VI's icons are ~0.025-0.035.
+    min_length: float = 0.045
+    # Other sizes this game draws the minimap at. With any set, the tracker looks for the player
+    # arrow (white on a black disc, always at ``center``) to tell which size is on screen, or that
+    # the game is hiding the minimap; ``roi``/``center`` above is the first candidate.
+    alternatives: tuple[MinimapLayout, ...] = ()
+    hide_after: int = 10  # frames without the arrow before the minimap counts as hidden
 
 
 @dataclass
@@ -60,16 +78,129 @@ class GpsReading:
     mask: np.ndarray | None = None
 
 
+_RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+
+
+def _arrow_score(gray: np.ndarray, lay: MinimapLayout) -> int:
+    """``_disc_score`` at the spot this layout puts the player arrow."""
+    h, w = gray.shape[:2]
+    x0, y0, x1, y1 = lay.roi
+    # radius: inside the disc, outside the arrow
+    return _disc_score(gray, (x0 + lay.center[0] * (x1 - x0)) * w, (y0 + lay.center[1] * (y1 - y0)) * h,
+                       0.04 * (y1 - y0) * h)
+
+
+def _disc_score(gray: np.ndarray, cx: float, cy: float, radius: float) -> int:
+    """Contrast (grey levels) between an arrow and the disc around it: white on black, or black on
+    white (GTA VI inverts it at times). Works for any heading: only the centre and a ring count."""
+    h, w = gray.shape[:2]
+    pad = int(radius) + 3
+    if not (pad < cx < w - pad - 1 and pad < cy < h - pad - 1):
+        return 0
+    core = max(1, round(radius / 2.2))
+    best = 0
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            px, py = round(cx) + dx, round(cy) + dy
+            ring = gray[np.rint(py + radius * np.sin(_RING)).astype(int),
+                        np.rint(px + radius * np.cos(_RING)).astype(int)]
+            centre = gray[py - core:py + core + 1, px - core:px + core + 1]
+            best = max(best, int(centre.max()) - int(np.percentile(ring, 80)),
+                       int(np.percentile(ring, 20)) - int(centre.min()))
+    return best
+
+
+ARROW_CONTRAST = 140  # _disc_score on real footage: ~210 with the arrow there, under 100 without
+
+
+class _HudPresence:
+    """Is this HUD part on screen? Judged by its arrow marker. An icon can cover the marker for a
+    moment, so it takes ``hide_after`` misses in a row; and if the marker was never found (unusual
+    HUD), its absence proves nothing and the part counts as visible."""
+
+    def __init__(self) -> None:
+        self.hidden = False
+        self._seen = False
+        self._misses = 0
+
+    def update(self, score: int, hide_after: int) -> bool:
+        """Feed one frame's marker score; returns True when the marker is there now."""
+        if score >= ARROW_CONTRAST:
+            self._seen, self._misses, self.hidden = True, 0, False
+            return True
+        self._misses += 1
+        self.hidden = self._seen and self._misses >= hide_after
+        return False
+
+
 class GpsTracker:
     def __init__(self, cfg: MinimapConfig | None = None) -> None:
         self.cfg = cfg or MinimapConfig()
+        self.layout = 0  # which of cfg.roi + cfg.alternatives is on screen
+        self._presence = _HudPresence()
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self._weights: np.ndarray | None = None
 
-    def _annulus_weights(self, h: int, w: int) -> np.ndarray:
+    @property
+    def hidden(self) -> bool:
+        """The game is not showing the minimap (dynamic minimap, autodrive, cutscene, menu)."""
+        return self._presence.hidden
+
+    def _pick_layout(self, frame: np.ndarray) -> MinimapLayout:
+        layouts = (MinimapLayout(self.cfg.roi, self.cfg.center), *self.cfg.alternatives)
+        if len(layouts) == 1:
+            return layouts[0]
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        scores = [_arrow_score(gray, lay) for lay in layouts]
+        best = int(np.argmax(scores))
+        if self._presence.update(scores[best], self.cfg.hide_after) and best != self.layout:
+            self.layout, self._weights = best, None
+        return layouts[self.layout]
+
+    def _lines_only(self, mask: np.ndarray, min_len: float) -> np.ndarray:
+        """Drop the pieces of ``mask`` that are too short to be a route (icons, leaves)."""
+        # Join pieces split by an icon's outline or by video compression before measuring them.
+        joined = cv2.dilate(mask, self._kernel)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+        size = np.hypot(stats[:, cv2.CC_STAT_WIDTH] - 2, stats[:, cv2.CC_STAT_HEIGHT] - 2)
+        keep = size >= min_len
+        keep[0] = False
+        return np.where(keep[labels], mask, 0).astype(np.uint8) if n > 1 else mask
+
+    def _point_ahead(self, mask: np.ndarray, cx: int, cy: int, reach: float) -> tuple[float, float] | None:
+        """The point ``reach`` pixels along the route, walking along the line from the player. Averaging
+        the whole visible route instead would cut across bends and react to turns that come later."""
+        road = cv2.dilate(mask, self._kernel)  # bridges one-pixel breaks
+        ys, xs = np.nonzero(road)
+        if xs.size == 0:
+            return None
+        d = np.hypot(xs - cx, ys - cy)
+        i = int(np.argmin(d))
+        left = reach - float(d[i])  # the line starts a little ahead of the arrow
+        front = np.zeros_like(road)
+        front[ys[i], xs[i]] = 255
+        seen, edge = front, front
+        steps = 0.0
+        while steps < left:
+            grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
+            new = cv2.subtract(grown, seen)
+            if not new.any():
+                break  # the visible route ends here: aim at its end
+            seen, edge = grown, new
+            steps += 1.0
+        ey, ex = np.nonzero(edge)
+        # Near a fork or with the player mid-line the front has two ends: take the one further ahead.
+        n, labels = cv2.connectedComponents(edge, connectivity=8)
+        if n > 2:
+            of = labels[ey, ex]
+            k = min(range(1, n), key=lambda c: float(ey[of == c].mean()))
+            ey, ex = ey[of == k], ex[of == k]
+        return float(ex.mean()), float(ey.mean())
+
+    def _annulus_weights(self, h: int, w: int, center: tuple[float, float]) -> np.ndarray:
         if self._weights is not None and self._weights.shape == (h, w):
             return self._weights
-        cx, cy = self.cfg.center[0] * w, self.cfg.center[1] * h
+        cx, cy = center[0] * w, center[1] * h
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         r = np.hypot(xx - cx, yy - cy) / (0.5 * min(h, w))
         weights = ((r >= self.cfg.inner_radius) & (r <= self.cfg.outer_radius)).astype(np.float32)
@@ -80,18 +211,19 @@ class GpsTracker:
 
     def analyze(self, frame: np.ndarray) -> GpsReading:
         fh, fw = frame.shape[:2]
-        x0, y0, x1, y1 = self.cfg.roi
+        lay = self._pick_layout(frame)
+        x0, y0, x1, y1 = lay.roi
         rx0, ry0, rx1, ry1 = int(x0 * fw), int(y0 * fh), int(x1 * fw), int(y1 * fh)
         roi = frame[ry0:ry1, rx0:rx1]
         h, w = roi.shape[:2]
-        cx, cy = int(self.cfg.center[0] * w), int(self.cfg.center[1] * h)
+        cx, cy = int(lay.center[0] * w), int(lay.center[1] * h)
         center_px = (rx0 + cx, ry0 + cy)
         empty = GpsReading(False, 0.0, 0.0, 0, (rx0, ry0, rx1, ry1), center_px)
-        if h < 8 or w < 8:
+        if h < 8 or w < 8 or self.hidden:
             return empty
 
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-        weights = self._annulus_weights(h, w)
+        weights = self._annulus_weights(h, w, lay.center)
         # "name~1" ranges belong to "name" (a sampled colour whose hue wraps around red).
         masks: dict[str, np.ndarray] = {}
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
@@ -100,7 +232,7 @@ class GpsTracker:
             masks[base] = m if base not in masks else cv2.bitwise_or(masks[base], m)
         best: tuple[int, str, np.ndarray] | None = None
         for name, m in masks.items():
-            m = cv2.morphologyEx(m, cv2.MORPH_OPEN, self._kernel)
+            m = self._lines_only(cv2.morphologyEx(m, cv2.MORPH_OPEN, self._kernel), self.cfg.min_length * fh)
             n = int(np.count_nonzero(m & (weights > 0).astype(np.uint8) * 255))
             if best is None or n > best[0]:
                 best = (n, name, m)
@@ -110,12 +242,9 @@ class GpsTracker:
         if n < self.cfg.min_pixels:
             return GpsReading(False, 0.0, 0.0, n, empty.roi_px, center_px, None, mask)
 
-        wmask = (mask > 0).astype(np.float32) * weights
-        total = float(wmask.sum())
-        ys, xs = np.nonzero(wmask)
-        wv = wmask[ys, xs]
-        mx = float((xs * wv).sum() / total) - cx
-        my = float((ys * wv).sum() / total) - cy
+        route = np.where(weights > 0, mask, 0).astype(np.uint8)
+        px, py = self._point_ahead(route, cx, cy, self.cfg.look_ahead * 0.5 * min(h, w)) or (cx, cy - 1)
+        mx, my = px - cx, py - cy
         angle = math.atan2(mx, -my)  # 0 = up, +right
         error = max(-1.0, min(1.0, angle / (math.pi / 2)))
         return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask)
@@ -131,6 +260,10 @@ class CompassConfig:
     half_span: float = 0.15  # half the strip width, frame fraction -> error of +/-1
     hsv_ranges: dict[str, HsvRange] = field(default_factory=lambda: color_ranges(("teal", "yellow")))  # waypoint, mission
     min_area: float = 0.000012  # blob area as a fraction of the frame (~7 px at 1024x576)
+    pin_y: tuple[float, float] = (0.045, 0.07)  # pins sit on one row: anything above/below is scenery
+    heading: tuple[float, float] = (0.5, 0.034)  # the arrow in the middle of the bar, frame fractions
+    hide_after: int = 10  # frames without that arrow before the bar counts as hidden
+    ring: float = 0.055  # width (fraction of the frame height) of the selected pin with its ring
 
 
 @dataclass
@@ -146,6 +279,21 @@ class CompassReading:
 class CompassTracker:
     def __init__(self, cfg: CompassConfig | None = None) -> None:
         self.cfg = cfg or CompassConfig()
+        self._presence = _HudPresence()
+
+    @staticmethod
+    def _pins(blobs: np.ndarray, width: float) -> list[tuple[float, float, float]]:
+        """(x, y, area) per pin. The selected pin is an icon inside a ring of four arcs, which are
+        separate blobs: blobs that fit in one ring are one pin, centred on their common box (and not
+        on whichever arc is biggest)."""
+        groups: list[list[float]] = []  # x0, y0, x1, y1, area
+        for x, y, w, h, area in sorted(blobs.tolist()):
+            g = groups[-1] if groups else None
+            if g and max(g[2], x + w) - g[0] <= width and max(g[3], y + h) - min(g[1], y) <= width:
+                groups[-1] = [g[0], min(g[1], y), max(g[2], x + w), max(g[3], y + h), g[4] + area]
+            else:
+                groups.append([x, y, x + w, y + h, area])
+        return [((g[0] + g[2]) / 2, (g[1] + g[3]) / 2, g[4]) for g in groups]
 
     def analyze(self, frame: np.ndarray) -> CompassReading:
         fh, fw = frame.shape[:2]
@@ -156,16 +304,21 @@ class CompassTracker:
         roi = frame[ry0:ry1, rx0:rx1]
         if not self.cfg.enabled or roi.size == 0:
             return empty
+        band = cv2.cvtColor(frame[:max(ry1, 1)], cv2.COLOR_BGR2GRAY)
+        hx, hy = self.cfg.heading
+        self._presence.update(_disc_score(band, hx * fw, hy * fh, 0.0078 * fh), self.cfg.hide_after)
+        if self._presence.hidden:
+            return empty
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         min_area = self.cfg.min_area * fw * fh
         best: tuple[float, float, float, str] | None = None  # area, x, y, colour
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
             m = cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
-            n, _, stats, cents = cv2.connectedComponentsWithStats(m, connectivity=8)
-            for i in range(1, n):
-                area = float(stats[i, cv2.CC_STAT_AREA])
-                if area >= min_area and (best is None or area > best[0]):
-                    best = (area, float(cents[i][0]), float(cents[i][1]), name)
+            n, _, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+            for x, y, area in self._pins(stats[1:n], self.cfg.ring * fh):
+                if (area >= min_area and self.cfg.pin_y[0] <= (ry0 + y) / fh <= self.cfg.pin_y[1]
+                        and (best is None or area > best[0])):
+                    best = (area, x, y, name)
         if best is None:
             return empty
         _, mx, my, color = best

@@ -29,6 +29,10 @@ class PlatformProfile:
     note: str
 
 
+def _same_box(a, b) -> bool:
+    return all(abs(x - y) < 0.006 for x, y in zip(a, b))
+
+
 @dataclass(frozen=True)
 class GameProfile:
     key: str
@@ -41,6 +45,8 @@ class GameProfile:
     # HUD geometry for the local trackers (fractions of the video; tune the minimap box in the Capture tab)
     minimap_roi: tuple[float, float, float, float] = (0.017, 0.758, 0.234, 0.970)
     minimap_center: tuple[float, float] = (0.495, 0.76)  # player arrow inside the minimap box
+    # Other (box, arrow) pairs the game can use, e.g. GTA VI's smaller dynamic minimap
+    minimap_alternatives: tuple[tuple[tuple[float, float, float, float], tuple[float, float]], ...] = ()
     minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
@@ -59,11 +65,16 @@ class GameProfile:
         """(MinimapConfig, CompassConfig) for this game; ``roi`` overrides the minimap box and ``hud``
         (calibration.HudOverrides) what the player calibrated: arrow position, look-ahead, colours."""
         from calibration import HudOverrides
-        from vision_gps import CompassConfig, MinimapConfig
+        from vision_gps import CompassConfig, MinimapConfig, MinimapLayout
         hud = hud if hud is not None else HudOverrides()
+        if roi is not None and _same_box(roi, self.minimap_roi):
+            roi = None  # the profile's own box, as saved by the GUI (maybe by an older version)
         minimap = MinimapConfig(roi=roi or self.minimap_roi, center=self.minimap_center,
                                 outer_radius=self.minimap_outer,
                                 hsv_ranges=hud.hsv_ranges(self.route_colors, self.extra_colors))
+        # A box or arrow the player set by hand is used as it is.
+        if hud.center is None and roi is None:
+            minimap.alternatives = tuple(MinimapLayout(*a) for a in self.minimap_alternatives)
         if hud.center is not None:
             minimap.center = tuple(hud.center)
         if hud.outer is not None:
@@ -122,6 +133,10 @@ GAME_PROFILES: dict[str, GameProfile] = {
         guide_name="GTA VI",
         window_titles=("Grand Theft Auto VI", "GTA VI", "GTA6"),
         open_map="BACK",
+        # Measured on PS5. Big map: minimap always visible. Small map: GTA VI's dynamic minimap.
+        minimap_roi=(0.0166, 0.7587, 0.2344, 0.9740),
+        minimap_center=(0.498, 0.749),
+        minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
         autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
