@@ -19,6 +19,7 @@ from paths import DATA_DIR  # noqa: E402 - per-OS data folder
 PROGRESS_FILE = DATA_DIR / "progress.json"
 
 DONE_STATUSES = {"collected", "already_collected", "unlocked"}
+UID_PREFIX = "guide:"  # records of guide targets; a normalized name never contains ':'
 _NUM_WORDS = {"no", "number", "num"}
 
 
@@ -26,7 +27,7 @@ def normalize(name: str) -> str:
     """'Letter Scrap #12', 'letter scrap no. 12', 'Letter Scrap 12/50' -> 'letter scrap 12'."""
     s = name.lower()
     s = re.sub(r"(\d+)\s*/\s*\d+", r"\1", s)  # "7/50" -> "7"
-    s = re.sub(r"[^a-z0-9]+", " ", s)
+    s = re.sub(r"[^a-z0-9\u0370-\u03ff\u1f00-\u1fff]+", " ", s)  # Latin and Greek letters, digits
     words = [w for w in s.split() if w not in _NUM_WORDS and w not in ("collected", "found", "the")]
     return " ".join(words)
 
@@ -76,21 +77,32 @@ class ProgressStore:
             except OSError:
                 pass
 
-    def get(self, name: str) -> Record | None:
-        return self.records.get(normalize(name))
+    def _find(self, name: str, uid: str = "") -> str | None:
+        """Key of the record for an item. ``uid`` (guide address + '#' + target id) is the item's own
+        record; without one, the name decides. A name also finds items recorded under a uid, so a plan
+        made from another guide skips them too."""
+        plain = normalize(name)
+        found = [k for k in (UID_PREFIX + uid if uid else "", plain) if k and k in self.records]
+        if not found and not uid and plain:
+            found = [k for k, r in self.records.items() if k.startswith(UID_PREFIX) and normalize(r.name) == plain]
+        return next((k for k in found if self.records[k].done), found[0] if found else None)
 
-    def is_done(self, name: str) -> bool:
-        rec = self.get(name)
+    def get(self, name: str, uid: str = "") -> Record | None:
+        key = self._find(name, uid)
+        return self.records[key] if key is not None else None
+
+    def is_done(self, name: str, uid: str = "") -> bool:
+        rec = self.get(name, uid)
         return rec is not None and rec.done
 
     def mark(self, name: str, status: str = "collected", how: str = "agent", kind: str = "collectible",
-             note: str = "") -> tuple[Record, bool]:
+             note: str = "", uid: str = "") -> tuple[Record, bool]:
         """Record an outcome. Returns (record, is_new) where is_new is False when it was already done
         (so repeated sightings of the same on-screen toast are not counted twice)."""
-        key = normalize(name)
+        key = UID_PREFIX + uid if uid else normalize(name)
         if not key:
             raise ValueError("empty name")
-        old = self.records.get(key)
+        old = self.get(name, uid)
         if old is not None and old.done and status in DONE_STATUSES:
             return old, False
         rec = Record(name=name.strip(), kind=kind, status=status, how=how, note=note)
@@ -98,8 +110,10 @@ class ProgressStore:
         self.save()
         return rec, True
 
-    def remove(self, name: str) -> None:
-        if self.records.pop(normalize(name), None) is not None:
+    def remove(self, name: str, uid: str = "") -> None:
+        key = self._find(name, uid)
+        if key is not None:
+            del self.records[key]
             self.save()
 
     def done_records(self) -> list[Record]:

@@ -14,7 +14,9 @@ from urllib.parse import urlparse
 import httpx2 as httpx
 from bs4 import BeautifulSoup
 
-from guide_sources import source_for, source_name
+import leonida_guides
+from guide_sources import source_by_key, source_for, source_name
+from leonida_guides import StructuredGuide
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -48,6 +50,7 @@ class Guide:
     url: str
     title: str
     sections: list[GuideSection]
+    structured: StructuredGuide | None = None  # ordered target list (E-Arena's Leonida guides)
 
     @property
     def text(self) -> str:
@@ -119,12 +122,18 @@ def _densest_block(soup: BeautifulSoup):
 
 def parse_guide(html: str, url: str = "") -> Guide:
     soup = BeautifulSoup(html, "lxml")
+    structured = leonida_guides.from_soup(soup, url)
+    if structured is not None:
+        prose = soup.select_one("article.leonida-guide .prose")  # route overview, missable warnings, tips
+        return guide_from_structured(structured, _text_sections(prose) if prose is not None else [])
     title = _clean(soup.title.get_text()) if soup.title else url
     h1 = soup.find("h1")
     if h1:
         title = _clean(h1.get_text())
 
     src = source_for(url) if url else None
+    if src is None and soup.select_one("article.leonida-guide") is not None:
+        src = source_by_key("earena")  # a copy of the site on another host
     if src is not None and src.plain_text:
         for sel in src.selectors:
             el = soup.select_one(sel)
@@ -147,9 +156,19 @@ def parse_guide(html: str, url: str = "") -> Guide:
         root = dense or root
     if root is None:
         raise GuideError("No readable content found on page")
+    for sel in src.drop if src else ():
+        for tag in root.select(sel):
+            tag.decompose()
+    sections = _text_sections(root)
+    if not sections:
+        raise GuideError("Page parsed but contained no walkthrough text (JS-rendered or blocked?)")
+    return Guide(url=url, title=title, sections=sections)
+
+
+def _text_sections(root) -> list[GuideSection]:
+    """Headings and their paragraphs / list items, in page order."""
     for tag in root.find_all(_STRIP_TAGS):
         tag.decompose()
-
     sections: list[GuideSection] = [GuideSection("")]
     seen: set[str] = set()
     for el in root.find_all(["h2", "h3", "h4", "p", "li", "td"]):
@@ -164,10 +183,27 @@ def parse_guide(html: str, url: str = "") -> Guide:
             sections.append(GuideSection(text))
         else:
             sections[-1].lines.append(("- " if el.name == "li" else "") + text)
-    sections = [s for s in sections if s.lines]
-    if not sections:
-        raise GuideError("Page parsed but contained no walkthrough text (JS-rendered or blocked?)")
-    return Guide(url=url, title=title, sections=sections)
+    return [s for s in sections if s.lines]
+
+
+MAX_PROSE_CHARS = 20_000
+
+
+def guide_from_structured(sg: StructuredGuide, prose: list[GuideSection] | None = None) -> Guide:
+    """A Leonida guide as a normal guide (one section per target), so excerpts and reports work as usual."""
+    sections = [GuideSection("", [sg.intro])] if sg.intro else []
+    used = 0
+    for s in prose or []:  # before the targets, like on the page
+        used += len(s.text)
+        if used > MAX_PROSE_CHARS:
+            break
+        sections.append(s)
+    for t in sg.targets:
+        lines = [f"Where: {t.where}" if t.where else "",
+                 f"Done when the game shows: {t.completion_signal}" if t.completion_signal else "",
+                 f"Character: {t.character}" if t.character else "", *t.image_notes]
+        sections.append(GuideSection(t.name, [ln for ln in lines if ln] or [t.kind]))
+    return Guide(url=sg.url, title=sg.title, sections=sections, structured=sg)
 
 
 def parse_text_guide(text: str, url: str = "", title: str = "") -> Guide:
@@ -297,13 +333,31 @@ def fetch_guide(url: str, timeout: float = 20.0, client=None, pricing=None) -> G
         return _fetch_direct(url, timeout)
     except GuideError as exc:
         status = getattr(exc, "status", None)
+        if leonida_guides.is_json_url(url):
+            raise  # a data file: there is no page text for Claude to read
         if client is None or not (status in _BLOCKED or getattr(exc, "empty", False)):
             raise
         guide, _ = fetch_guide_via_claude(client, url.strip(), pricing=pricing)
         return guide
 
 
-def _fetch_direct(url: str, timeout: float = 20.0) -> Guide:
+MAX_PAGE_BYTES = 16_000_000
+
+
+def _parse_json_guide(text: str, url: str) -> Guide:
+    """A guide served as JSON instead of a page."""
+    fmt = leonida_guides.document_format(text)
+    if fmt == leonida_guides.INDEX_FORMAT:
+        raise GuideError("That address is the list of all Leonida guides. Open one of them and paste its address")
+    if fmt != leonida_guides.GUIDE_FORMAT:
+        raise GuideError("That address is a data file, not a guide Leonida can read")
+    try:
+        return guide_from_structured(leonida_guides.from_json(text, url))
+    except leonida_guides.FormatError as exc:
+        raise GuideError(f"This Leonida guide could not be read: {exc}") from exc
+
+
+def _fetch_direct(url: str, timeout: float = 20.0, page_retry: bool = True) -> Guide:
     parsed = urlparse(url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise GuideError("Enter a full http(s) URL")
@@ -311,16 +365,25 @@ def _fetch_direct(url: str, timeout: float = 20.0) -> Guide:
                "Accept": "text/html,application/xhtml+xml"}
     try:
         with httpx.Client(headers=headers, follow_redirects=True, timeout=timeout) as client:
-            resp = client.get(url.strip())
-            resp.raise_for_status()
+            text, final_url = leonida_guides.read_capped(client, url.strip(), MAX_PAGE_BYTES)
     except httpx.HTTPStatusError as exc:
         err = GuideError(f"HTTP {exc.response.status_code} fetching guide")
         err.status = exc.response.status_code
         raise err from exc
     except httpx.HTTPError as exc:
         raise GuideError(f"Network error fetching guide: {exc}") from exc
+    except leonida_guides.FormatError as exc:
+        raise GuideError(str(exc)) from exc
+    if leonida_guides.is_json_url(final_url) or leonida_guides.document_format(text):
+        try:
+            return _parse_json_guide(text, final_url)
+        except GuideError:
+            if not (page_retry and leonida_guides.is_json_url(final_url)):
+                raise
+        # A newer format version: the page itself is still readable as text.
+        return _fetch_direct(leonida_guides.page_url(final_url), timeout, page_retry=False)
     try:
-        return parse_guide(resp.text, str(resp.url))
+        return parse_guide(text, final_url)
     except GuideError as exc:
         exc.empty = True  # JS-rendered / interstitial page
         raise
@@ -343,6 +406,8 @@ def relevant_excerpt(guide: Guide | None, objective: str, max_chars: int = 6000)
     def score(sec: GuideSection) -> float:
         body = sec.text.lower()
         s = sum(body.count(w) for w in words) + 3 * sum(w in sec.heading.lower() for w in words)
+        if len(sec.heading) > 3 and sec.heading.lower() in objective.lower():
+            s += 50  # the section is named after the target (also works for names in other alphabets)
         for n in numbers:  # "#12" / "No. 12" / "12." are strong signals
             if re.search(rf"(?:#|no\.?\s*|number\s*)?\b{n}\b", sec.heading, re.I):
                 s += 25

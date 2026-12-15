@@ -55,7 +55,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
 | `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
-| `guide_sources.py` | The guide sites Leonida reads (IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
+| `leonida_guides.py` | Reads and checks E-Arena's Leonida guides (JSON target lists), finds them in the site's index, and picks the targets a request covers. No AI calls |
+| `guide_sources.py` | The guide sites Leonida reads (E-Arena, IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
 | `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
 | `achievement_planner.py` | "Get me this achievement": finds guides, reads them, returns an ordered step list for the queue |
 | `missions.py` | The target queue the agent works through |
@@ -227,7 +228,7 @@ Claude is the default and the most tested brain. You can switch to another provi
 - Each model in the dropdown shows its price per 1M tokens (input / output) and a tier label, so you can trade cost for quality. Prices are from each provider's pricing page as of December 2026; the log and the Spend tile use them for estimates.
 - **Refresh** lists every model your key can use; models not in Leonida's price list show "price unknown".
 - **Effort** maps to each provider's own setting: OpenAI `reasoning.effort`, Gemini `thinking_level`, Hetzner `reasoning_effort`.
-- Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
+- Finding guides needs a Claude or OpenAI key, except Leonida guides on E-Arena, which need none. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
 - **Local models**: start Ollama or LM Studio, load a *vision* model (e.g. a Qwen-VL, Gemma or Llama vision variant), pick it after **Refresh**, and press **Vision check**. Leonida sends a small random test image (shape, colour, background) and only passes the model if it reads it correctly and answers in Leonida's JSON format, so a model that cannot see is caught before it drives. Local servers are accepted only on this computer (localhost / 127.0.0.1); use *Other OpenAI-compatible API* for a server elsewhere. Small local models are slower and less accurate than the cloud ones: compare them in the [footage lab](#footage-lab-lab-tab-test-and-compare-models-without-the-console) first.
 - Cheaper models misread the screen more often. Try a new model with Dry run on first.
 
@@ -244,6 +245,11 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 
 - **Get me this achievement**: type a trophy name or a goal ("all Letter Scraps") and press **Plan it**. Leonida searches the guide sites, reads the best two or three guides, and fills the **Queue** with one step per item, in travel order, with location hints. Missable warnings and parts that need you to play are shown in the log. Planning costs one search call plus one planning call (a few cents with Sonnet).
 - **Find guides** searches the same sites for the current Objective and loads the best matches. **Fetch** still takes any URL you paste.
+- **Leonida guides from [E-Arena](https://e-arena.eu/leonida)** are target lists written for this app, so they become the queue directly: in the guide's order, with locations and completion signals, and without an AI call or an API key.
+  - **Fetch** with a guide's page address, or the same address plus `/leonida.json`, queues the whole guide. Any site that serves the format works.
+  - **Plan it** and **Find guides** look on E-Arena for the selected game first. The paid web search only runs when no guide there covers the request.
+  - **Plan it** can queue part of a guide: an item's name, numbers (`Letter Scrap #12`, `Letter Scraps 5-12`, `first 10 Letter Scraps`), a kind (`all missions`) or a place (`Letter Scraps downtown`). Leave the Achievement box empty to queue the whole loaded guide.
+  - Progress is remembered by the guide's address and the target's id, so it survives renamed or reordered targets.
 - **Queue**: Start works through it target by target. With an empty queue, Start runs the single Objective as before. **+ Add** queues the Objective, **Have it** marks targets you already own, **Retry** sets them back to pending.
 - **Items you already have are skipped.** Before each target, Leonida checks your records. At the spot, if the game shows the item was taken before (no item where the guide puts it, a ticked map icon, a counter that already includes it), Claude reports `already_collected` and the agent moves on. If it sees nothing and no sign of collection twice in a row, the target is marked *not found* and skipped.
 - **Picked up by chance**: every pickup or trophy notification Claude reads on screen is recorded, even when it is not the current target. If that item is queued, it is ticked off and skipped later.

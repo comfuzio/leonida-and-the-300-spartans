@@ -1,0 +1,55 @@
+{
+  "format": "leonida-guide-index",
+  "version": 1,
+  "site": "https://e-arena.eu",
+  "guides": [
+    {
+      "title": "All 6 Lighthouse Keys",
+      "game": "Sunfall Coast",
+      "platforms": [
+        "PS5"
+      ],
+      "language": "en",
+      "targets": 6,
+      "url": "https://e-arena.eu/leonida/sunfall-coast-lighthouse-keys",
+      "json": "https://e-arena.eu/leonida/sunfall-coast-lighthouse-keys/leonida.json",
+      "updated": "2026-12-14T12:00:00.000Z"
+    },
+    {
+      "title": "All 50 Letter Scraps",
+      "game": "Grand Theft Auto VI",
+      "platforms": [
+        "PS5"
+      ],
+      "language": "en",
+      "targets": 50,
+      "url": "https://e-arena.eu/leonida/gta-vi-letter-scraps",
+      "json": "https://e-arena.eu/leonida/gta-vi-letter-scraps/leonida.json",
+      "updated": "2026-12-14T12:00:00.000Z"
+    },
+    {
+      "title": "Street races",
+      "game": "Grand Theft Auto VI",
+      "platforms": [
+        "PS5"
+      ],
+      "language": "en",
+      "targets": 8,
+      "url": "https://e-arena.eu/leonida/gta-vi-street-races",
+      "json": "https://e-arena.eu/leonida/gta-vi-street-races/leonida.json",
+      "updated": "2026-12-14T12:00:00.000Z"
+    },
+    {
+      "title": "Letter scraps of the first game",
+      "game": "Grand Theft Auto V",
+      "platforms": [
+        "PS5"
+      ],
+      "language": "en",
+      "targets": 50,
+      "url": "https://e-arena.eu/leonida/gta-v-letter-scraps",
+      "json": "https://e-arena.eu/leonida/gta-v-letter-scraps/leonida.json",
+      "updated": "2026-12-14T12:00:00.000Z"
+    }
+  ]
+}

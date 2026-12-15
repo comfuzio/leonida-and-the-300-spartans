@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 import secrets_store
 import ui
-from achievement_planner import PlanResult, plan_achievement
+from achievement_planner import PlanResult, plan_achievement, plan_from_guide, plan_without_ai
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
@@ -43,7 +43,7 @@ from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PR
 from controller import PAD_LABELS, Controller, PadState
 from copilot import Copilot
 import capture
-from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
+from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai, find_leonida_guide
 from guide_sources import SOURCES
 from ign_scraper import Guide, GuideError, combine_guides, fetch_guide, guide_from_clipboard
 import lab as labmod
@@ -53,6 +53,7 @@ from version import AUTHOR, __version__
 from behaviours import BehaviourConfig
 from footage import FootageRecorder, Label, Recording, list_recordings, split_list
 from hazards import HAZARD_KINDS
+from leonida_guides import same_game
 from missions import MissionQueue, Target
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
@@ -75,6 +76,9 @@ class Bridge(QObject):
     key_test = Signal(bool, str)
     hotkey = Signal()
     plan_done = Signal(object)
+    plan_needs_ai = Signal(str)  # no Leonida guide covers the request: search and plan as usual
+    guide_queue = Signal(object)  # PlanResult made from a Leonida guide
+    notice = Signal(str, str)  # title, text
     models_done = Signal(list, str)
     lab_progress = Signal(str)
     lab_done = Signal(object, str)
@@ -297,7 +301,8 @@ class MainWindow(QMainWindow):
                                         "in the box is kept as the guide's source.")
         self.find_btn = _button("Find guides", "", 36)
         self.find_btn.setToolTip("Search " + ", ".join(s.name for s in SOURCES[:8]) + " and more for the "
-                                 "objective, and load the best matches (one Claude call + a few web searches).")
+                                 "objective, and load the best matches. Leonida guides on E-Arena are checked first, for "
+                                 "free; otherwise it costs one Claude call + a few web searches.")
         url_row = QHBoxLayout()
         url_row.setSpacing(8)
         url_row.addWidget(self.url, 1)
@@ -311,7 +316,8 @@ class MainWindow(QMainWindow):
         self.achievement.setPlaceholderText("Get me this achievement… e.g. a trophy name or 'all Letter Scraps'")
         self.plan_btn = _button("Plan it", "", 36)
         self.plan_btn.setToolTip("Finds guides for it, reads them and fills the queue with one step per "
-                                 "item/step. Items in your records are skipped automatically.")
+                                 "item/step. Items in your records are skipped automatically. A Leonida guide from "
+                                 "E-Arena fills the queue directly, without an AI call.")
         ach_row = QHBoxLayout()
         ach_row.setSpacing(8)
         ach_row.addWidget(self.achievement, 1)
@@ -816,6 +822,9 @@ class MainWindow(QMainWindow):
         self.report_btn.clicked.connect(self.on_open_report)
         self.progress_btn.clicked.connect(self.on_progress_report)
         self.bridge.plan_done.connect(self.on_plan_done)
+        self.bridge.plan_needs_ai.connect(self._plan_with_ai)
+        self.bridge.guide_queue.connect(self.on_guide_queue)
+        self.bridge.notice.connect(self._on_notice)
         self.bridge.plan_progress.connect(self._log)
         self.bridge.queue_changed.connect(self._refresh_queue)
         self.lab_recording: Recording | None = None
@@ -1171,9 +1180,47 @@ class MainWindow(QMainWindow):
             self.guide_status.setText(f"Fetch failed: {err}")
             self._log(f"Guide fetch failed: {err}")
             return
+        if guide.structured is not None:  # the whole guide; Plan it narrows it down
+            self.on_guide_queue(plan_from_guide(guide))
+            return
         self.guide = guide
         self.guide_status.setText(f"{guide.title} · {len(guide.sections)} sections · {guide.char_count:,} chars")
         self._log(f"Guide loaded: {guide.title} ({len(guide.sections)} sections)")
+
+    @Slot(object)
+    def on_guide_queue(self, res: PlanResult) -> None:
+        """A Leonida guide from Fetch or Find guides: load it and make its targets the queue."""
+        self._busy(False)
+        guide = res.guides[0]
+        sg = guide.structured
+        self.guide = guide
+        self.guide_status.setText(f"{guide.title} · {len(sg.targets)} targets · {guide.source}")
+        self._log(f"Leonida guide loaded: {guide.title} ({len(sg.targets)} targets, {guide.source})")
+        if sg.game and not any(same_game(sg.game, g) for g in self._game_names()):
+            self._log(f"NOTE: this guide is for {sg.game}, but the selected game is {self._game().name}.")
+        if self.agent is not None:
+            self._log("The queue was not changed because the agent is in use. Stop it, then press Fetch again "
+                      "to queue this guide.")
+        elif self._replace_queue_ok():
+            self.on_plan_done(res)
+        else:
+            self._log("The queue was kept. Press Plan it to use this guide.")
+
+    @Slot(str, str)
+    def _on_notice(self, title: str, text: str) -> None:
+        self._busy(False)
+        self.guide_status.setText("No guide loaded" if self.guide is None else self.guide.title)
+        QMessageBox.information(self, title, text)
+
+    def _game_names(self) -> tuple[str, ...]:
+        game = self._game()
+        return tuple(dict.fromkeys(n for n in (game.name, game.guide_name) if n))
+
+    def _replace_queue_ok(self) -> bool:
+        unfinished = [t for t in self.queue.targets if not t.finished]
+        return not unfinished or QMessageBox.question(
+            self, "Replace queue?", f"The queue still has {len(unfinished)} unfinished target(s).\n\n"
+            "Replace it with the new plan?") == QMessageBox.StandardButton.Yes
 
     # ------------------------------------------- guides search, plans, queue
     def _claude_client(self) -> anthropic.Anthropic | None:
@@ -1236,16 +1283,22 @@ class MainWindow(QMainWindow):
             self._log("Enter an objective first, then Find guides.")
             return
         searcher, via = self._searcher()
-        if searcher is None:
-            QMessageBox.information(self, "Find guides", "Guide search needs a Claude or OpenAI key (saved in "
-                                    "the AI tab). Without one, paste a guide URL and press Fetch.")
-            return
         fetch_client = self._claude_client()
+        games = self._game_names()
         self._busy(True)
-        self.guide_status.setText(f"Searching guide sites with {via}…")
+        self.guide_status.setText("Looking for a Leonida guide on E-Arena…" if searcher is None
+                                  else f"Searching guide sites (E-Arena first, then with {via})…")
 
         def work() -> None:
             try:
+                match = find_leonida_guide(objective, games)  # free, before any paid search
+                if match is not None:
+                    self.bridge.guide_queue.emit(plan_from_guide(match.guide, match.targets))
+                    return
+                if searcher is None:
+                    self.bridge.notice.emit("Find guides", "Guide search needs a Claude or OpenAI key (saved in "
+                                            "the AI tab). Without one, paste a guide URL and press Fetch.")
+                    return
                 res = searcher(objective)
                 for h in res.hits:
                     self.bridge.log.emit(f"  found [{h.site}] {h.title}\n    {h.url}")
@@ -1265,22 +1318,45 @@ class MainWindow(QMainWindow):
 
     def on_plan(self) -> None:
         request = self.achievement.text().strip()
-        if not request:
+        if not request and (self.guide is None or self.guide.structured is None):
             self._log("Type the achievement / trophy you want first.")
             return
         if self.agent is not None:
             QMessageBox.information(self, "Plan", "Stop the agent before planning a new achievement.")
+            return
+        if not self._replace_queue_ok():
+            return
+        guides = [self.guide] if self.guide is not None else []
+        games = self._game_names()
+        self._busy(True)
+        self.queue_status.setText("Planning… (looking for a Leonida guide first)")
+
+        def work() -> None:
+            try:
+                res = plan_without_ai(request, guides, games, lambda q: find_leonida_guide(q, games))
+            except Exception as exc:  # noqa: BLE001 - never block the normal plan
+                log.warning("Leonida guide lookup failed: %r", exc)
+                res = None
+            if res is not None:
+                self.bridge.plan_done.emit(res)
+            else:
+                self.bridge.plan_needs_ai.emit(request)
+
+        threading.Thread(target=work, name="GuideLookup", daemon=True).start()
+
+    @Slot(str)
+    def _plan_with_ai(self, request: str) -> None:
+        """Second half of Plan it: search the guide sites and let the AI write the steps."""
+        self._busy(False)
+        self._refresh_queue()
+        if self.agent is not None:
+            self._log("Planning cancelled: the agent was started meanwhile.")
             return
         searcher, via = self._searcher()
         if searcher is None and self.guide is None:
             QMessageBox.information(self, "Plan it", "Finding guides needs a Claude or OpenAI key. With "
                                     f"{PROVIDERS[self._prov()].name} only: paste a guide URL, press Fetch, "
                                     "then Plan it - the plan is built from that guide.")
-            return
-        unfinished = [t for t in self.queue.targets if not t.finished]
-        if unfinished and QMessageBox.question(
-                self, "Replace queue?", f"The queue still has {len(unfinished)} unfinished target(s).\n\n"
-                "Replace it with the new plan?") != QMessageBox.StandardButton.Yes:
             return
         llm = self._make_brain()
         if llm is None:
@@ -1303,20 +1379,27 @@ class MainWindow(QMainWindow):
             self._log(f"Plan failed: {res.error}")
             self.queue_status.setText(f"Plan failed: {res.error}")
             return
+        if self.agent is not None:  # started while the plan was being made
+            self._log("Plan not used: the agent was started meanwhile. Stop it, then press Plan it again.")
+            self._refresh_queue()
+            return
         plan = res.plan
         self.queue = res.queue
         self._log(f"PLAN '{plan.achievement}': {plan.summary}"
                   + (f"\n  CAVEATS: {plan.caveats}" if plan.caveats else "")
                   + ("" if plan.autopilot_suitable else "\n  WARNING: parts of this probably need you to play.")
                   + "".join(f"\n  {i}. {t.name}" for i, t in enumerate(self.queue.targets, 1)))
-        have = [t.name for t in self.queue.targets if self.store.is_done(t.name)]
+        have = self.queue.recorded(self.store)
         if have:
             self._log(f"  {len(have)} of these are already in your records and will be skipped.")
         if res.guides:
             g = res.guides[0]
             self.guide = combine_guides(res.guides)
             self.url.setText(g.url)
-            self.guide_status.setText(f"{len(res.guides)} guide(s): " + ", ".join(x.source for x in res.guides))
+            self.guide_status.setText(
+                f"{g.title} · {len(self.queue)} of {len(g.structured.targets)} targets queued · {g.source}"
+                if len(res.guides) == 1 and g.structured is not None else
+                f"{len(res.guides)} guide(s): " + ", ".join(x.source for x in res.guides))
         if self.queue.targets:
             self.objective.setText(self.queue.targets[0].objective)
         self._refresh_queue()
@@ -1338,15 +1421,15 @@ class MainWindow(QMainWindow):
     def on_queue_have(self) -> None:
         for t in self._selected_targets():
             t.status, t.note = "already_collected", "marked by you"
-            self.store.mark(t.name, "already_collected", how="manual", kind=t.kind)
+            self.store.mark(t.name, "already_collected", how="manual", kind=t.kind, uid=t.uid)
         self._refresh_queue()
 
     def on_queue_reset(self) -> None:
         for t in self._selected_targets():
             t.status, t.note = "pending", ""
-            rec = self.store.get(t.name)
+            rec = self.store.get(t.name, t.uid)
             if rec is not None and rec.how == "manual":
-                self.store.remove(t.name)
+                self.store.remove(t.name, t.uid)
         self._refresh_queue()
 
     def on_queue_remove(self) -> None:

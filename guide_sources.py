@@ -22,9 +22,17 @@ class GuideSource:
     selectors: tuple[str, ...] = ()
     kind: str = "wiki"  # wiki | trophy | article | faq
     plain_text: bool = False  # body is a <pre> text FAQ (GameFAQs)
+    drop: tuple[str, ...] = ()  # blocks inside the body that are not guide text (comments, share buttons)
+    web_search: bool = True  # False: leave it out of the paid web search's site list
 
 
 SOURCES: tuple[GuideSource, ...] = (
+    # Leonida guides are found through E-Arena's own free index (leonida_guides.py). The site refuses AI
+    # crawlers outside /leonida, and one refused domain can make a whole web search fail, so it is not listed there.
+    GuideSource("earena", "E-Arena", ("e-arena.eu", "e-arena.gr"),
+                (".leonida-guide .article-main", ".article-main", "article"),
+                drop=(".comments", ".reactions", ".author-box", ".social", ".ea-slot", ".ea-spot", ".article-foot",
+                      ".leonida-images", ".leonida-tags"), web_search=False),
     GuideSource("ign", "IGN", ("ign.com",),
                 ('[data-cy="wiki-page"]', '[data-cy="article-content"]', ".wiki-page", "article")),
     GuideSource("powerpyx", "PowerPyx", ("powerpyx.com",),
@@ -78,8 +86,13 @@ def source_for(url: str) -> GuideSource | None:
     return None
 
 
+def source_by_key(key: str) -> GuideSource:
+    return next(s for s in SOURCES if s.key == key)
+
+
 def all_domains() -> list[str]:
-    return [d for src in SOURCES for d in src.domains]
+    """Domains for the paid web search."""
+    return [d for src in SOURCES if src.web_search for d in src.domains]
 
 
 def source_name(url: str) -> str:
