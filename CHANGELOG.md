@@ -5,7 +5,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 ## Unreleased
 
 - **VIIPER 0.10 support confirmed.** Its controller input format is unchanged, so Leonida's DualSense, DualShock 4 and Xbox 360 controllers work as before. 0.10's breaking changes only affect the DualSense feedback (rumble, lights, adaptive triggers), which Leonida does not use.
-- **README screenshots now show real footage**: GTA VI on a PS5, captured from the Elgato card while Leonida's virtual DualSense (VIIPER 0.10) drove the game through Asobi. `docs/make_screenshots.py --frames DIR` builds them from your own captures.
+- **README screenshots now show real footage**: GTA VI on a PS5, captured from the Asobi window while Leonida's own steering rode the bike with a virtual DualSense (VIIPER 0.10). `docs/make_screenshots.py --frames DIR` builds them from your own captures.
 - Fixed: the updater could fail on Windows set to a non-English language (for example Greek), because git's output was read with the Windows code page instead of UTF-8.
 - **GTA VI: both minimap settings work.** The always-visible minimap and the smaller dynamic one are told apart by the player arrow, with nothing to set. Before, only the larger one was read correctly; with the dynamic one, steering came from the wrong spot.
 - **Far fewer imaginary routes.** Map icons, the ring around the destination, grass and leaves no longer count as a route, and nothing is read while the game hides its HUD (dynamic minimap, autodrive, cutscenes). This also stops Leonida from thinking autodrive ended when it had not.

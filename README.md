@@ -14,7 +14,7 @@
 
 ![HUD calibration: drag the minimap box, click the player arrow and the route line](docs/screenshots/calibrate.png)
 
-The video in these screenshots is real PS5 footage of GTA VI from the capture card, controlled by Leonida's virtual DualSense through VIIPER and Asobi. The minimap box, route arrow and compass pin are Leonida's own detection on that frame; the queue and session numbers are example values. Regenerate them with `.venv\Scripts\python docs\make_screenshots.py --frames <folder of captured .png frames>` (without `--frames` a generated demo frame is used). Only the screenshots are in the repo, not raw game captures.
+The video in these screenshots is real PS5 footage of GTA VI, captured from the Asobi (Remote Play) window while Leonida's own steering was riding the bike with a virtual DualSense through VIIPER. The minimap box, route arrow and compass pin are Leonida's own detection on that frame; the queue and session numbers are example values. Regenerate them with `.venv\Scripts\python docs\make_screenshots.py --frames <folder of captured .png frames>` (without `--frames` a generated demo frame is used). Only the screenshots are in the repo, not raw game captures.
 
 The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
 
