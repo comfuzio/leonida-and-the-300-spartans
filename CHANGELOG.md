@@ -11,6 +11,11 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Far fewer imaginary routes.** Map icons, the ring around the destination, grass and leaves no longer count as a route, and nothing is read while the game hides its HUD (dynamic minimap, autodrive, cutscenes). This also stops Leonida from thinking autodrive ended when it had not.
 - Steering follows the route line from the player instead of averaging everything visible, which pointed across blocks when the route loops round.
 - The compass pin is read from the middle of its ring (it could be up to 12 px off).
+- **Driving is steadier (GTA VI).** Leonida reads which way the arrow on the minimap points and steers by the vehicle's own direction. The minimap turns with the camera, which lags behind in turns, so it used to keep steering after the vehicle had already turned, and weaved.
+- **It stays in its lane.** Leonida aims at a closer point on the route, so it no longer cuts bends over the pavement; small corrections are strong enough for the game to notice; and it eases off while the vehicle is still turning. Tested with a motorbike on a PS5: 800 m through traffic, with a right turn, without crashing.
+- Fixed: on dark roads, Leonida kept thinking it was stuck and reversed while it was driving normally. It now compares the picture over a full second and also checks whether the minimap moves, which finds a vehicle spinning its wheels against a wall too.
+- Fixed: a parked vehicle with the route behind it never set off, because Leonida held the brake for as long as the turn was sharp.
+- Fixed: in dark scenes, Leonida could mistake the night for a black border when it started watching a full-screen window, and cut the minimap out of the picture.
 - VIIPER now has a winget package: install or update it with `winget install Alia5.VIIPER`. The app's hint and the README say so; VIIPER's own installer still works.
 
 ## 0.6.2-beta.7 - 2026-12-11 (test build)
