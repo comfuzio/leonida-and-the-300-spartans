@@ -10,7 +10,7 @@ import pytest
 
 from capture import detect_video_rect
 from profiles import GAME_PROFILES
-from vision_gps import CompassTracker, GpsReading, GpsTracker, SteeringController
+from vision_gps import CompassTracker, GpsReading, GpsTracker, SteeringController, StuckDetector
 
 W, H = 1024, 576
 TEAL = (215, 190, 10)  # BGR
@@ -203,3 +203,83 @@ def test_game_picture_is_still_found_inside_a_viewer_window():
     cv2.putText(window, "Viewer", (60, 950), 0, 1, (230, 230, 230), 2)
     got = detect_video_rect(window)
     assert got == pytest.approx((200 / 1600, 0.08, 1400 / 1600, 0.755), abs=0.01)
+
+
+def _at(error):
+    return GpsReading(True, error * math.pi / 2, error, 99, (0, 0, 1, 1), (0, 0))
+
+
+def test_small_corrections_get_past_the_stick_dead_zone(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    steer = SteeringController()
+    for _ in range(40):
+        now[0] += 0.04
+        out = steer.update(_at(-0.1), 0.6)
+    assert -0.35 < out.steer < -0.2
+    for _ in range(40):
+        now[0] += 0.04
+        out = steer.update(_at(0.0), 0.6)
+    assert abs(out.steer) < 0.01  # straight ahead stays straight
+
+
+def test_steering_lets_go_while_the_vehicle_is_still_turning(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    held, turning = SteeringController(), SteeringController()
+    for i in range(10):
+        now[0] += 0.04
+        a = held.update(_at(0.3), 0.6)
+        now[0] += 1e-9
+        b = turning.update(_at(0.6 - 0.033 * i), 0.6)
+    assert b.steer < a.steer - 0.1  # same error now, but already swinging back
+
+
+def test_finding_the_route_again_does_not_kick_the_stick(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    steer = SteeringController()
+    steer.update(_at(0.0), 0.6)
+    now[0] += 0.04
+    steer.update(GpsReading(False, 0.0, 0.0, 0, (0, 0, 1, 1), (0, 0)), 0.6)
+    now[0] += 0.04
+    assert steer.update(_at(0.2), 0.6).steer < 0.3
+
+
+def _watch(monkeypatch, scene_at, map_at, minimap=True, seconds=6.0, fps=24):
+    """Feed the stuck detector generated video; returns when it first says stuck (None: never)."""
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stuck, box = StuckDetector(), (20, 440, 240, 560)
+    for i in range(int(seconds * fps)):
+        t = i / fps
+        now[0] = 100.0 + t
+        img = np.zeros((H, W, 3), np.uint8)
+        img[:] = scene_at(t)[..., None]
+        img[440:560, 20:240] = map_at(t)[..., None]
+        if stuck.update(img, True, box if minimap else None):
+            return t
+    return None
+
+
+_WIDE = cv2.resize(np.random.default_rng(5).integers(60, 110, (36, 120)).astype(np.uint8), (2400, 576))
+
+
+def _drift(speed, size, top=0):
+    h, w = size
+    return lambda t: _WIDE[top: top + h, int(speed * t): int(speed * t) + w]
+
+
+def test_slow_driving_in_the_dark_is_not_stuck(monkeypatch):
+    dark = np.full((H, W), 12, np.uint8)
+    dim = lambda t: (_drift(25, (H, W))(t) // 4)  # noqa: E731
+    assert _watch(monkeypatch, dim, _drift(20, (120, 220))) is None
+    assert _watch(monkeypatch, lambda t: dark, lambda t: _WIDE[:120, :220]) is not None
+
+
+def test_spinning_against_a_wall_is_stuck_although_the_camera_sways(monkeypatch):
+    sway = lambda t: _WIDE[:, 300 + int(40 * math.sin(5 * t)):][:, :W]  # noqa: E731
+    still = lambda t: _WIDE[:120, :220]  # noqa: E731
+    at = _watch(monkeypatch, sway, still)
+    assert at is not None and at < 4.5
+    assert _watch(monkeypatch, sway, still, minimap=False) is None  # the scene alone cannot tell

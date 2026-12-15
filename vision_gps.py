@@ -54,8 +54,9 @@ class MinimapConfig:
     # Player-arrow position inside the minimap (fractions of its box).
     center: tuple[float, float] = (0.495, 0.76)
     min_pixels: int = 25
-    # Steer toward the point this far along the route (fractions of the minimap half-size).
-    look_ahead: float = 1.0
+    # Steer toward the point this far along the route (fractions of the minimap half-size). Further
+    # ahead cuts across bends, over the pavement.
+    look_ahead: float = 0.6
     # A route is a line: pieces shorter than this (fraction of the frame height) are map icons, the
     # ring around the destination, or scenery. GTA VI's icons are ~0.025-0.035.
     min_length: float = 0.045
@@ -208,16 +209,16 @@ class _HudPresence:
 
     def __init__(self) -> None:
         self.hidden = False
-        self._seen = False
+        self.seen = False  # ever
         self._misses = 0
 
     def update(self, score: int, hide_after: int) -> bool:
         """Feed one frame's marker score; returns True when the marker is there now."""
         if score >= ARROW_CONTRAST:
-            self._seen, self._misses, self.hidden = True, 0, False
+            self.seen, self._misses, self.hidden = True, 0, False
             return True
         self._misses += 1
-        self.hidden = self._seen and self._misses >= hide_after
+        self.hidden = self.seen and self._misses >= hide_after
         return False
 
 
@@ -234,6 +235,12 @@ class GpsTracker:
     def hidden(self) -> bool:
         """The game is not showing the minimap (dynamic minimap, autodrive, cutscene, menu)."""
         return self._presence.hidden
+
+    @property
+    def shown(self) -> bool:
+        """The minimap is certainly on screen: its player arrow was found (``hidden`` is False too when
+        the arrow was never found)."""
+        return self._presence.seen and not self._presence.hidden
 
     def _pick_layout(self, frame: np.ndarray) -> MinimapLayout:
         self._heading = None
@@ -438,21 +445,23 @@ class ReflexOutput:
 
 
 class SteeringController:
-    """PD steering with EMA smoothing; throttle backs off in sharp turns."""
+    """PD steering with EMA smoothing; throttle backs off in sharp turns. ``dead_zone``: games ignore
+    the first part of the stick's travel, so small corrections start just past it."""
 
-    def __init__(self, kp: float = 1.4, kd: float = 0.25, smooth: float = 0.35,
+    def __init__(self, kp: float = 1.4, kd: float = 5.0, smooth: float = 0.35,
                  cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2,
-                 brake_s: float = 1.2) -> None:
+                 brake_s: float = 1.2, dead_zone: float = 0.15) -> None:
         self.kp, self.kd, self.smooth = kp, kd, smooth
         self.cruise, self.min_throttle, self.search_throttle = cruise, min_throttle, search_throttle
+        self.dead_zone = dead_zone
         self.brake_s = brake_s  # longest braking for one sharp turn
         self._brake_since: float | None = None
-        self._prev_err = 0.0
+        self._prev_err: float | None = None  # None: no reading just before, so no rate of change yet
         self._prev_t = time.monotonic()
         self._steer = 0.0
 
     def reset(self) -> None:
-        self._prev_err, self._steer = 0.0, 0.0
+        self._prev_err, self._steer = None, 0.0
         self._brake_since = None
         self._prev_t = time.monotonic()
 
@@ -463,9 +472,10 @@ class SteeringController:
         if not reading.found:
             # Lost the line: straighten out and coast slowly so the planner can re-assess.
             self._steer *= 0.8
-            return ReflexOutput(self._steer, self.search_throttle * speed_scale, 0.0)
+            self._prev_err = None
+            return ReflexOutput(self._stick(), self.search_throttle * speed_scale, 0.0)
         err = reading.error
-        d = (err - self._prev_err) / dt
+        d = 0.0 if self._prev_err is None else (err - self._prev_err) / dt
         self._prev_err = err
         raw = max(-1.0, min(1.0, self.kp * err + self.kd * d * 0.05))
         self._steer += self.smooth * (raw - self._steer)
@@ -480,39 +490,66 @@ class SteeringController:
         elif self._brake_since is None:
             self._brake_since = now
         brake = 0.35 if self._brake_since is not None and now - self._brake_since < self.brake_s else 0.0
-        return ReflexOutput(self._steer, min(1.0, throttle), brake)
+        return ReflexOutput(self._stick(), min(1.0, throttle), brake)
+
+    def _stick(self) -> float:
+        a = abs(self._steer)
+        # Rises quickly over the first few percent instead of jumping, so noise around zero stays small.
+        push = self.dead_zone * min(1.0, a / 0.05) + (1.0 - self.dead_zone) * a
+        return math.copysign(push, self._steer)
 
 
 class StuckDetector:
-    """Flags 'stuck' when the scene barely changes for ``window_s`` while we push throttle."""
+    """Flags 'stuck' when nothing moves for ``window_s`` while we push throttle.
 
-    def __init__(self, threshold: float = 2.2, window_s: float = 2.5) -> None:
-        self.threshold = threshold
-        self.window_s = window_s
-        self._prev: np.ndarray | None = None
-        self._hist: deque[tuple[float, float]] = deque()
-        self.last_diff = 0.0
+    Pictures are compared over ``lag_s``, not with the one just before: at 24 fps, slow driving on a dark
+    road changes less between two frames than noise does. A minimap that stands still is enough on its own,
+    because the scene sways while the wheels spin against a wall."""
+
+    def __init__(self, threshold: float = 2.2, window_s: float = 2.5, lag_s: float = 1.0,
+                 map_threshold: float = 1.0) -> None:
+        self.threshold, self.map_threshold = threshold, map_threshold
+        self.window_s, self.lag_s = window_s, lag_s
+        self._past: deque[tuple[float, np.ndarray, np.ndarray | None]] = deque()  # small pictures, last lag_s
+        self._hist: deque[tuple[float, float]] = deque()  # (time, change / threshold); below 1 = still
+        self.last_diff = 0.0  # scene change over lag_s
 
     def reset(self) -> None:
-        self._prev = None
+        self._past.clear()
         self._hist.clear()
 
-    def update(self, frame: np.ndarray, pushing: bool) -> bool:
+    @staticmethod
+    def _small(picture: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+        gray = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
+        return cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+
+    def update(self, frame: np.ndarray, pushing: bool,
+               minimap: tuple[int, int, int, int] | None = None) -> bool:
+        """``minimap``: its box in pixels while it is visible."""
         fh, fw = frame.shape[:2]
-        # Centre band only: ignores HUD/minimap animation and the sky.
-        band = frame[int(fh * 0.2): int(fh * 0.75), int(fw * 0.2): int(fw * 0.8)]
-        small = cv2.resize(cv2.cvtColor(band, cv2.COLOR_BGR2GRAY), (64, 36), interpolation=cv2.INTER_AREA)
-        small = small.astype(np.float32)
+        # Centre band only: ignores HUD animation and the sky.
+        scene = self._small(frame[int(fh * 0.2): int(fh * 0.75), int(fw * 0.2): int(fw * 0.8)], (64, 36))
+        chart = None
+        if minimap is not None:
+            x0, y0, x1, y1 = minimap
+            chart = self._small(frame[y0:y1, x0:x1], (54, 30))
         now = time.monotonic()
-        if self._prev is not None:
-            self.last_diff = float(np.mean(np.abs(small - self._prev)))
-            self._hist.append((now, self.last_diff if pushing else 1e9))
-        self._prev = small
+        self._past.append((now, scene, chart))
+        while len(self._past) > 1 and now - self._past[1][0] >= self.lag_s:
+            self._past.popleft()
+        then, old_scene, old_chart = self._past[0]
+        if now - then < self.lag_s:
+            return False
+        self.last_diff = float(np.mean(np.abs(scene - old_scene)))
+        change = self.last_diff / self.threshold
+        if chart is not None and old_chart is not None:
+            change = min(change, float(np.mean(np.abs(chart - old_chart))) / self.map_threshold)
+        self._hist.append((now, change if pushing else 1e9))
         while self._hist and now - self._hist[0][0] > self.window_s:
             self._hist.popleft()
         if not self._hist or now - self._hist[0][0] < self.window_s * 0.8:
             return False
-        return max(d for _, d in self._hist) < self.threshold
+        return max(d for _, d in self._hist) < 1.0
 
 
 def draw_overlay(frame: np.ndarray, reading: GpsReading, compass: CompassReading | None = None) -> np.ndarray:

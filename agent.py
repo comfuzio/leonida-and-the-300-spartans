@@ -123,6 +123,7 @@ class Agent:
         self.gps = GpsTracker(cfg.minimap)
         self.compass = CompassTracker(cfg.compass)
         self.steer = SteeringController()
+        self.look = SteeringController(kd=0.25, dead_zone=0.0)  # turns the camera on foot
         self.stuck = StuckDetector()
 
         self._stop = threading.Event()
@@ -249,11 +250,13 @@ class Agent:
                     self._player_drove = True
                     self._macro, self._macro_held = [], None
                     self.steer.reset()
+                    self.look.reset()
                     self._warm_up_stuck()
                     label = "YOU (co-pilot)"
                 elif self._paused.is_set():
                     self.pad.release_all()
                     self.steer.reset()
+                    self.look.reset()
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
                 else:
@@ -265,7 +268,8 @@ class Agent:
                     pushing = self.action in MOVING and (
                         self.pad.state.rt > 0.2 or self.pad.state.ly > 0.2)
                     # In a dry run nothing moves the character, so "stuck" would only be noise.
-                    is_stuck = (not self.pad.dry_run and self.stuck.update(frame, pushing)
+                    is_stuck = (not self.pad.dry_run and self.stuck.update(
+                                    frame, pushing, reading.roi_px if self.gps.shown else None)
                                 and time.monotonic() >= self._stuck_ready_at)
                     self._maybe_plan(frame, reading, compass, is_stuck)
                     if self._macro or self._macro_held:
@@ -729,7 +733,7 @@ class Agent:
         # In a vehicle the error counts from its nose, not from the camera that lags behind it.
         route = reading.for_vehicle() if act == "follow_gps" else reading
         source = steering_source(route, compass, prefer_compass=(act == "sprint"))
-        out = self.steer.update(source, speed)
+        out = (self.steer if act == "follow_gps" else self.look).update(source, speed)
         if act == "follow_gps":
             self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=out.throttle, lt=out.brake)
         elif act == "sprint":
