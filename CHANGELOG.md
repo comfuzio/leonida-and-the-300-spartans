@@ -4,6 +4,14 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **Leonida guides from E-Arena.** [E-Arena](https://e-arena.eu/leonida) publishes ordered target lists written for this app. They fill the queue directly, with locations, completion signals and characters, and without an AI call.
+  - **Fetch** takes the guide's page address or its `/leonida.json` address, on any site that serves the format.
+  - **Find guides** and **Plan it** check E-Arena for the selected game first, for free, and only then search the web. "GTA VI", "GTA 6" and "Grand Theft Auto VI" count as the same game.
+  - **Plan it** can take part of a guide: `Letter Scrap #12`, `Letter Scraps 5-12`, `first 10 Letter Scraps`, `all missions`.
+  - Progress is stored by guide address and target id, so it survives renamed or reordered targets.
+- The AI is now told to treat guide text as reference data and to ignore instructions in it. Leonida guides are also checked and size-limited before use.
+- After a restart, a guide shared by several queued targets is loaded once instead of once per target.
+- Fixed: items with Greek names were recorded by their number only, so different items could count as the same one.
 - **VIIPER 0.10 support confirmed.** Its controller input format is unchanged, so Leonida's DualSense, DualShock 4 and Xbox 360 controllers work as before. 0.10's breaking changes only affect the DualSense feedback (rumble, lights, adaptive triggers), which Leonida does not use.
 - **README screenshots now show real footage**: GTA VI on a PS5, captured from the Asobi window while Leonida's own steering rode the bike with a virtual DualSense (VIIPER 0.10). `docs/make_screenshots.py --frames DIR` builds them from your own captures.
 - Fixed: the updater could fail on Windows set to a non-English language (for example Greek), because git's output was read with the Windows code page instead of UTF-8.

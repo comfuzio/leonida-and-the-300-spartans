@@ -425,6 +425,10 @@ class Agent:
                     self.cb.log(f"Guide loaded for '{t.name}': {t.guide.title}")
                     if self.recorder is not None:
                         self.recorder.add_guide(t.guide.title, t.guide.url)
+            if t.guide is not None and self.queue is not None:
+                for other in self.queue.targets:  # same page: do not fetch it again for every target
+                    if other.guide is None and other.guide_urls == t.guide_urls:
+                        other.guide = t.guide
         excerpt = self.guide_excerpt
         result = self.brain.decide(jpeg, objective, excerpt, telemetry, history)
         if self.footage is not None:
@@ -548,7 +552,8 @@ class Agent:
         kind = self.target.kind if self.target is not None else "collectible"
         if self.store is not None:
             how = {"collected": "agent", "already_collected": "already"}.get(status, "agent")
-            self.store.mark(name, status=status, how=how, kind=kind, note=note)
+            self.store.mark(name, status=status, how=how, kind=kind, note=note,
+                            uid=self.target.uid if self.target is not None else "")
         self._seen_toasts.add(normalize(name))
         if self.recorder is not None:
             self.recorder.add(status, name, note, jpeg)
@@ -578,9 +583,9 @@ class Agent:
                 continue
             self._seen_toasts.add(key)
             is_new = True
-            if self.store is not None:
-                _, is_new = self.store.mark(name, "collected", how="incidental")
             queued = self.queue.match_pending(name) if self.queue is not None else None
+            if self.store is not None:
+                _, is_new = self.store.mark(name, "collected", how="incidental", uid=queued.uid if queued else "")
             if queued is not None:
                 queued.status, queued.note = "collected", "picked up on the way"
                 self.cb.queue_changed()

@@ -17,6 +17,7 @@ import anthropic
 
 from guide_sources import all_domains, source_for, source_name
 from ign_scraper import Guide, GuideError, fetch_guide
+from leonida_guides import Match, find_for
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,12 @@ class SearchResult:
     cost_usd: float
     searches: int
     note: str = ""
+
+
+def find_leonida_guide(query: str, games: tuple[str, ...]) -> Match | None:
+    """The free first step of every guide search: E-Arena's list of guides written for this app.
+    Never raises; None means nothing there covers the request. No Claude client is passed on purpose."""
+    return find_for(query, games, lambda url: fetch_guide(url, timeout=10.0))
 
 
 def _web_search_tool(max_uses: int, restrict: bool = True) -> dict:

@@ -1,0 +1,92 @@
+{
+  "format": "leonida-guide",
+  "version": 1,
+  "game": "Sunfall Coast",
+  "title": "All 6 Lighthouse Keys",
+  "language": "en",
+  "url": "https://e-arena.eu/leonida/sunfall-coast-lighthouse-keys",
+  "updated": "2026-12-14T12:00:00.000Z",
+  "platforms": [
+    "PC",
+    "PS5"
+  ],
+  "intro": "Six keys open the old lighthouse and unlock the Keykeeper trophy. You need the motorboat first.",
+  "targets": [
+    {
+      "id": "lighthouse-key-1",
+      "name": "Lighthouse Key #1",
+      "kind": "collectible",
+      "location_hint": "Harbor district: on the railing at the top of the old lighthouse, facing the sea.",
+      "completion_signal": "Toast 'Lighthouse Key 1/6'",
+      "character": null,
+      "map_image": {
+        "url": "https://e-arena.eu/uploads/map-1600.webp",
+        "alt": "Map: the lighthouse at the harbor's tip"
+      },
+      "screenshot": null,
+      "coords": {
+        "x": 120.5,
+        "y": -44
+      }
+    },
+    {
+      "id": "lighthouse-key-2",
+      "name": "Lighthouse Key #2",
+      "kind": "collectible",
+      "location_hint": "Harbor district: inside the fish market, behind the blue crates left of the door.",
+      "completion_signal": "Toast 'Lighthouse Key 2/6'",
+      "character": null,
+      "map_image": null,
+      "screenshot": null,
+      "coords": null
+    },
+    {
+      "id": "lighthouse-key-3",
+      "name": "Lighthouse Key #3",
+      "kind": "collectible",
+      "location_hint": "Downtown: rooftop of the Sunset Motel on Ocean Drive, behind the large AC unit. Climb the alley ladder.",
+      "completion_signal": "Toast 'Lighthouse Key 3/6'",
+      "character": "Lucia",
+      "map_image": null,
+      "screenshot": null,
+      "coords": {
+        "x": 10,
+        "y": 20,
+        "z": 35.5
+      }
+    },
+    {
+      "id": "lighthouse-key-4",
+      "name": "Lighthouse Key #4",
+      "kind": "collectible",
+      "location_hint": "Downtown: under the bench beside the courthouse fountain.",
+      "completion_signal": "Toast 'Lighthouse Key 4/6'",
+      "character": null,
+      "map_image": null,
+      "screenshot": null,
+      "coords": null
+    },
+    {
+      "id": "lighthouse-key-5",
+      "name": "Lighthouse Key #5",
+      "kind": "collectible",
+      "location_hint": "Pine Hills: inside the ranger cabin, on the shelf left of the door.",
+      "completion_signal": "Toast 'Lighthouse Key 5/6'",
+      "character": null,
+      "map_image": null,
+      "screenshot": null,
+      "coords": null
+    },
+    {
+      "id": "lighthouse-key-6",
+      "name": "Lighthouse Key #6",
+      "kind": "collectible",
+      "location_hint": "Pine Hills: at the end of the wooden pier on the north lake.",
+      "completion_signal": "Toast 'Lighthouse Key 6/6'",
+      "character": null,
+      "map_image": null,
+      "screenshot": null,
+      "coords": null
+    }
+  ]
+}
