@@ -4,6 +4,22 @@
 
 > ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
 
+[![Build packages](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml/badge.svg)](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/comfuzio/leonida-and-the-300-spartans?include_prereleases&label=latest%20build)](https://github.com/comfuzio/leonida-and-the-300-spartans/releases)
+
+## Where it stands (December 2026)
+
+| | Status |
+|---|---|
+| Following the GPS route on a motorbike | **Works.** 800 m through traffic on a PS5, with a right turn, without crashing |
+| Reading the minimap, always visible or dynamic | **Works** on recorded footage; driven so far only with the always-visible one |
+| Virtual controllers | **Work.** DualSense on a PS5 through Asobi; DualShock 4 and Xbox 360 checked on Windows |
+| Guides and target queue, with E-Arena guides | **Works** without an AI call for E-Arena guides |
+| The AI travelling on its own | **In progress.** It sets a destination and calls a cab by itself, but has not finished a trip yet ([#42](https://github.com/comfuzio/leonida-and-the-300-spartans/pull/42)) |
+| Cars, GTA VI's autodrive, other games | **Not tested enough.** Reports are very welcome |
+
+**Next:** braking before turns by reading the turn banner, walking to the cab icon without asking the AI at every step, and driving a car.
+
 ## Screenshots
 
 ![Leonida on real GTA VI footage: the minimap route and the compass waypoint pin are tracked on the video](docs/screenshots/main.png)
@@ -299,7 +315,7 @@ The same works from the command line, with the keys saved in the app:
 
 ## Contributing
 
-Every Spartan counts. You can contribute in any of these ways:
+Every Spartan counts. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and a map of the code. You can contribute in any of these ways:
 
 - **Open a pull request.** Fixes, HUD calibrations, new profiles and better prompts are all welcome. Use your own Claude tokens to test your changes (and to write them with Claude Code if you like).
 - **Open an issue** with a short clip, screenshot or, best of all, a Lab recording folder when the agent gets confused. Real footage is the most valuable thing for tuning.

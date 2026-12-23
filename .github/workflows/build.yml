@@ -8,6 +8,8 @@ on:
     types: [published]
   pull_request:  # every PR into main is tested and built on both platforms (nothing is uploaded)
     branches: [main]
+  schedule:  # nothing is pinned, so check every Monday that the newest packages still work
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
