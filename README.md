@@ -52,7 +52,7 @@ viewer / game window ─(WGC)──┴► frame (≤1024 px)
                               ▼
                    controller.py (ViGEm) ─ DualShock 4 ─► PS Remote Play app ──► PS5/PS4
                               ▲               └─ Xbox 360 ──► PC game
-JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-level action
+JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-level action
                               ▲
                     ign_scraper: relevant guide excerpt
 ```
@@ -237,9 +237,9 @@ Claude is the default and the most tested brain. You can switch to another provi
 
 | Provider | Key | Models in the list (cheapest → strongest) | Notes |
 |---|---|---|---|
-| **Claude** (default) | `sk-ant-…` / `ANTHROPIC_API_KEY` | Haiku 5.5, Sonnet 5.5 (recommended), Opus 5.5, Fable 5.2 | Guide search and fetching blocked pages use Claude |
-| **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.2-astra, plus older 6.x/5.x | Can also search for guides |
-| **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
+| **Claude** (default) | `sk-ant-…` / `ANTHROPIC_API_KEY` | Haiku 5.5, Sonnet 5.6 (recommended), Opus 5.6, Fable 5.2, plus Sonnet 5.5 and Opus 5.5 | Guide search and fetching blocked pages use Claude |
+| **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.3-astra, plus older 6.x/5.x | Can also search for guides |
+| **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Helium, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
 | **Hetzner Inference** (EU, prices in €) | Inference Token from Hetzner Console / `HETZNER_INFERENCE_TOKEN` | GLM 5.3 Flash (only one with vision), GLM 5.3, Kolibri 1 | The text-only models can plan achievements but cannot drive |
 | **Local model: Ollama** | none | the vision models you pulled (**Refresh** lists them) | Runs on this computer: no fees, nothing leaves the PC. Ollama's native API with structured outputs, at `http://localhost:11434` |
 | **Local model: LM Studio** | none | the models loaded in LM Studio | Same, through LM Studio's server at `http://localhost:1234/v1` |
@@ -303,7 +303,7 @@ The same works from the command line, with the keys saved in the app:
 ## Tuning
 
 - **Minimap box** is given as frame fractions `x0, y0, x1, y1`. HSV ranges, the steering annulus and the player-arrow centre are in `MinimapConfig`. The compass strip is in `CompassConfig`. PD gains are in `SteeringController`.
-- **Model**: `claude-sonnet-5-5` at effort `low` is the default. Opus 5.5 reasons better but is slower and costs about 2×. Haiku 5.5 is the cheapest. The log shows each call's tokens, latency and estimated cost.
+- **Model**: `claude-sonnet-5-6` at effort `low` is the default. Opus 5.6 reasons better but is slower and costs about 2×. Haiku 5.5 is the cheapest. Opus 5.6 and Fable 5.2 need an Anthropic account that allows 30-day data retention (the normal setting). The log shows each call's tokens, latency and estimated cost.
 
 ## Caveats
 

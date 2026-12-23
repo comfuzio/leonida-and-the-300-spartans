@@ -35,7 +35,7 @@ from achievement_planner import PlanResult, plan_achievement, plan_from_guide, p
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
-from claude_brain import estimate_cost, system_rules
+from claude_brain import DEFAULT_MODEL, estimate_cost, system_rules
 from controller import BUTTONS
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
@@ -1261,7 +1261,7 @@ class MainWindow(QMainWindow):
                 client = self._claude_client()
                 if client is None:
                     continue
-                model = self._model_id() if self._prov() == "claude" else "claude-sonnet-5-5"
+                model = self._model_id() if self._prov() == "claude" else DEFAULT_MODEL
                 game = self._game().search_name
                 return (lambda q: find_guides(client, q, game=game, model=model, pricing=estimate_cost)), "Claude"
             import openai

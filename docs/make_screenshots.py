@@ -87,7 +87,7 @@ def main() -> int:
     import footage
     footage.FOOTAGE_DIR = tmp / "footage"
     from claude_brain import BrainResult, Decision
-    rec = footage.FootageRecorder({"provider": "claude", "model": "claude-sonnet-5-5", "effort": "low",
+    rec = footage.FootageRecorder({"provider": "claude", "model": "claude-sonnet-5-6", "effort": "low",
                                    "rules": "", "objective": "Letter Scraps"})
     base = dict(observation="Route continues right at the junction.", reasoning="Follow the GPS.",
                 action="follow_gps", button="none", hold_seconds=4, speed=0.7, stick_x=0, stick_y=0, zoom=0, target_x=0.5, target_y=0.5,
@@ -96,7 +96,7 @@ def main() -> int:
     for i in range(12):
         ok, buf = cv2.imencode(".jpg", real[i % len(real)] if real else demo_frame(phase=i * 3))
         rec.record(buf.tobytes(), "Collect Letter Scrap #3", "", f"tele {i}", [],
-                   BrainResult(Decision(**base), 1.2, 0.004, 2600, 220, "claude-sonnet-5-5"), "Letter Scrap #3")
+                   BrainResult(Decision(**base), 1.2, 0.004, 2600, 220, "claude-sonnet-5-6"), "Letter Scrap #3")
 
     from PySide6.QtCore import QSettings
     from PySide6.QtGui import QImage

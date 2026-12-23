@@ -69,21 +69,24 @@ class ProviderInfo:
 PROVIDERS: dict[str, ProviderInfo] = {p.key: p for p in (
     ProviderInfo(
         "claude", "Claude (Anthropic)", (
-            ModelInfo("claude-sonnet-5-5", "balanced · recommended", (2.00, 10.00, 0.10)),
+            ModelInfo("claude-sonnet-5-6", "balanced · recommended", (2.00, 10.00, 0.10)),
             ModelInfo("claude-haiku-5-5", "cheapest · fast", (0.10, 0.50, 0.01)),
-            ModelInfo("claude-opus-5-5", "smarter · ~2x Sonnet", (4.00, 20.00, 0.20)),
+            ModelInfo("claude-opus-5-6", "smarter · ~2x Sonnet", (4.00, 20.00, 0.20)),
             ModelInfo("claude-fable-5-2", "most capable · priciest", (8.00, 40.00, 0.20)),
-        ), "claude-sonnet-5-5", ("ANTHROPIC_API_KEY",), "https://platform.claude.com/settings/keys",
+            ModelInfo("claude-sonnet-5-5", "previous Sonnet", (2.00, 10.00, 0.10)),
+            ModelInfo("claude-opus-5-5", "previous Opus", (4.00, 20.00, 0.20)),
+        ), "claude-sonnet-5-6", ("ANTHROPIC_API_KEY",), "https://platform.claude.com/settings/keys",
         key_prefix="sk-ant-", can_search=True),
     ProviderInfo(
         "openai", "OpenAI (ChatGPT models)", (
             ModelInfo("gpt-6.2-sol", "balanced · recommended", (2.00, 10.00, 0.10)),
             ModelInfo("gpt-6-luna", "cheapest · fast", (0.10, 0.50, 0.01)),
             ModelInfo("gpt-6.1-terra", "cheap · good", (1.00, 5.00, 0.05)),
-            ModelInfo("gpt-6.2-astra", "flagship · priciest", (8.00, 40.00, 0.40)),
+            ModelInfo("gpt-6.3-astra", "flagship · priciest", (8.00, 40.00, 0.40)),
+            ModelInfo("gpt-6.2-astra", "previous flagship", (8.00, 40.00, 0.40)),
             ModelInfo("gpt-6.1-sol", "previous Sol", (2.00, 10.00, 0.10)),
             ModelInfo("gpt-6-sol", "previous Sol", (2.00, 10.00, 0.20)),
-            ModelInfo("gpt-6-astra", "previous flagship", (10.00, 50.00, 1.00)),
+            ModelInfo("gpt-6-astra", "older flagship", (10.00, 50.00, 1.00)),
             ModelInfo("gpt-5.6-luna", "older · cheap", (0.20, 1.20, 0.02)),
             ModelInfo("gpt-5.6-terra", "older", (2.00, 12.00, 0.20)),
             ModelInfo("gpt-5.6-sol", "older", (5.00, 30.00, 0.50)),
@@ -97,11 +100,12 @@ PROVIDERS: dict[str, ProviderInfo] = {p.key: p for p in (
         "gemini", "Google Gemini", (
             ModelInfo("gemini-3.5-flash-lite", "cheap · recommended", (0.30, 2.50, 0.03)),
             ModelInfo("gemini-2.5-flash-lite", "cheapest · older projects only", (0.10, 0.40, 0.01)),
-            ModelInfo("gemini-3.1-flash-lite", "cheap", (0.25, 1.50, 0.025)),
+            ModelInfo("gemini-3.1-flash-lite", "cheap", (0.25, 1.50, 0.025), note="may shut down from 2027-05-07"),
             ModelInfo("gemini-3.8-flash", "fast · balanced", (0.75, 3.75, 0.075),
                       note="price doubles on 2027-01-01", price_from=("2027-01-01", (1.50, 7.50, 0.15))),
             ModelInfo("gemini-3.6-flash", "fast", (0.75, 3.75, 0.075),
                       note="price doubles on 2027-01-01", price_from=("2027-01-01", (1.50, 7.50, 0.15))),
+            ModelInfo("gemini-helium", "newest · fast", (1.50, 7.50, 0.075)),
             ModelInfo("gemini-4-hydrogen", "Gemini 4 · fast", (1.50, 7.50, 0.075)),
             ModelInfo("gemini-4-neon", "Gemini 4", (3.00, 15.00, 0.15)),
             ModelInfo("gemini-4-carbon", "Gemini 4 flagship · priciest", (4.00, 20.00, 0.20)),
@@ -481,21 +485,19 @@ class ClaudeProviderBrain(ClaudeBrain):
 
     def structured(self, system: str, text: str, schema: type[BaseModel], effort: str = "medium") -> StructuredResult:
         import anthropic
-        from claude_brain import estimate_cost
+        from claude_brain import estimate_cost, json_format, parse_answer
         try:
-            resp = self.client.messages.parse(model=self.model, max_tokens=16000, system=system,
-                                              messages=[{"role": "user", "content": text}],
-                                              output_format=schema, output_config={"effort": effort})
+            resp = self.client.messages.create(
+                model=self.model, max_tokens=16000, system=system, messages=[{"role": "user", "content": text}],
+                output_config={"effort": effort, "format": json_format(schema)})
         except anthropic.APIError as exc:
             return StructuredResult(None, error=f"Claude API error: {exc}")
         cost = estimate_cost(resp.model or self.model, resp.usage)
         with self._lock:
             self.usage.calls += 1
             self.usage.cost_usd += cost
-        if resp.stop_reason == "refusal":
-            return StructuredResult(None, cost, self.model, "The model declined")
-        obj = resp.parsed_output
-        return StructuredResult(obj, cost, self.model, None if obj is not None else "No parsable output")
+        obj, error = parse_answer(resp, schema)
+        return StructuredResult(obj, cost, self.model, error)
 
 
 # ------------------------------------------------------------------ factory
