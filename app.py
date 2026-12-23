@@ -2394,7 +2394,7 @@ class MainWindow(QMainWindow):
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
                           source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
-                          autodrive_available=game.has_autodrive)
+                          autodrive_available=game.has_autodrive, game=game.search_name)
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:
@@ -2637,6 +2637,14 @@ def self_test() -> dict[str, str]:
         reader.shutdown()
         return f"SDL2 loaded, {n} controller(s)"
     check("SDL2 (co-pilot)", sdl)
+
+    def place_list() -> str:
+        from places import load
+        n = len(load())
+        if not n:
+            raise RuntimeError("assets/gta_vi_places.json is missing or damaged")
+        return f"{n} places"
+    check("GTA VI place list", place_list)
     if sys.platform == "win32":
         def vigem() -> str:
             # The build must bundle and load ViGEmClient.dll; whether the ViGEmBus driver is installed

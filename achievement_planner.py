@@ -20,6 +20,7 @@ from guide_finder import GuideHit, SearchResult, fetch_many
 from ign_scraper import Guide, relevant_excerpt
 from leonida_guides import GuideTarget, Match, select_targets
 from missions import MissionQueue, Target
+from places import CREDIT, destination, place_notes
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +108,8 @@ def plan_achievement(llm, request: str, searcher: Searcher | None = None, game: 
             for e in errors:
                 say(f"  could not read {e}")
             guides = fetched + [g for g in guides if all(g.url != f.url for f in fetched)]
-    if not guides:
+    known = place_notes(request, game)
+    if not guides and not known:
         out.error = ("No readable guide found. Paste a guide URL and press Fetch, then Plan it again"
                      if searcher is not None else
                      "This AI provider cannot search the web: paste a guide URL, press Fetch, then Plan it")
@@ -116,6 +118,9 @@ def plan_achievement(llm, request: str, searcher: Searcher | None = None, game: 
 
     excerpts = "\n\n".join(f"<guide site=\"{g.source}\" url=\"{g.url}\">\n{relevant_excerpt(g, request, 9000)}\n"
                            f"</guide>" for g in guides)
+    if known:
+        excerpts += f"\n\n<guide site=\"built-in place list\" url=\"\">\n{known}\n</guide>"
+        say("Added matching places from the built-in place list")
     say(f"Planning with {llm.model} from {len(guides)} guide(s)…")
     res = llm.structured(_SYSTEM, f"GAME: {game}\nREQUEST: {request}\n\n{excerpts}", AchievementPlan, effort)
     out.cost_usd += res.cost
@@ -163,7 +168,23 @@ def plan_without_ai(request: str, guides: list[Guide], games: tuple[str, ...],
             if targets:
                 return plan_from_guide(g, targets)
     match = finder(request) if finder is not None else None
-    return plan_from_guide(match.guide, match.targets) if match is not None else None
+    if match is not None:
+        return plan_from_guide(match.guide, match.targets)
+    return plan_from_places(request, games)
+
+
+def plan_from_places(request: str, games: tuple[str, ...]) -> PlanResult | None:
+    """'Go to the nearest gym': one target from the built-in place list, without a guide or an AI call."""
+    game = next((g for g in games if destination(request, g)), None)
+    if game is None:
+        return None
+    place = destination(request, game)[0]
+    where = place_notes(request, game)
+    target = Target(objective=f"{request.strip()} (set a waypoint on the road next to it, then travel there)",
+                    name=request.strip(), kind="other", location_hint=place.label)
+    plan = AchievementPlan(achievement=request.strip(), autopilot_suitable=True, caveats="", steps=[],
+                           summary=f"from the built-in place list, no AI call.\n{where}\n  Source: {CREDIT}")
+    return PlanResult(plan, MissionQueue([target], title=request.strip()))
 
 
 def queue_from_plan(plan: AchievementPlan, guides: list[Guide]) -> MissionQueue:

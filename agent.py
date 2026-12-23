@@ -23,6 +23,7 @@ from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
+from places import place_notes
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MinimapConfig, SteeringController,
@@ -52,6 +53,7 @@ class AgentConfig:
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
     compass: CompassConfig = field(default_factory=CompassConfig)
+    game: str = ""  # guide name of the game ("GTA VI"): which place list fits
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
 
 
@@ -119,7 +121,7 @@ class Agent:
         self._approach_track: TrackResult | None = None
         self._approach_ctl = ApproachController()
         self._foot_event: str | None = None  # ask the planner now (target reached / lost)
-        self.guide_excerpt = relevant_excerpt(guide, cfg.objective)
+        self.guide_excerpt = self._reference(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
         self.compass = CompassTracker(cfg.compass)
         self.steer = SteeringController()
@@ -152,6 +154,10 @@ class Agent:
         self._autodrive_sent_t = 0.0
         self._autodrive_engaged = False  # minimap vanished after the sequence = game is driving
         self._autodrive_failed = False
+
+    def _reference(self, guide: Guide | None, objective: str) -> str:
+        """What the AI gets to read for an objective: the guide's part about it, and the places it names."""
+        return "\n\n".join(t for t in (relevant_excerpt(guide, objective), place_notes(objective, self.cfg.game)) if t)
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -420,7 +426,7 @@ class Agent:
             if t.guide is None:
                 self.cb.log(f"No guide for '{t.name}' - working from the screen and the objective.")
             if t is self.target:
-                self.guide_excerpt = relevant_excerpt(t.guide or self.guide, objective)
+                self.guide_excerpt = self._reference(t.guide or self.guide, objective)
                 if t.guide is not None:
                     self.cb.log(f"Guide loaded for '{t.name}': {t.guide.title}")
                     if self.recorder is not None:
@@ -456,7 +462,7 @@ class Agent:
         if target is None:
             return False
         self.cfg.objective = target.objective
-        self.guide_excerpt = relevant_excerpt(target.guide or self.guide, target.objective)
+        self.guide_excerpt = self._reference(target.guide or self.guide, target.objective)
         if target.guide is not None and self.recorder is not None:
             self.recorder.add_guide(target.guide.title, target.guide.url)
         self.history.clear()

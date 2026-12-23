@@ -38,7 +38,8 @@ class AboutDialog(QDialog):
 
         info = QLabel(f"Source code: {_link(REPO_URL, 'GitHub repository')}  ·  {LICENSE} License<br>"
                       "Independent fan project, not affiliated with Rockstar Games, Take-Two, Sony, "
-                      "Microsoft or the AI providers.")
+                      "Microsoft or the AI providers.<br>"
+                      f"GTA VI place data: {_link('https://map.gtadb.org', 'gtadb.org')} and contributors, CC BY 4.0.")
         info.setObjectName("hint")
         info.setWordWrap(True)
         info.setOpenExternalLinks(True)

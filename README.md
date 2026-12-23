@@ -72,6 +72,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
 | `leonida_guides.py` | Reads and checks E-Arena's Leonida guides (JSON target lists), finds them in the site's index, and picks the targets a request covers. No AI calls |
+| `places.py` | GTA VI places by name, kind and area, from a built-in list (no guide search, no AI call); `tools/update_places.py` refreshes it |
 | `guide_sources.py` | The guide sites Leonida reads (E-Arena, IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
 | `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
 | `achievement_planner.py` | "Get me this achievement": finds guides, reads them, returns an ordered step list for the queue |
@@ -261,6 +262,7 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 ## Achievements, the queue and reports (Mission tab)
 
 - **Get me this achievement**: type a trophy name or a goal ("all Letter Scraps") and press **Plan it**. Leonida searches the guide sites, reads the best two or three guides, and fills the **Queue** with one step per item, in travel order, with location hints. Missable warnings and parts that need you to play are shown in the log. Planning costs one search call plus one planning call (a few cents with Sonnet).
+- **Places need no guide (GTA VI)**: Leonida knows about 3,300 places: gyms, gas stations, gun shops, barbers, banks, hotels, areas and more. Type `go to the nearest gym`, `gas station in Waning Sands` or a place's name in **Plan it** or as the Objective. **Plan it** then makes the target without a search or an AI call, and the AI gets the matching places with every objective that mentions one. Collectibles and missions are not in the list; they still come from guides. The data is made by volunteers and some places are missing.
 - **Find guides** searches the same sites for the current Objective and loads the best matches. **Fetch** still takes any URL you paste.
 - **Leonida guides from [E-Arena](https://e-arena.eu/leonida)** are target lists written for this app, so they become the queue directly: in the guide's order, with locations and completion signals, and without an AI call or an API key.
   - **Fetch** with a guide's page address, or the same address plus `/leonida.json`, queues the whole guide. Any site that serves the format works.
@@ -355,6 +357,8 @@ Leonida and the 300 Spartans is made by **comfuzio**: [comfuzio.eu](https://comf
 If Leonida saves you some grinding and you want to keep the project running, you can donate through **PayPal to comfuzio@gmail.com**. Thank you!
 
 ## License and disclaimer
+
+Place data (`assets/gta_vi_places.json`): "GTA VI Landmarks Data" by gtadb.org and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://map.gtadb.org. Leonida ships a shortened copy: names, areas, rounded positions and kinds of place.
 
 Released under the [MIT License](LICENSE). Copyright © 2026 comfuzio.
 
