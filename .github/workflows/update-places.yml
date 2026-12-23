@@ -1,0 +1,64 @@
+# Once a week, looks for newer GTA VI place data in the gtadb.org repository on GitHub and opens a pull
+# request when Leonida's list would change. It never merges anything. Needs the repository setting
+# Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+name: Update GTA VI places
+
+on:
+  schedule:
+    - cron: "47 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write  # push the update branch
+  pull-requests: write
+  actions: write  # start the build checks on it
+
+concurrency: update-places
+
+env:
+  BRANCH: automation/gta-vi-places  # belongs to this job: it is overwritten by the next update
+  DATA: assets/gta_vi_places.json
+
+jobs:
+  update:
+    if: github.event_name != 'schedule' || github.repository == 'comfuzio/leonida-and-the-300-spartans'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Get the newest places
+        run: python tools/update_places.py --report "$RUNNER_TEMP/report.md"
+
+      - name: Open or refresh the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- "$DATA"; then
+            echo "No new places." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          open=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ] && git fetch -q --depth 1 origin "$BRANCH" && git diff --quiet FETCH_HEAD -- "$DATA"; then
+            echo "Pull request $open already has this data."; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -q -C "$BRANCH"
+          git commit -q -m "Update GTA VI places from gtadb.org" -- "$DATA"
+          git push -q --force origin "$BRANCH"
+          if [ -n "$open" ]; then
+            gh pr edit "$open" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "Update GTA VI places from gtadb.org" \
+              --body-file "$RUNNER_TEMP/report.md" || {
+              echo "::error::The branch $BRANCH is pushed, but the pull request could not be opened. Turn on Settings > Actions > General > Allow GitHub Actions to create and approve pull requests."
+              exit 1; }
+          fi
+          # A pull request opened by a workflow does not start the usual checks by itself.
+          gh workflow run build.yml --ref "$BRANCH"

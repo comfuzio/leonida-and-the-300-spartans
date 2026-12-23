@@ -4,7 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
-- **GTA VI places without a guide.** Leonida now has a built-in list of about 3,300 places (shops, services, buildings and areas). "Go to the nearest gym" or a place's name works in **Plan it** without a guide search or an AI call, and the AI gets the matching places with every objective that mentions one. Data: gtadb.org and contributors, CC BY 4.0. Collectibles and missions still come from guides.
+- **GTA VI places without a guide.** Leonida now has a built-in list of about 3,300 places (shops, services, buildings and areas). "Go to the nearest gym" or a place's name works in **Plan it** without a guide search or an AI call, and the AI gets the matching places with every objective that mentions one. Data: gtadb.org and contributors, CC BY 4.0. Collectibles and missions still come from guides. A weekly GitHub job looks for newer place data and opens a pull request when there is some.
 - **Leonida guides from E-Arena.** [E-Arena](https://e-arena.eu/leonida) publishes ordered target lists written for this app. They fill the queue directly, with locations, completion signals and characters, and without an AI call.
   - **Fetch** takes the guide's page address or its `/leonida.json` address, on any site that serves the format.
   - **Find guides** and **Plan it** check E-Arena for the selected game first, for free, and only then search the web. "GTA VI", "GTA 6" and "Grand Theft Auto VI" count as the same game.

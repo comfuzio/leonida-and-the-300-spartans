@@ -7,7 +7,7 @@ import pytest
 import places
 from achievement_planner import plan_achievement, plan_without_ai
 from places import Place, destination, find, place_notes
-from tools.update_places import convert
+from tools.update_places import convert, problem, report
 
 GAMES = ("Grand Theft Auto VI", "GTA VI")
 SMALL = (
@@ -108,3 +108,17 @@ def test_convert_drops_unnamed_removed_and_unplaced():
                   {"labels": [{"name": "Hamlet", "point": [0, 0], "kind": "municipality"},
                               {"name": "Atlantic Ocean", "point": [9, 9], "kind": "ocean"}]})
     assert got == [["Hamlet", "", 0, 0, [], 1, 0], ["Cut Above", "Hamlet", 1, 3, ["hair"], 0, 1]]
+
+
+def test_a_broken_download_does_not_replace_the_list():
+    old = [[f"Place {i}", "", 0, 0, [], 0, 0] for i in range(3000)]
+    assert problem(old[:500], []) and problem(old[:2000], old)
+    assert problem(old[:2900], old) == "" and problem(old, []) == ""
+
+
+def test_report_names_what_changed_and_stays_inside_its_code_block():
+    old = [["Old Gym", "Hamlet", 0, 0, [], 0, 0], ["Same", "", 0, 0, [], 0, 0]]
+    new = [["New ```\n@someone", "Hamlet", 0, 0, [], 0, 0], ["Same", "", 5, 5, [], 0, 0]]
+    text = report(new, old)
+    assert "1 names added, 1 removed" in text and "Old Gym, Hamlet" in text and "Same" not in text
+    assert text.count("```") == 4 and "New ''' @someone, Hamlet" in text
