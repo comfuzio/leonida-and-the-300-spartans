@@ -22,6 +22,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
 - Fixed: a parked vehicle with the route behind it never set off, because Leonida held the brake for as long as the turn was sharp.
 - Fixed: in dark scenes, Leonida could mistake the night for a black border when it started watching a full-screen window, and cut the minimap out of the picture.
+- New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
 - VIIPER now has a winget package: install or update it with `winget install Alia5.VIIPER`. The app's hint and the README say so; VIIPER's own installer still works.
 
 ## 0.6.2-beta.7 - 2026-12-11 (test build)
