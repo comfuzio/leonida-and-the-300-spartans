@@ -51,7 +51,7 @@ def test_gta_vi_ai_knows_how_to_get_around_without_stealing_cars():
 
 def test_gta_vi_ai_knows_its_way_around_the_house():
     ctx = GAME_PROFILES["gta_vi"].ai_context()
-    for word in ("Your Bedroom", "own side of the bed", "Dress", "Call my vehicle", "overeating", "time to recover"):
+    for word in ("Your Bedroom", "own side of the bed", "Dress", "Call my vehicle", "overeating", "marked zone", "time to recover"):
         assert word in ctx
 
 

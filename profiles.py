@@ -183,7 +183,10 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "walk around to the other. Y to lie down, X for sleep, DPAD_UP changes when to wake up (choose "
             "morning, for daylight), A to sleep. The character wakes up in underwear: go to the wardrobe and "
             "press X (Dress) to put the last clothes back on. Y opens the full wardrobe; hold B to leave it.\n"
-            "- Gym: Y at the equipment (for the bench press A confirms the weight), then reps until the counter is full. A lock "
+            "- Gym: Y at the equipment (for the bench press A confirms the weight), then reps until the counter is full. "
+            "If the exercise shows a meter with a marked zone instead, tap A (cross) to bring it into the zone. With the "
+            "game's assist setting one tap is enough, and another every few seconds when it drifts, until 100%; without "
+            "it, keep tapping A to stay inside the zone. A lock "
             "and 'You need time to recover' mean that exercise is over for now.\n"
             "- Leaving: at the control panel left of the Sky Garage doors hold A (Call my vehicle), choose a car, press "
             "A: you sit in it at street level at once. Y only calls the lift."),
