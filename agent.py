@@ -41,6 +41,7 @@ class AgentConfig:
     objective: str = ""
     window_titles: tuple[str, ...] = ()
     source: str = "window"  # "window" or "card:<device name>"
+    game_window: bool = False  # the window is a PC game itself, not a viewer of a console
     open_map_button: str = "BACK"
     autodrive_combo: tuple[tuple[str, float], ...] = (("DPAD_DOWN", 1.2), ("START", 0.15), ("B", 1.2))
     combo_gap_s: float = 0.6  # pause between buttons of a sequence
@@ -218,10 +219,12 @@ class Agent:
         fps_t, fps_n, fps = time.monotonic(), 0, 0.0
         window_missing_logged = False
         logged_window = None
+        in_background = False
         try:
             cap, self._capture = self._capture, None
             if cap is None:
-                cap = make_capture(self.cfg.source, self.cfg.window_titles, crop=self.cfg.video_crop)
+                cap = make_capture(self.cfg.source, self.cfg.window_titles, crop=self.cfg.video_crop,
+                                   game=self.cfg.game_window)
             self.cb.log("Reflex loop started.")
             while not self._stop.is_set():
                 t0 = time.monotonic()
@@ -247,6 +250,12 @@ class Agent:
                 reading = self.gps.analyze(frame)
                 compass = self.compass.analyze(frame)
                 self._collect_planner()
+                # A PC game in the background may ignore the pad: do not steer blindly or pay for plans.
+                behind = self.cfg.game_window and not self.pad.dry_run and not getattr(cap, "in_front", True)
+                if behind != in_background:
+                    in_background = behind
+                    self.cb.log(f"'{cap.source_name}' is not in front: controls released, no AI calls. "
+                                "Click the game to go on." if behind else "The game is in front again.")
 
                 if self.copilot is not None and self.copilot.player_has_control:
                     # The player is driving through the co-pilot (it writes the pad); the AI only watches.
@@ -265,6 +274,14 @@ class Agent:
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
+                elif behind:
+                    self.pad.release_all()
+                    self._macro, self._macro_held, self._pending = [], None, None
+                    self.action, self._action_until, self.autodriving = "wait", 0.0, False
+                    self.steer.reset()
+                    self.look.reset()
+                    self._warm_up_stuck()
+                    label = "GAME NOT IN FRONT"
                 else:
                     if self._player_drove:  # control just came back: look again before acting
                         self._player_drove = False

@@ -133,6 +133,39 @@ def focus_window(wid: int) -> bool:
         return False
 
 
+def window_process(wid: int) -> tuple[int, str]:
+    """(process id, program name, lower case) of a window; (0, "") if it does not say."""
+    from Xlib import X
+    with _lock:
+        try:
+            p = _d().create_resource_object("window", wid).get_full_property(
+                _atom("_NET_WM_PID"), X.AnyPropertyType)
+            pid = int(p.value[0])
+        except Exception:
+            return 0, ""
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as f:
+            return pid, f.read().strip().lower().removesuffix(".exe")
+    except OSError:
+        return pid, ""
+
+
+def foreground_window() -> int | None:
+    """The active window (None: the window manager does not say)."""
+    from Xlib import X
+    with _lock:
+        try:
+            p = _d().screen().root.get_full_property(_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
+            return int(p.value[0]) or None
+        except Exception:
+            return None
+
+
+def client_crop(wid: int) -> tuple[float, float, float, float] | None:
+    """X11 captures copy the client area already."""
+    return None
+
+
 def window_alive(wid: int) -> bool:
     with _lock:
         try:

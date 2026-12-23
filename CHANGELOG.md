@@ -4,6 +4,10 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **PC games: the right window, the whole picture, and no blind driving.**
+  - The game is told apart from browser tabs, chats and folders with its name in the title. Before, a "GTA VI" video could be captured instead of the game.
+  - The whole game picture is used at any shape. Before, a 16:10 game lost 5% at the top and bottom, and a window's title bar could stay in the picture.
+  - While the game is not in front, the controls are released and the AI is not called.
 - **GTA VI places without a guide.** Leonida now has a built-in list of about 3,300 places (shops, services, buildings and areas). "Go to the nearest gym" or a place's name works in **Plan it** without a guide search or an AI call, and the AI gets the matching places with every objective that mentions one. Data: gtadb.org and contributors, CC BY 4.0. Collectibles and missions still come from guides. A weekly GitHub job looks for newer place data and opens a pull request when there is some.
 - **Leonida guides from E-Arena.** [E-Arena](https://e-arena.eu/leonida) publishes ordered target lists written for this app. They fill the queue directly, with locations, completion signals and characters, and without an AI call.
   - **Fetch** takes the guide's page address or its `/leonida.json` address, on any site that serves the format.
