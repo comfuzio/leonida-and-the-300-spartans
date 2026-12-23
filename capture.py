@@ -7,6 +7,7 @@ Platform specifics live in ``capture_win`` (Win32, Windows Graphics Capture) and
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from collections.abc import Iterable
@@ -53,6 +54,38 @@ def find_window(title_substrings: Iterable[str]) -> WindowInfo | None:
     return None
 
 
+# Programs whose window titles often name a game without being it: a video, a guide, a chat, a folder.
+NOT_GAMES = frozenset({
+    "chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "arc", "zen", "librewolf",
+    "chromium", "google-chrome", "claude", "chatgpt", "discord", "slack", "telegram", "whatsapp",
+    "teams", "ms-teams", "outlook", "olk", "thunderbird", "steam", "steamwebhelper", "epicgameslauncher",
+    "explorer", "notepad", "code", "obs64", "obs", "vlc", "windowsterminal", "powershell", "pwsh", "cmd"})
+
+
+def find_game_window(titles: Iterable[str]) -> WindowInfo | None:
+    """The window of a game running on this PC. "GTA VI" is also in the title of videos, chats and
+    folders, so those programs and Leonida itself only count when their whole title was asked for.
+    An exact title beats one that starts with the text, which beats one that merely contains it."""
+    wins = [(w, w.title.strip().lower()) for w in list_windows()]
+    best: tuple[int, int] | None = None
+    found = None
+    for order, sub in enumerate(t.strip().lower() for t in titles):
+        if not sub:
+            continue
+        for w, title in wins:
+            if sub not in title:
+                continue
+            rank = (0 if title == sub else 1 if title.startswith(sub) else 2, order)
+            if best is not None and rank >= best:
+                continue
+            if rank[0] > 0:
+                pid, program = _plat.window_process(w.hwnd)
+                if pid == os.getpid() or program in NOT_GAMES:
+                    continue
+            best, found = rank, w
+    return found
+
+
 client_rect_on_screen = _plat.client_rect_on_screen
 
 # Apps that read the virtual controller and send it to the console. The capture viewer (Elgato) only
@@ -60,11 +93,11 @@ client_rect_on_screen = _plat.client_rect_on_screen
 INPUT_CLIENT_TITLES = ("Asobi", "PS Remote Play", "chiaki-ng", "Chiaki", "Steam Link")
 
 
-def focus_window(title_substrings: Iterable[str]) -> str | None:
+def focus_window(title_substrings: Iterable[str], game: bool = False) -> str | None:
     """Bring the first matching window to the front; returns its title, or None if none was found or
     the system refused. Remote Play clients and Steam Input often ignore a controller while their
-    window is in the background."""
-    w = find_window(title_substrings)
+    window is in the background. ``game``: look for a PC game (find_game_window)."""
+    w = (find_game_window if game else find_window)(title_substrings)
     if w is None:
         return None
     try:
@@ -148,15 +181,17 @@ class WindowCapture:
     """
 
     def __init__(self, title_substrings: Iterable[str], max_width: int = MAX_WIDTH,
-                 crop: Rect | None = None, auto_crop: bool = True) -> None:
+                 crop: Rect | None = None, auto_crop: bool = True, game: bool = False) -> None:
         """``crop``: fixed video area (fractions of the window). With ``auto_crop`` and no
-        fixed crop, the video area is detected from the first frame."""
+        fixed crop, the video area is detected from the first frame. ``game``: the window is a PC
+        game, so the picture is its whole client area, whatever its shape (16:10, ultrawide)."""
+        self.game = game
         self.title_substrings = tuple(title_substrings)
         self.max_width = max_width
         self.window: WindowInfo | None = None
         self.backend = "none"
         self.fixed_crop = crop
-        self.auto_crop = auto_crop and crop is None
+        self.auto_crop = auto_crop and crop is None and not game
         self.crop: Rect | None = crop
         self.crop_detected = crop is not None
         self._detect_failures = 0
@@ -169,7 +204,7 @@ class WindowCapture:
 
     def _open(self) -> bool:
         self.close()
-        self.window = find_window(self.title_substrings)
+        self.window = (find_game_window if self.game else find_window)(self.title_substrings)
         if self.window is None:
             return False
         self.crop = self.fixed_crop  # re-detect after the window changed
@@ -178,16 +213,30 @@ class WindowCapture:
         try:
             self._wgc = _plat.open_stream(self.window.hwnd, self.max_width, crop_frac, resize_max_width)
             if self._wgc is not None:
+                self._fit_client()
                 self._wgc.crop = self.crop
                 self.backend = self._wgc.name
         except Exception as exc:
             self._wgc = None
             log.warning("Window stream failed (%s); using screen copy", exc)
         if self._wgc is None:
+            if self.game and self.fixed_crop is None:
+                self.crop = (0.0, 0.0, 1.0, 1.0)  # screen copies hold the client area only
             self._sct = mss.MSS()
             self.backend = "screen copy (keep the window uncovered)"
         log.info("Capturing window %r via %s", self.window.title, self.backend)
         return True
+
+    def _fit_client(self) -> None:
+        """PC game: leave out the title bar and border, also after the window was resized."""
+        if self.game and self.fixed_crop is None:
+            self.crop = _plat.client_crop(self.window.hwnd) or (0.0, 0.0, 1.0, 1.0)
+
+    @property
+    def in_front(self) -> bool:
+        """False when another window has the focus, so a PC game may ignore the controller."""
+        front = _plat.foreground_window()
+        return self.window is None or front is None or front == self.window.hwnd
 
     def grab(self) -> np.ndarray | None:
         """Latest BGR frame resized to ``max_width``; None if the window is gone/minimised."""
@@ -198,6 +247,9 @@ class WindowCapture:
         if _plat.window_minimised(self.window.hwnd):
             return None
         if self._wgc is not None:
+            if self.game:
+                self._fit_client()
+                self._wgc.crop = self.crop
             frame = self._wgc.latest()
             if frame is not None and self.auto_crop and self._wgc.crop is None:
                 self._apply_detected(frame)
@@ -337,8 +389,9 @@ class CardCapture:
 CARD_PREFIX = "card:"
 
 
-def make_capture(source: str, window_titles: Iterable[str], crop: Rect | None = None):
-    """source = 'window' (viewer / game window) or 'card:<device name>'."""
+def make_capture(source: str, window_titles: Iterable[str], crop: Rect | None = None, game: bool = False):
+    """source = 'window' (viewer / game window) or 'card:<device name>'. ``game``: the window is a PC
+    game itself, not a viewer."""
     if source.startswith(CARD_PREFIX):
         return CardCapture(source[len(CARD_PREFIX):])
-    return WindowCapture(window_titles, crop=crop)
+    return WindowCapture(window_titles, crop=crop, game=game)

@@ -2159,7 +2159,8 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self._log(str(exc))
             return
-        self._preview_cap = make_capture(self._source(), self._titles(), crop=crop)
+        self._preview_cap = make_capture(self._source(), self._titles(), crop=crop,
+                                         game=self._profile().captures_game_window)
         self._preview_logged = None
         self._preview_timer.start(50)
 
@@ -2192,7 +2193,8 @@ class MainWindow(QMainWindow):
         if cap.crop is not None and self._preview_logged != (cap.source_name, cap.crop):
             self._preview_logged = (cap.source_name, cap.crop)
             area = ", ".join(f"{v:.3f}" for v in cap.crop)
-            how = "detected" if cap.crop_detected else "not detected - using full window"
+            how = ("detected" if cap.crop_detected else "whole game window" if getattr(cap, "game", False)
+               else "not detected - using full window")
             self.capture_pill.set(cap.source_name, "ok")
             self._log(f"Preview: '{cap.source_name}' via {cap.backend}; video area {area} ({how})")
         self._last_raw_frame = frame
@@ -2254,8 +2256,8 @@ class MainWindow(QMainWindow):
     def _focus_input_window(self) -> int:
         """Bring the window that reads the controller to the front (the Remote Play client, or the PC
         game itself) and return how many ms to wait before sending input."""
-        titles = self._titles() if self._profile().captures_game_window else capture.INPUT_CLIENT_TITLES
-        title = capture.focus_window(titles)
+        pc = self._profile().captures_game_window
+        title = capture.focus_window(self._titles() if pc else capture.INPUT_CLIENT_TITLES, game=pc)
         if title:
             self._log(f"Brought '{title}' to the front so it receives the controller.")
             return 600
@@ -2392,7 +2394,8 @@ class MainWindow(QMainWindow):
         hud = self._hud(game)
         minimap_cfg, compass_cfg = game.vision(roi, hud)
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
-                          source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
+                          source=self._source(), game_window=prof.captures_game_window,
+                          open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
                           autodrive_available=game.has_autodrive, game=game.search_name)
         bcfg = self._behaviour()
