@@ -44,6 +44,7 @@ def look_stick(v: float) -> float:
 AIMED = {"map_cursor", "look", "interact", "open_map", "reps"}  # judged by their result on the next picture
 LONG_PRESS = 1.2  # an interact of at least this many seconds holds the button instead of tapping it
 # One gym repetition: triggers down, then up. Faster ones stop counting once the character gets tired.
+# Letting go at once is fine with GTA VI's assist setting; without it the weight must be lowered gradually.
 REP_DOWN, REP_UP = 1.8, 1.4
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
