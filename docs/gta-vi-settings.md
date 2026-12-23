@@ -1,6 +1,6 @@
 # GTA VI settings (PS5)
 
-Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23 December 2026. Nothing was changed while reading.
+Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23 December 2026. Three settings were changed afterwards to help Leonida: Vehicle Prompt, Street Names and Idle Camera.
 
 | Tab | Entries | What they are |
 |---|---|---|
@@ -16,7 +16,7 @@ Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23
 
 **How to read the tables**
 
-- **Value** is what the test PS5 uses. **\*** means it is not the game's default (the game lights up "Restore Default" for these; there are 17).
+- **Value** is what the test PS5 uses. **\*** means it is not the game's default (the game lights up "Restore Default" for these; there are 20).
 - **2 / 3** means the second of three options. The game shows only the name of the chosen option, so the other names are listed only where the game's own text gives them.
 - For sliders, only the current number is shown, not the maximum.
 
@@ -31,8 +31,8 @@ Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23
 | Compass | UI | On \* | Leonida reads the destination pin from it. |
 | GPS Route | UI | On | Must stay on: this is the line Leonida follows. |
 | In-World Prompts, Bottom Right Prompts, Help Text, Objective | UI | On | The AI reads these to know what it can do. |
-| Vehicle Prompt | UI | Off | Turning it on would show the AI which vehicles can be entered. |
-| Street Names | UI | Off | Turning it on would tell the AI which street it is on. |
+| Vehicle Prompt | UI | On \* | Shows the AI which vehicles can be entered. |
+| Street Names | UI | On \* | Tells the AI which street it is on. |
 | GPS Turn Indicators | UI | Highways \* | Shows the next turn; another option may show it on every road. |
 | Touch Pad Button | Controller | Map | Must stay on Map: Leonida opens the map with it. |
 | Look, Movement | Controller | Default | Must stay on Default: inverted sticks would make Leonida steer the wrong way. |
@@ -45,7 +45,7 @@ Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23
 | Movement Speed | Gameplay | Walk | How fast a fully pushed stick moves the character. Leonida's walking is timed for Walk. |
 | Hold Assist, Interact, Directional Button Actions | Gameplay | Off / Hold / Hold | Can replace or shorten long presses. Leonida expects the current values. |
 | Follow speeds and delay (Driver) | Camera | 10 / 10 / 0 | Keeps the camera, and so the minimap, behind the vehicle. |
-| Idle Camera | Camera | On | Switches to cinematic views when nothing is pressed for a while. Turning it off would keep the normal view while the AI thinks. |
+| Idle Camera | Camera | Off \* | When on, the game switches to cinematic views after a while without input. Off keeps the normal view while the AI thinks. |
 
 ## Control Scheme
 
@@ -194,7 +194,7 @@ Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23
 | 40 | Phone Notifications | On | Calls, texts and app notifications. |
 | 41 | Area Discovery | On | Large area name the first time you find it. |
 | 42 | Area Names | On | Area name when you enter an area. |
-| 43 | Street Names | Off | Street name when you enter another street. |
+| 43 | Street Names | On \* | Street name when you enter another street. |
 | 44 | Progress Notifications | On | Updates from the Progress menu: collectibles, challenges, new places and tasks. |
 | 45 | Weapons | On \* | Notification for a newly discovered weapon. |
 | 46 | Vehicles | On \* | Notification for a newly discovered vehicle. |
@@ -211,7 +211,7 @@ Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23
 | 57 | Vehicle Name & Status | On | Name, fuel and condition when you enter a vehicle. D-pad down brings it back. |
 | 58 | In-World Prompts | On | Button prompts on things you can use. |
 | 59 | Prompt Visibility | 7 | How visible prompts are when your character is in front of them. |
-| 60 | Vehicle Prompt | Off, 1 / 3 | Prompt on vehicles you can enter. Off: never. |
+| 60 | Vehicle Prompt | On, 3 / 3 \* | Prompt on vehicles you can enter. Off (default): never. Dynamic: after a delay. On: always when you come close. |
 | 61 | Mini Game UI | On | Instructions for hotwiring, lockpicking and cloning keys. |
 | 62 | Bottom Right Prompts | On | More button prompts, mostly for interactions and menus. |
 | 63 | Prompt Pinning | On | Keeps some prompts at the screen edge when the object is out of view. |
@@ -252,7 +252,7 @@ Every entry in the game's **Settings** menu, read from the screen on a PS5 on 23
 | 21 | Horizontal Follow Speed (underwater) | 2 | Sideways follow speed underwater. |
 | 22 | Cinematic Kill Shot Frequency | 3 | How often some kills show in slow motion. |
 | 23 | Cinematic Vehicle Crash Frequency | 3 | How often some crashes show in slow motion. |
-| 24 | Idle Camera | On | Cinematic views after a while without input. |
+| 24 | Idle Camera | Off \* | Cinematic views after a while without input. |
 
 ## Audio
 
