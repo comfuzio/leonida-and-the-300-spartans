@@ -38,7 +38,7 @@ _FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                 "interact", "unstuck_reverse", "wait", "complete"]
+                 "interact", "reps", "unstuck_reverse", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -117,8 +117,11 @@ positions. A full push of 0.3 s moves about 8% of the screen width, one of 1 s a
 the middle, use short pushes when close, and set the destination once the target is at the cursor. \
 Put the destination on a road (the road nearest to the target), not on grass, water or a building: \
 routes, autodrive and cabs only use roads. Walk the last stretch.
-- interact: taps `button` once. Use it for on-screen prompts, entering vehicles, and on the map: the \
+- interact: taps `button` once with hold_seconds 0.3, or holds it down with hold_seconds 1.5. Hold when the \
+prompt draws a ring around the button, says hold, or a tap changed nothing. Use it for on-screen prompts, entering vehicles, and on the map: the \
 'set destination' prompt shown at the bottom-right (then close the map with the back prompt, once: look again before pressing it a second time).
+- reps: gym exercise with the prompt LIFT L2 + R2: squeezes and releases both triggers again and again for \
+hold_seconds (3 s per repetition, so 15 s = 5). Repeat until the counter is full.
 - unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
 - wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.

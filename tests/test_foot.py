@@ -236,3 +236,30 @@ def test_small_camera_turns_are_strong_enough_to_show():
     assert look_stick(0.0) == 0.0 and look_stick(0.02) == 0.0
     assert look_stick(0.4) > 0.6 and look_stick(-0.4) < -0.6  # 0.4 itself hardly moves the camera
     assert look_stick(1.0) == 1.0 and look_stick(-1.0) == -1.0
+
+
+def test_interact_taps_or_holds_the_button(tmp_path):
+    for seconds, held in ((0.3, False), (1.0, False), (1.5, True)):
+        a, *_ = make_agent(tmp_path)
+        a.pad = AxesPad()
+        presses = []
+        a.pad.tap = lambda name, duration=0.12: presses.append((name, duration))
+        _feed_with_frame(a, decision(action="interact", button="B", hold_seconds=seconds), None)
+        assert presses == [("B", 1.5 if held else 0.15)]
+        a._pool.shutdown(wait=False)
+
+
+def test_reps_squeeze_and_release_both_triggers(tmp_path):
+    a, *_ = make_agent(tmp_path)
+    a.pad = AxesPad()
+    _feed_with_frame(a, decision(action="reps", hold_seconds=15), None)
+
+    def triggers(after):
+        a._action_start = time.monotonic() - after
+        a._action_until = a._action_start + 15
+        a._apply(_no(), _no(), False, None)
+        return a.pad.state.lt, a.pad.state.rt
+
+    assert triggers(0.5) == (1.0, 1.0) and triggers(2.3) == (0.0, 0.0)  # up, then down
+    assert triggers(3.7) == (1.0, 1.0) and triggers(15.5) == (0.0, 0.0)  # again; finished
+    a._pool.shutdown(wait=False)

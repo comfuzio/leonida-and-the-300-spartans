@@ -171,7 +171,22 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "but often shows no prompt: do not wait for one. The driver inside is normal. 7) During the ride choose wait with "
             "hold_seconds 10-15: the driver steers, although the route line stays visible (not follow_gps). "
             "You are dropped off next to the pin.\n"
-            "- The phone's Scooter Bros app lists your own vehicles, for when yours is lost."),
+            "- The phone's Scooter Bros app lists your own vehicles, for when yours is lost.\n"
+            "At home in GTA VI (safehouse):\n"
+            "- The map shows the floor you are on. Its icons have names when the "
+            "cursor is on them (Your Bedroom, Penthouse Gym). Set one as the destination and walk to its pin. "
+            "Doors open when you walk into them.\n"
+            "- Eat and drink: Y at the fridge, D-pad to choose, A to take, then RB for each sip or bite. The icons show "
+            "what it restores: heart = health, lightning = energy, eye = focus. Beer shows no benefit. Have one thing, not "
+            "more: overeating makes the character gain weight. Hold X next to a table to put the rest down.\n"
+            "- Sleep: only in Your Bedroom, and each character has their own side of the bed. No Rest prompt on one side: "
+            "walk around to the other. Y to lie down, X for sleep, DPAD_UP changes when to wake up (choose "
+            "morning, for daylight), A to sleep. The character wakes up in underwear: go to the wardrobe and "
+            "press X (Dress) to put the last clothes back on. Y opens the full wardrobe; hold B to leave it.\n"
+            "- Gym: Y at the equipment (for the bench press A confirms the weight), then reps until the counter is full. A lock "
+            "and 'You need time to recover' mean that exercise is over for now.\n"
+            "- Leaving: at the control panel left of the Sky Garage doors hold A (Call my vehicle), choose a car, press "
+            "A: you sit in it at street level at once. Y only calls the lift."),
     ),
     # PC games: run them in borderless/windowed mode so the window can be captured, single-player only.
     "gta_v_enhanced": GameProfile(

@@ -41,7 +41,10 @@ def look_stick(v: float) -> float:
     return 0.0 if abs(v) < 0.05 else math.copysign(LOOK_DEAD + (1 - LOOK_DEAD) * min(1.0, abs(v)), v)
 
 
-AIMED = {"map_cursor", "look", "interact", "open_map"}  # judged by their result on the next picture
+AIMED = {"map_cursor", "look", "interact", "open_map", "reps"}  # judged by their result on the next picture
+LONG_PRESS = 1.2  # an interact of at least this many seconds holds the button instead of tapping it
+# One gym repetition: triggers down, then up. Faster ones stop counting once the character gets tired.
+REP_DOWN, REP_UP = 1.8, 1.4
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
 
@@ -149,7 +152,7 @@ class Agent:
         self.action = "wait"  # no input until Claude has seen the screen once
         self._stuck_ready_at = 0.0  # stuck detection is suppressed until this time
         self.decision: Decision | None = None
-        self._action_until = 0.0
+        self._action_until = self._action_start = 0.0
         self._unstuck_until = 0.0
         self._unstuck_dir = 1.0
         self._last_plan_t = 0.0
@@ -653,7 +656,8 @@ class Agent:
             self.autodriving = False
             self.cb.log("Autodrive considered finished.")
         self.action = d.action
-        self._action_until = time.monotonic() + d.hold_seconds
+        self._action_start = time.monotonic()
+        self._action_until = self._action_start + d.hold_seconds
         self.history.append(f"{d.action}: {d.progress_note}")
         self.history[:] = self.history[-12:]
         served = f" via {res.served_by}" if res.served_by and res.served_by != self.brain.model else ""
@@ -711,7 +715,8 @@ class Agent:
             btn = (self.cfg.open_map_button if d.action == "open_map"
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
             self.pad.release_all()
-            self.pad.tap(btn, 0.15)
+            held = d.action == "interact" and d.hold_seconds >= LONG_PRESS
+            self.pad.tap(btn, min(2.0, d.hold_seconds) if held else 0.15)
 
     # --------------------------------------------------------------- actions
     def _apply(self, reading, compass, is_stuck: bool, frame: np.ndarray | None = None) -> None:
@@ -733,6 +738,10 @@ class Agent:
                                   rt=max(0.0, d.zoom), lt=max(0.0, -d.zoom))
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return
+        if act == "reps":
+            down = now < self._action_until and (now - self._action_start) % (REP_DOWN + REP_UP) < REP_DOWN
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=float(down), rt=float(down))
             return
         if act == "look":  # turn the camera in place to search the surroundings
             d = self.decision

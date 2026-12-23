@@ -49,6 +49,12 @@ def test_gta_vi_ai_knows_how_to_get_around_without_stealing_cars():
     assert all("RydeMe" not in g.ai_context() for k, g in GAME_PROFILES.items() if k != "gta_vi")
 
 
+def test_gta_vi_ai_knows_its_way_around_the_house():
+    ctx = GAME_PROFILES["gta_vi"].ai_context()
+    for word in ("Your Bedroom", "own side of the bed", "Dress", "Call my vehicle", "overeating", "time to recover"):
+        assert word in ctx
+
+
 def test_playstation_cross_is_not_mistaken_for_the_x_button():
     legend = PLATFORM_PROFILES["playstation"].button_legend
     assert "looks like an X) is button A" in legend and "button X is the square" in legend
