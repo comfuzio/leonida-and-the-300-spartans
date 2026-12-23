@@ -18,7 +18,9 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - After a restart, a guide shared by several queued targets is loaded once instead of once per target.
 - Fixed: items with Greek names were recorded by their number only, so different items could count as the same one.
 - **VIIPER 0.10.1 checked** on Windows (DualSense, DualShock 4, Xbox 360) and on a PS5 (DualSense).
-- Newer minimum versions for the AI packages: anthropic 2.24.0, openai 3.74.1, google-genai 3.12.0.
+- Newer minimum versions for the AI packages: anthropic 2.25.0, openai 3.76.1, google-genai 3.12.0.
+- **Newer AI models**: Claude Sonnet 5.6 (the new default) and Opus 5.6, GPT-6.3 Astra, and Gemini Helium. The Claude models cost the same as before. The previous ones stay in the list, and a model you already chose is kept.
+- Fixed: the cost of a Claude answer that was cut off or did not fit the expected format was missing from the Spend estimate.
 - For contributors: a contributing guide, issue forms, and a weekly check on GitHub with the newest version of every package.
 - **VIIPER 0.10 support confirmed.** Its controller input format is unchanged, so Leonida's DualSense, DualShock 4 and Xbox 360 controllers work as before. 0.10's breaking changes only affect the DualSense feedback (rumble, lights, adaptive triggers), which Leonida does not use.
 - **README screenshots now show real footage**: GTA VI on a PS5, captured from the Asobi window while Leonida's own steering rode the bike with a virtual DualSense (VIIPER 0.10). `docs/make_screenshots.py --frames DIR` builds them from your own captures.

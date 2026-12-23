@@ -64,7 +64,7 @@ def _domain_policy_error(exc: Exception) -> bool:
 
 
 def find_guides(client: anthropic.Anthropic, query: str, game: str = "GTA VI",
-                model: str = "claude-sonnet-5-5", max_hits: int = 5, max_searches: int = 4,
+                model: str = "claude-sonnet-5-6", max_hits: int = 5, max_searches: int = 4,
                 pricing: Callable[[str, object], float] | None = None) -> SearchResult:
     """Search the guide sites for ``query`` (an objective or an achievement/trophy name)."""
     try:
