@@ -174,6 +174,7 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
 - **The right window**: Leonida looks for the game itself and skips browsers, chats and folders that only mention it in their title. The whole picture is used, also at 16:10 or ultrawide.
 - **Keep the game in front**: many games ignore a controller while they are in the background. If you switch to another window, Leonida lets go of the controls and makes no AI calls until the game is in front again.
 - **Run the game borderless or windowed**: exclusive fullscreen may not be capturable. GTA V supports `-borderless` in its launch options.
+- **All GTA VI settings** (PS5) are listed in [docs/gta-vi-settings.md](docs/gta-vi-settings.md): what each one does, and which ones matter for Leonida.
 - **GTA VI's minimap setting** can be always visible or dynamic: Leonida recognises both sizes by itself. Always visible is the better choice for long drives, because there is no route to read while the dynamic map is hidden (Leonida then steers by the compass pin).
 - **Calibrate once**: the GTA V and Cyberpunk HUD values are estimates. Set a waypoint in the game so a route shows on the minimap, then press **Calibrate…** next to the Minimap box in the Capture tab:
   1. Drag a box around the minimap.
@@ -210,7 +211,7 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 1. Open the map with **open_map**.
 2. Move the cursor to the target with **map_cursor** (stick + triggers to zoom).
 3. Set the destination with **interact**, then close the map.
-4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected.
+4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected. Without a vehicle of its own, in GTA VI it can call a **RydeMe** cab from the phone instead of taking someone's car.
 5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
 
 ### The last metres on foot

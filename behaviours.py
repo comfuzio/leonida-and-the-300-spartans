@@ -36,7 +36,8 @@ DEFAULT_CARE = {
                                 "rest until the game shows the character is rested."),
     "eat": CareRule("eat", "Eat when hungry",
                     objective="The character is hungry: go to the nearest place to eat (restaurant, food stand "
-                              "or shop) and eat until the game shows the character is no longer hungry."),
+                              "or shop) and eat only until the character is no longer hungry, then stop: "
+                              "overeating makes the character gain weight."),
     "gym": CareRule("gym", "Go to the gym",
                     objective="Go to the nearest gym or workout spot and do one workout session, then stop."),
 }
