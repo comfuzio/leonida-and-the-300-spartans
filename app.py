@@ -55,8 +55,10 @@ from footage import FootageRecorder, Label, Recording, list_recordings, split_li
 from hazards import HAZARD_KINDS
 from leonida_guides import same_game
 from missions import MissionQueue, Target
-from learned import open_steps
+from ign_scraper import covers, numbered_item
+from learned import FAILED, open_steps
 from notes_dialog import NotesDialog
+from places import place_notes
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
@@ -2386,6 +2388,24 @@ class MainWindow(QMainWindow):
             return
         self._unplug_pad()
 
+    def _nothing_says_where(self, target, objective: str, game: str) -> str:
+        """Why the AI would have to look for a numbered item ('Letter Scrap #12') blindly, or "" when the
+        objective, the guide, a note or the place list helps."""
+        item = numbered_item(objective)
+        if item is None or item[1] or place_notes(objective, game):
+            return ""
+        if target is not None and (target.location_hint or target.guide_urls):
+            return ""
+        guide = (target.guide if target is not None else None) or self.guide
+        if guide is not None and covers(guide, objective):
+            return ""
+        notes = self.learned.notes_for(game, objective, mine_only=not self.use_learned.isChecked()) \
+            if self.learned is not None else ""
+        if notes and FAILED not in notes:
+            return ""
+        return (f"No guide is loaded, so nothing says where {item[0]} is." if guide is None
+                else f"The loaded guide, '{guide.title[:80]}', does not mention {item[0]}.")
+
     def on_start(self) -> None:
         if self.agent and self.agent.running:  # resume from pause / e-stop
             self.agent.set_paused(False)
@@ -2446,6 +2466,14 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Model", f"{m.id} is text only: it can plan achievements but cannot see "
                                 "the screen. Pick a model with vision in the AI tab to drive.")
             self.tabs.setCurrentWidget(self.claude_tab)
+            return
+        missing = self._nothing_says_where(next(t for t in self.queue.targets if not t.finished) if use_queue else None,
+                                           objective, game.search_name)
+        if missing and QMessageBox.question(
+                self, "Where is it?", f"{missing}\n\nThe AI would search the map blindly, and every look costs a call. "
+                "Load a guide for it (Find guides or Paste guide), or add where it is to the objective.\n\n"
+                "Start anyway?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         if prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
             box = QMessageBox(QMessageBox.Icon.Information, "Claude API key",

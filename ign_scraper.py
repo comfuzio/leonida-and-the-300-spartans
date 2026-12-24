@@ -395,10 +395,40 @@ def _keywords(objective: str) -> tuple[set[str], set[str]]:
     return words, numbers
 
 
+_ITEM = re.compile(r"((?:[A-Za-z][A-Za-z'’-]*\s+){1,4})(#\s*|no\.?\s+|number\s+)(\d+)\b", re.I)
+
+
+def numbered_item(objective: str) -> tuple[str, str] | None:
+    """('Letter Scrap #12', what the objective says besides it) for an objective about one numbered item."""
+    m = _ITEM.search(objective)
+    if m is None or not objective.isascii():
+        return None
+    words = [w for w in m[1].split() if w.lower() not in _STOPWORDS]
+    if not words:
+        return None
+    rest = re.findall(r"[a-z]{3,}", (objective[:m.start()] + " " + objective[m.end():]).lower())
+    return f"{' '.join(words)} #{m[3]}", " ".join(w for w in rest if w not in _STOPWORDS)
+
+
+def covers(guide: Guide, objective: str) -> bool:
+    """False only when the objective is about a numbered item ('Letter Scrap #12') of a kind that the guide
+    never mentions: the wrong page. The number itself may be missing (plain lists have none)."""
+    item = numbered_item(objective)
+    if item is None or guide.structured is not None:
+        return True
+    words = [w.lower().rstrip("s") for w in item[0].split()[:-1]]
+    texts = [guide.title, guide.url.replace("-", " ").replace("_", " ")]
+    for s in guide.sections:
+        texts += [s.heading, *s.lines]
+    return any(all(w in t for w in words) for t in map(str.lower, texts))
+
+
 def relevant_excerpt(guide: Guide | None, objective: str, max_chars: int = 6000) -> str:
     """Best-matching sections for the objective (whole guide if it is short)."""
     if guide is None:
         return ""
+    if not covers(guide, objective):  # the wrong page: thousands of useless characters with every AI call
+        return f"(The loaded guide, '{guide.title[:80]}', says nothing about {numbered_item(objective)[0]}.)"
     if guide.char_count <= max_chars:
         return guide.text
     words, numbers = _keywords(objective)
