@@ -133,13 +133,13 @@ def play(monkeypatch, tmp_path, db, objective="sleep", answer=None):
 def test_steps_are_learned_and_repeated(monkeypatch, tmp_path):
     db = LearnedSteps(tmp_path / "l.db")
     first = play(monkeypatch, tmp_path, db)
-    assert len(first.calls) == 4 and db.count() == 3 and first.a.paused
+    assert len(first.calls) == 4 and db.count() == 4 and first.a.paused  # 3 steps and a note
     db.close()
     db = LearnedSteps(tmp_path / "l.db")  # survives a restart
     second = play(monkeypatch, tmp_path, db)
     assert second.menu.taps == first.menu.taps and second.a.paused
     assert len(second.calls) == 1 and second.a.saved_calls == 3  # only "is it finished?" is asked
-    assert db.count() == 3 and any("Own memory" in m for m in second.logs)
+    assert db.count() == 4 and any("Own memory" in m for m in second.logs)
     other = play(monkeypatch, tmp_path, db, objective="eat")
     assert len(other.calls) == 4
 

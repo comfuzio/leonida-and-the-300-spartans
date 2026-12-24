@@ -6,13 +6,18 @@ world hardly ever does, and then the AI is asked as before). A step that changes
 an attempt that failed, loses its credit and is no longer used. Whether an objective is finished is always
 decided by the AI.
 
-Stored in SQLite in the data folder (``learned.db``): a 96 x 54 picture of the screen and the action. Nothing
-is sent anywhere.
+The same database holds notes in plain words: the player's own tips, and what Leonida wrote down when it
+finished a goal or could not find something. The AI gets the ones that fit the goal, so it does not have to
+find out the same things again.
+
+Stored in SQLite in the data folder (``learned.db``): a 96 x 54 picture of the screen and the action, and the
+notes. The pictures never leave the PC; a note goes to the AI provider together with a goal that it fits.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -32,7 +37,11 @@ log = logging.getLogger(__name__)
 DB_FILE = DATA_DIR / "learned.db"
 LEARNABLE = {"interact", "open_map", "map_cursor"}  # what is done in menus and on the map
 SIZE = (96, 54)
+FAILED = "Not found before, look somewhere else"
 MAX_STEPS = 1000  # the least recently used ones go first
+MAX_TOPIC, MAX_NOTE = 120, 400  # characters
+MAX_OWN_NOTES = 500  # Leonida's; the player's are never dropped
+NOTES_PER_GOAL = 5
 MAX_IN_ROW = 8  # then the AI looks again, whatever the memory says
 
 
@@ -45,6 +54,17 @@ def same_screen(a: np.ndarray, b: np.ndarray) -> bool:
     """Strict on purpose: another highlighted menu row or a moved map is a different screen."""
     diff = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2)
     return float(diff.mean()) <= 3.0 and int((diff > 30).sum()) <= 6
+
+
+@dataclass(frozen=True)
+class Note:
+    topic: str  # the words a goal must contain
+    text: str
+    mine: bool = False  # written by the player
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
 
 
 @dataclass
@@ -77,18 +97,72 @@ class LearnedSteps:
             self._db.execute("CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY, scope TEXT, objective TEXT, "
                              "screen BLOB, decision TEXT, good INTEGER, bad INTEGER, used REAL)")
             self._db.execute("CREATE INDEX IF NOT EXISTS steps_by_objective ON steps (scope, objective)")
+            self._db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, game TEXT, topic TEXT, "
+                             "text TEXT, mine INTEGER, updated REAL)")
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
 
     def count(self) -> int:
+        """Steps and notes that Leonida learned by itself."""
         with self._lock:
-            return self._db.execute("SELECT count(*) FROM steps").fetchone()[0]
+            return self._db.execute("SELECT (SELECT count(*) FROM steps) + "
+                                    "(SELECT count(*) FROM notes WHERE mine = 0)").fetchone()[0]
 
     def clear(self) -> None:
+        """Forget what Leonida learned; the player's own notes stay."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM steps")
+            self._db.execute("DELETE FROM notes WHERE mine = 0")
+
+    # ------------------------------------------------------------------ notes
+    def notes(self, game: str) -> list[Note]:
+        """All notes of a game: the player's first, then the newest."""
+        try:
+            with self._lock:
+                rows = self._db.execute("SELECT topic, text, mine FROM notes WHERE game = ? "
+                                        "ORDER BY mine DESC, updated DESC, id DESC", (game,)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("Notes could not be read: %s", exc)
+            return []
+        return [Note(t, x, bool(m)) for t, x, m in rows]
+
+    def replace_notes(self, game: str, notes: list[Note]) -> None:
+        now = time.time()
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM notes WHERE game = ?", (game,))
+            # reversed: ``notes`` is newest first, and a higher id counts as newer
+            self._db.executemany("INSERT INTO notes (game, topic, text, mine, updated) VALUES (?, ?, ?, ?, ?)",
+                                 [(game, n.topic, n.text, int(n.mine), now) for n in reversed(notes)])
+
+    def write_down(self, game: str, goal: str, text: str, done: bool) -> bool:
+        """Leonida's own note about a goal. One per goal: a newer one replaces it, but a failed search never
+        replaces the way that worked."""
+        goal, text = " ".join(goal.split())[:MAX_TOPIC], " ".join(text.split())
+        if not _words(goal) or not text:
+            return False
+        text = ("Worked before: " if done else FAILED + ": ") + text
+        old = next((n for n in self.notes(game) if not n.mine and _words(n.topic) == _words(goal)), None)
+        if old is not None:
+            if not done and not old.text.startswith(FAILED):
+                return False
+            self._write("DELETE FROM notes WHERE game = ? AND topic = ? AND mine = 0", (game, old.topic))
+        self._write("INSERT INTO notes (game, topic, text, mine, updated) VALUES (?, ?, ?, 0, ?)",
+                    (game, goal, text[:MAX_NOTE], time.time()))
+        self._write("DELETE FROM notes WHERE mine = 0 AND id NOT IN "
+                    "(SELECT id FROM notes WHERE mine = 0 ORDER BY updated DESC, id DESC LIMIT ?)", (MAX_OWN_NOTES,))
+        return True
+
+    def notes_for(self, game: str, goal: str, mine_only: bool = False) -> str:
+        """The notes that fit ``goal`` as a short text for the AI, or ""."""
+        asked = _words(goal)
+        fit = [n for n in self.notes(game) if _words(n.topic) and _words(n.topic) <= asked
+               and (n.mine or not mine_only)][:NOTES_PER_GOAL]
+        if not fit:
+            return ""
+        return ("NOTES FROM EARLIER SESSIONS (hints only; the current screen is right if they disagree):\n"
+                + "\n".join(f"- {'The player' if n.mine else 'You'}: {n.text}" for n in fit))
 
     # ------------------------------------------------------------------ one attempt
     def begin(self, scope: str, objective: str) -> Episode:
