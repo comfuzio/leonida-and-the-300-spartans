@@ -48,6 +48,11 @@ class GameProfile:
     minimap_center: tuple[float, float] = (0.495, 0.76)  # player arrow inside the minimap box
     # Other (box, arrow) pairs the game can use, e.g. GTA VI's smaller dynamic minimap
     minimap_alternatives: tuple[tuple[tuple[float, float, float, float], tuple[float, float]], ...] = ()
+    # Buildings, water and animals (explore.py). "" = not known: the AI then goes by the prompts on screen.
+    explore_notes: str = ""
+    dive_button: str = ""
+    surface_button: str = ""  # held to swim up when the air runs low
+    study_button: str = ""  # with the focus trigger LT held; "" = nothing to study in this game
     minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
@@ -94,7 +99,9 @@ class GameProfile:
             extra.append("This game has no autodrive: never choose autodrive - drive with follow_gps.")
         if not self.has_compass:
             extra.append("There is no compass bar at the top of the screen; the minimap route is the guide.")
-        notes = "\n\n" + self.travel_notes if self.travel_notes else ""
+        if not self.study_button:
+            extra.append("This game has no animals to study: never choose study.")
+        notes = "".join("\n\n" + n for n in (self.travel_notes, self.explore_notes) if n)
         return " ".join([self.prompt_context, *extra]) + notes
 
 
@@ -144,6 +151,14 @@ GAME_PROFILES: dict[str, GameProfile] = {
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint."),
+        # From guides and the player, not tried by Leonida yet.
+        dive_button="RB", surface_button="A", study_button="RB",
+        explore_notes=(
+            "Water and animals in GTA VI (from guides; if the game's own prompts differ, follow those):\n"
+            "- swim with button RB dives, with button A it goes up. The oxygen meter is at the top left. Scuba gear is on some "
+            "boats: hold Y at its prompt; it comes with a speargun.\n"
+            "- LT focuses on an animal and shows what you can do; RB studies it. Each species counts once, in the wild "
+            "or at the zoo."),
         # Tried on a PS5 on 15 December 2026 ("Y" etc. are the pad names every platform legend explains).
         travel_notes=(
             "Getting around in GTA VI:\n"
@@ -197,6 +212,8 @@ GAME_PROFILES: dict[str, GameProfile] = {
         name="Grand Theft Auto V (Enhanced / Legacy, PC)",
         guide_name="GTA 5",
         window_titles=("Grand Theft Auto V", "GTA5", "GTA V"),
+        explore_notes=("Water in GTA V: air is the light blue bar under the minimap, beside health and armour. Go by the "
+                       "prompts on screen for diving and going up."),
         open_map="START",  # the pause menu opens on the map
         autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",  # unused: GTA V has no autodrive
         prompt_context=("Grand Theft Auto V HUD: the radar (minimap) is at the bottom-left; a route to a waypoint "

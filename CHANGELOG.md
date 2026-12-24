@@ -9,6 +9,11 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
   - When the AI said to wait and the screen does not change, it is asked again after 6, 12, 24, then 30 s.
   - **Repeat what worked**: menu and map steps that led to a finished objective are kept on your PC and repeated without the AI when the same screen comes back for the same objective. A step that has no effect, or that was part of a failed attempt, loses its credit. The AI still decides when an objective is finished.
   - The AI's answers are asked to be shorter. The AI tile and the reports show how many calls were saved. Both options are in the AI tab.
+- **Buildings, clues, codes, diving and animals (groundwork, not tried in a game yet).**
+  - The AI has rules for rooms, floors, doors and lifts, and for reading notes and writing on walls. Clues are kept on your PC and given back to it, so a code found in one room can be used in the next.
+  - Number pads: the AI names the code and the highlighted key, Leonida types it. The same code is typed twice at most.
+  - Diving: Leonida watches the air between two AI calls and swims up by itself when it runs low (GTA VI; in other games it warns the AI).
+  - Animals: it keeps an animal in the middle of the view and studies it (GTA VI), and remembers which ones the game showed as studied. A weapon is only used against an animal that attacks, never against people.
 - **Slower into sharp turns.** Leonida sees the next sharp turn on the minimap's route line, eases off the gas before it and brakes for half a second when it comes closer quickly. Checked on saved pictures and simulated routes, not driven yet.
 - **Wrong or missing guide.** Before the first AI call, Leonida checks that something says where a numbered item (`Letter Scrap #12`) is, and asks before it starts without. A guide page that never mentions the item is no longer sent to the AI with every call.
 - **No endless map searches.** After 6 map moves in a row without a destination the AI is told to settle for a known place. After 12 (24 when it is known where the target is) Leonida gives up on the target and goes on with the next one; a dry run pauses. One earlier run scanned the map 26 times for an item that its guide did not list.

@@ -99,22 +99,26 @@ class LearnedSteps:
             self._db.execute("CREATE INDEX IF NOT EXISTS steps_by_objective ON steps (scope, objective)")
             self._db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, game TEXT, topic TEXT, "
                              "text TEXT, mine INTEGER, updated REAL)")
+            self._db.execute("CREATE TABLE IF NOT EXISTS facts (game TEXT, kind TEXT, topic TEXT, text TEXT, "
+                             "updated REAL, UNIQUE (game, kind, topic, text))")
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
 
     def count(self) -> int:
-        """Steps and notes that Leonida learned by itself."""
+        """Steps, notes and facts that Leonida learned by itself."""
         with self._lock:
             return self._db.execute("SELECT (SELECT count(*) FROM steps) + "
-                                    "(SELECT count(*) FROM notes WHERE mine = 0)").fetchone()[0]
+                                    "(SELECT count(*) FROM notes WHERE mine = 0) + "
+                                    "(SELECT count(*) FROM facts)").fetchone()[0]
 
     def clear(self) -> None:
         """Forget what Leonida learned; the player's own notes stay."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM steps")
             self._db.execute("DELETE FROM notes WHERE mine = 0")
+            self._db.execute("DELETE FROM facts")
 
     # ------------------------------------------------------------------ notes
     def notes(self, game: str) -> list[Note]:
@@ -164,6 +168,23 @@ class LearnedSteps:
         return ("NOTES FROM EARLIER SESSIONS (hints only; the current screen is right if they disagree):\n"
                 + "\n".join(f"- {'The player' if n.mine else 'You'}: {n.text}" for n in fit))
 
+    # ------------------------------------------------------------------ facts
+    def add_fact(self, game: str, kind: str, topic: str, text: str = "") -> None:
+        """Something the game showed: kind "studied" (topic: the animal) or "clue" (topic: the goal)."""
+        self._write("INSERT OR REPLACE INTO facts (game, kind, topic, text, updated) VALUES (?, ?, ?, ?, ?)",
+                    (game, kind, " ".join(topic.lower().split()), text, time.time()))
+
+    def facts(self, game: str, kind: str, topic: str | None = None) -> list[tuple[str, str]]:
+        """(topic, text), oldest first."""
+        try:
+            with self._lock:
+                return self._db.execute(
+                    "SELECT topic, text FROM facts WHERE game = ? AND kind = ? AND (? IS NULL OR topic = ?) "
+                    "ORDER BY updated, rowid", (game, kind, *[topic and " ".join(topic.lower().split())] * 2)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("Facts could not be read: %s", exc)
+            return []
+
     # ------------------------------------------------------------------ one attempt
     def begin(self, scope: str, objective: str) -> Episode:
         ep = Episode(scope, " ".join(objective.lower().split()))
@@ -203,7 +224,8 @@ class LearnedSteps:
         if d.action not in LEARNABLE or d.target_status != "working":
             return
         # What the AI read from that one picture must not be "seen" again when the step is repeated.
-        clean = d.model_copy(deep=True, update=dict(pickups_seen=[], trophies_seen=[], needs_seen=[], hazards_seen=[]))
+        clean = d.model_copy(deep=True, update=dict(pickups_seen=[], trophies_seen=[], needs_seen=[], hazards_seen=[],
+                                                scene=None))
         self._add(ep, Step(screen, clean))
 
     @staticmethod

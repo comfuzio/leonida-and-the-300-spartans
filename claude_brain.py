@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 import anthropic
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
+import explore
 from hazards import HazardKind
 
 log = logging.getLogger(__name__)
@@ -48,10 +49,26 @@ TargetStatus = Literal["working", "collected_now", "already_collected", "not_her
 Need = Literal["tired", "hungry", "low_fitness"]
 
 
+# Separate from ``Action`` only to keep that list readable: what is done in buildings, water and with animals.
+AnyAction = Literal[Action, Literal["swim", "enter_code", "study", "defend"]]
+
+
+class Scene(BaseModel):
+    """Filled in only inside buildings, at locks, in water and with animals; null saves output tokens."""
+    underwater: bool = Field(description="The character's head is below the water surface right now.")
+    air: float = Field(description="How full the air/oxygen meter is, 0 (empty) .. 1 (full); -1 if none is visible.")
+    code: str = Field(description="enter_code only: the digits to type; else empty.")
+    key: str = Field(description="At a number pad: the key that is highlighted now, e.g. '5'; empty if unsure or none.")
+    clue: str = Field(description="Useful text read in the game (note, wall, screen), codes digit by digit; else empty.")
+    animal: str = Field(description="Species of the animal to study, as the game names it if it does; else empty.")
+    studied: list[str] = Field(description="Species the game SHOWS as studied in this frame (confirmation or list). "
+                                           "Empty list if none.")
+
+
 class Decision(BaseModel):
     observation: str = Field(description="What is on screen right now that matters, in at most 20 words.")
     reasoning: str = Field(description="Why this action, in at most 15 words.")
-    action: Action
+    action: AnyAction
     button: Button = Field(description="Xbox button to tap for 'interact'; 'none' otherwise.")
     hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
                                             "how long to push the stick; for autodrive: when to check again.")
@@ -85,6 +102,15 @@ class Decision(BaseModel):
                                                        "planned path: vehicle, pedestrian, animal, hostile_npc, "
                                                        "or other for an obstacle outside those categories. Exclude "
                                                        "distant/background actors. Empty list if none.")
+    scene: Scene | None = Field(description="Buildings, clues, locks, water and animals; null when none of that is "
+                                            "on screen.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _older_answers(cls, data):
+        """Recorded footage and learned steps from before ``scene`` existed. Not a default value: with one, some
+        providers reject the schema."""
+        return {"scene": None, **data} if isinstance(data, dict) else data
 
 
 SYSTEM_RULES_TEMPLATE = """\
@@ -189,7 +215,7 @@ def system_rules(button_legend: str, open_map: str, autodrive_combo: str,
                  behaviour: str = "") -> str:
     rules = SYSTEM_RULES_TEMPLATE.format(legend=button_legend, open_map=open_map, autodrive=autodrive_combo,
                                          game_name=game_name, game_context=game_context)
-    return rules + ("\n\n" + behaviour if behaviour else "")
+    return rules + "\n\n" + explore.RULES + ("\n\n" + behaviour if behaviour else "")
 
 
 @dataclass
@@ -234,6 +260,11 @@ def clamp_decision(d: Decision) -> Decision:
     d.trophies_seen = d.trophies_seen[:5]
     d.needs_seen = list(dict.fromkeys(d.needs_seen))[:3]
     d.hazards_seen = d.hazards_seen[:10]
+    if d.scene is not None:
+        d.scene.air = min(1.0, max(0.0, d.scene.air)) if d.scene.air >= 0 else -1.0
+        d.scene.clue = " ".join(d.scene.clue.split())[:300]
+        d.scene.animal = " ".join(d.scene.animal.split())[:60]
+        d.scene.studied = [" ".join(s.split())[:60] for s in d.scene.studied if s.strip()][:60]
     return d
 
 
