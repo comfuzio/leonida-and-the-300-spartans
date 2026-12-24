@@ -20,7 +20,7 @@
 | The AI travelling on its own | **In progress.** It sets a destination and calls a cab by itself, but has not finished a trip yet ([#42](https://github.com/comfuzio/leonida-and-the-300-spartans/pull/42)) |
 | Cars, GTA VI's autodrive, other games | **Not tested enough.** Reports are very welcome |
 
-**Next:** braking before turns by reading the turn banner, walking to the cab icon without asking the AI at every step, and driving a car.
+**Next:** trying the new slowing down before sharp turns on the road, walking to the cab icon without asking the AI at every step, and driving a car.
 
 ## Screenshots
 
