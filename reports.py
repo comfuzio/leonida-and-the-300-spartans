@@ -43,6 +43,7 @@ class SessionRecorder:
     guides: list[tuple[str, str]] = field(default_factory=list)  # (title, url)
     cost_usd: float = 0.0  # in the AI provider's currency (see ``currency``)
     calls: int = 0
+    saved_calls: int = 0  # AI calls that were not needed (estimate)
     currency: str = "$"
     folder: Path = field(default_factory=lambda: REPORTS_DIR / time.strftime("%Y%m%d-%H%M%S"))
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -89,7 +90,7 @@ class SessionRecorder:
                  f"- Started: {time.strftime('%Y-%m-%d %H:%M', time.localtime(self.started))}  ·  "
                  f"Duration: {self._duration()}",
                  f"- Mode: {'dry run' if self.dry_run else 'live input'}  ·  Model: {self.model}  ·  "
-                 f"AI calls: {self.calls}  ·  Est. cost: {self.currency}{self.cost_usd:.3f}",
+                 f"AI calls: {self.calls} ({self.saved_calls} saved)  ·  Est. cost: {self.currency}{self.cost_usd:.3f}",
                  f"- Collected: {c.get('collected', 0)}  ·  Already had: {c.get('already_collected', 0)}  ·  "
                  f"Picked up on the way: {c.get('incidental', 0)}  ·  Trophies: {c.get('trophy', 0)}  ·  "
                  f"Not found: {c.get('not_found', 0)}", "", "## Timeline", ""]
@@ -123,7 +124,7 @@ class SessionRecorder:
             alltime = "<h2>All-time progress</h2><ul>" + "".join(
                 f"<li>{html.escape(k)}: <b>{v}</b></li>" for k, v in sorted(store.summary().items())) + "</ul>"
         meta = (f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(self.started))} · {self._duration()} · "
-                f"{'dry run' if self.dry_run else 'live input'} · {html.escape(self.model)} · {self.calls} calls")
+                f"{'dry run' if self.dry_run else 'live input'} · {html.escape(self.model)} · {self.calls} calls ({self.saved_calls} saved)")
         return _PAGE.format(title=html.escape(self.title or "Session"), meta=meta,
                             tiles="".join(f"<div class='tile'><div class='v'>{v}</div><div class='k'>{k}</div></div>"
                                           for k, v in tiles),

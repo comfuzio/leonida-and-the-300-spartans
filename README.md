@@ -67,6 +67,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
+| `learned.py` | Menu and map steps that worked before, repeated without an AI call (SQLite, on this PC only) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
 | `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
@@ -303,6 +304,7 @@ The same works from the command line, with the keys saved in the app:
 ## Tuning
 
 - **Minimap box** is given as frame fractions `x0, y0, x1, y1`. HSV ranges, the steering annulus and the player-arrow centre are in `MinimapConfig`. The compass strip is in `CompassConfig`. PD gains are in `SteeringController`.
+- **Fewer AI calls** (AI tab, both on by default): **Ask the AI only when needed** lets Leonida follow the route by itself while it goes well; it asks when it is stuck twice, the route ends or something changes, and otherwise looks every 30 s. **Repeat what worked** keeps the menu and map steps that led to a finished objective and repeats them without the AI when the same screen comes back for the same objective. They stay on your PC (`learned.db` in the data folder); **Forget** deletes them. Dry runs always ask the AI.
 - **Model**: `claude-sonnet-5-6` at effort `low` is the default. Opus 5.6 reasons better but is slower and costs about 2×. Haiku 5.5 is the cheapest. Opus 5.6 and Fable 5.2 need an Anthropic account that allows 30-day data retention (the normal setting). The log shows each call's tokens, latency and estimated cost.
 
 ## Caveats

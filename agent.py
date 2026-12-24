@@ -21,6 +21,7 @@ from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
+from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
 from places import place_notes
@@ -31,6 +32,7 @@ from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MinimapConfig
 
 log = logging.getLogger(__name__)
 
+MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
 NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive"}
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
@@ -55,6 +57,11 @@ class AgentConfig:
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
     compass: CompassConfig = field(default_factory=CompassConfig)
     game: str = ""  # guide name of the game ("GTA VI"): which place list fits
+    # Fewer AI calls: the interval call is skipped while the route is followed without trouble, a first
+    # "stuck" is only answered with a reverse, and an unchanged screen is not asked about again and again.
+    save_calls: bool = True
+    cruise_check_s: float = 30.0  # even then, look at least this often
+    platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
 
 
@@ -83,7 +90,8 @@ class Agent:
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
                  guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None,
-                 behaviour: BehaviourConfig | None = None, copilot=None) -> None:
+                 behaviour: BehaviourConfig | None = None, copilot=None,
+                 learned: LearnedSteps | None = None) -> None:
         """``capture``: an already-open capture (e.g. the GUI preview's) that the agent takes
         over and closes; None opens a new one. Sharing matters for capture cards, which only
         one reader can open at a time.
@@ -92,7 +100,8 @@ class Agent:
         ``store``: persistent progress, used to skip what you already have and to record finds.
         ``recorder``: collects events for the session report.
         ``guide_loader``: fetches guide URLs for a target that has none loaded yet (runs on the
-        planner worker, never on the reflex loop)."""
+        planner worker, never on the reflex loop).
+        ``learned``: steps that worked before, repeated without an AI call."""
         self.cfg, self.pad, self.brain, self.cb = cfg, controller, brain, cb
         self._capture = capture
         self.guide = guide
@@ -103,9 +112,17 @@ class Agent:
         self.footage = footage  # FootageRecorder: saves every planner call for the Lab
         self.behaviour = behaviour or BehaviourConfig()
         self.copilot = copilot  # Copilot: the player's own controller can take over at any time
+        self.learned = learned
+        self._episode = None  # the current attempt, for ``learned``
+        self.saved_calls = 0  # AI calls that were not needed (estimate)
+        self._saved_t = 0.0
+        self._auto_reverse_t = float("-inf")
+        self._asked_screen: np.ndarray | None = None  # what the AI saw last
+        self._wait_gap = 0.0  # > 0: the AI said "wait"; ask again after this long, or when the screen changes
+        self._wait_look_t = 0.0
         self._player_drove = False
         self._care: CareRule | None = None  # active detour (sleep / eat / gym)
-        self._care_saved: tuple[str, str, list[str]] | None = None  # objective, guide excerpt, notes to resume
+        self._care_saved: tuple | None = None  # objective, guide excerpt, notes, attempt to resume
         self._care_last: dict[str, float] = {}  # rule key -> when it last ran (monotonic)
         self._care_clock = time.monotonic()  # timers count from the start of the run
         self._care_not_here = 0
@@ -262,6 +279,8 @@ class Agent:
                     if not self._player_drove:  # a plan asked for before the takeover is out of date
                         self._pending = None
                         self.autodriving = False
+                        if self._episode is not None:
+                            self._episode.spoiled = True
                     self._player_drove = True
                     self._macro, self._macro_held = [], None
                     self.steer.reset()
@@ -270,6 +289,9 @@ class Agent:
                     label = "YOU (co-pilot)"
                 elif self._paused.is_set():
                     self.pad.release_all()
+                    if self._episode is not None:  # the player may use the game in the meantime
+                        self._episode.spoiled = True
+                    self._wait_gap = 0.0
                     self.steer.reset()
                     self.look.reset()
                     self._warm_up_stuck()
@@ -278,6 +300,7 @@ class Agent:
                     self.pad.release_all()
                     self._macro, self._macro_held, self._pending = [], None, None
                     self.action, self._action_until, self.autodriving = "wait", 0.0, False
+                    self._wait_gap = 0.0
                     self.steer.reset()
                     self.look.reset()
                     self._warm_up_stuck()
@@ -285,7 +308,7 @@ class Agent:
                 else:
                     if self._player_drove:  # control just came back: look again before acting
                         self._player_drove = False
-                        self.action, self._action_until = "wait", 0.0
+                        self.action, self._action_until, self._wait_gap = "wait", 0.0, 0.0
                         self._foot_event = ("the player had the controller and just handed it back - look "
                                             "again: they may have moved, set a new waypoint or changed the route")
                     pushing = self.action in MOVING and (
@@ -316,7 +339,7 @@ class Agent:
                                "err": reading.error, "compass": compass.found,
                                "compass_err": compass.error, "action": label, "pad": self.pad.state,
                                "stuck_diff": self.stuck.last_diff,
-                               "calls": u.calls, "cost": u.cost_usd, "in": u.input_tokens,
+                               "calls": u.calls, "saved": self.saved_calls, "cost": u.cost_usd, "in": u.input_tokens,
                                "currency": getattr(self.brain, "currency", "$"),
                                "out": u.output_tokens, "cache_read": u.cache_read,
                                "planner_busy": self._pending is not None, "autodriving": self.autodriving})
@@ -330,6 +353,7 @@ class Agent:
                 cap.close()
             if self.recorder is not None:
                 self.recorder.calls = self.brain.usage.calls
+                self.recorder.saved_calls = self.saved_calls
                 self.recorder.cost_usd += self.brain.usage.cost_usd
             self.cb.log("Reflex loop stopped; controller released.")
             self.cb.stopped()
@@ -354,6 +378,10 @@ class Agent:
         if is_stuck and self.cfg.auto_unstuck and now >= self._unstuck_until and self.action == "follow_gps":
             # Reversing is for vehicles; on foot a stuck character just asks the planner (below).
             self._unstuck_until = now + 1.5
+            if self.cfg.save_calls and now - self._auto_reverse_t > 20.0:
+                is_stuck = False  # a reverse usually does it; the AI is asked when it happens again
+                self.saved_calls += 1
+            self._auto_reverse_t = now
             self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
             self.stuck.reset()
             self.cb.log("Reflex: stuck detected -> auto reverse 1.5 s")
@@ -372,6 +400,8 @@ class Agent:
                             "Check the Autodrive buttons/timings in the Controls tab.")
             elif self._hud_gone_since is not None and now - self._hud_gone_since > 3.0:
                 hud_back, self._hud_gone_since = True, None
+                # Not an "interval" call, which is skipped while the game drives: this one must get through.
+                self._last_plan_t = max(self._last_plan_t, now - self.cfg.min_planner_gap_s - 0.01)
 
         if self._pending is not None:
             return
@@ -392,7 +422,19 @@ class Agent:
             reason = None  # while the game drives or the approach runs, check back when it ends
         if reason is None:
             return
+        event = reason not in ("interval", "action finished")
+        if not event and (is_stuck or route_lost):  # after a long gap the AI should still read what happened
+            event, reason = True, "stuck" if is_stuck else "route lost / arrived?"
+        if self.cfg.save_calls and not self.pad.dry_run and not event and self._not_needed(frame, now, gap):
+            if now - self._saved_t >= self.cfg.planner_interval_s:
+                self._saved_t = now
+                self.saved_calls += 1
+            return
+        self._saved_t = now
         self._foot_event = None
+        self._last_plan_t = now
+        if self._recall(frame):
+            return
 
         jpeg = encode_jpeg(frame, self.cfg.jpeg_quality)
         telemetry = (f"- trigger: {reason}\n- gps_route_visible: {reading.found} ({reading.color})\n"
@@ -425,10 +467,43 @@ class Agent:
                           + (f"\n- target_character: {self.target.character}" if self.target.character else "")
                           + (f"\n- not_here_reports: {self._not_here}/{NOT_HERE_CONFIRMATIONS}"
                              if self._not_here else ""))
-        self._last_plan_t = now
         self._pending_jpeg = jpeg
         self._pending_frame = frame.copy()
         self._pending = self._pool.submit(self._decide, jpeg, self.cfg.objective, telemetry, list(self.history))
+
+    def _not_needed(self, frame: np.ndarray, now: float, gap: float) -> bool:
+        """Nothing happened since the last answer that the AI would have to look at."""
+        if self.action == "follow_gps":
+            return gap < self.cfg.cruise_check_s  # a route that is really gone is an event; a flicker is not
+        if self.action == "wait" and self._asked_screen is not None and gap < self._wait_gap:
+            if now - self._wait_look_t < 0.5:
+                return True
+            self._wait_look_t = now
+            return same_screen(self._asked_screen, fingerprint(frame))
+        return False
+
+    def _recall(self, frame: np.ndarray) -> bool:
+        """Repeat a step that worked on this very screen before, instead of asking the AI."""
+        if self.learned is None or self.pad.dry_run:
+            return False
+        if self._episode is None:
+            self._episode = self.learned.begin(f"{self.cfg.game}|{self.cfg.platform}", self.cfg.objective)
+        d = self.learned.recall(self._episode, fingerprint(frame))
+        if d is None:
+            return False
+        self.saved_calls += 1
+        self._pending_jpeg, self._pending_frame = None, None
+        self._pending = Future()
+        self._pending.set_result(BrainResult(d, 0.0, 0.0, 0, 0, MEMORY))
+        return True
+
+    def _end_episode(self, done: bool) -> None:
+        ep, self._episode = self._episode, None
+        if ep is None or self.learned is None:
+            return
+        new = self.learned.finish(ep, done)
+        if new:
+            self.cb.log(f"Learned {new} step(s) for next time.")
 
     def _decide(self, jpeg: bytes, objective: str, telemetry: str, history: list[str]) -> BrainResult:
         """Planner worker: load the current target's guide first if it is missing, then ask Claude."""
@@ -474,6 +549,7 @@ class Agent:
             if self.recorder is not None:
                 self.recorder.add("already_collected", t.name, t.note)
         self.target = target
+        self._episode, self._wait_gap = None, 0.0
         self._not_here = 0
         self.cb.queue_changed()
         if target is None:
@@ -514,7 +590,8 @@ class Agent:
             return False
         self._care = rule
         self._care_not_here = 0
-        self._care_saved = (self.cfg.objective, self.guide_excerpt, list(self.history))
+        self._care_saved = (self.cfg.objective, self.guide_excerpt, list(self.history), self._episode)
+        self._episode = None
         paused = self.target.name if self.target is not None else self.cfg.objective
         self.cfg.objective = rule.objective
         self.guide_excerpt = ""
@@ -530,13 +607,15 @@ class Agent:
         if rule is None:
             return
         self._care_last[rule.key] = time.monotonic()
+        self._end_episode(outcome == "done")
         if self._care_saved is not None:
-            self.cfg.objective, self.guide_excerpt, self.history = self._care_saved
+            self.cfg.objective, self.guide_excerpt, self.history, self._episode = self._care_saved
             self._care_saved = None
         self._reset_motion()
         self.cb.log(f"Detour '{rule.label}' {outcome} - resuming: {self.cfg.objective}")
 
     def _reset_motion(self) -> None:
+        self._wait_gap = 0.0
         self.action = "wait"
         self._action_until = 0.0
         self.autodriving = False
@@ -571,6 +650,7 @@ class Agent:
 
     def _finish_target(self, status: str, note: str, jpeg: bytes | None) -> None:
         """Close the current target (or the single objective) and move on / pause."""
+        self._end_episode(status == "collected")
         name = self.target.name if self.target is not None else self.cfg.objective
         kind = self.target.kind if self.target is not None else "collectible"
         if self.store is not None:
@@ -649,9 +729,19 @@ class Agent:
             self.cb.log(f"[{who}] no decision - {res.error}  {cost}")
             return
         d = res.decision
+        remembered = res.served_by == MEMORY
         if self._paused.is_set() or self._stop.is_set():
             self.cb.log(f"[{who}] decision '{d.action}' discarded (paused).")
             return
+        if not remembered and seen is not None:
+            screen = fingerprint(seen)
+            again = d.action == "wait" and self._wait_gap > 0 and self._asked_screen is not None \
+                and same_screen(self._asked_screen, screen)
+            self._wait_gap = 0.0 if d.action != "wait" else min(self.cfg.cruise_check_s, 2 * self._wait_gap) \
+                if again else self.cfg.planner_interval_s
+            self._asked_screen = screen
+            if self._episode is not None:
+                self.learned.observe(self._episode, screen, d)
         self.decision = d
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
@@ -669,7 +759,8 @@ class Agent:
         self.history.append(f"{d.action}: {d.progress_note}")
         self.history[:] = self.history[-12:]
         served = f" via {res.served_by}" if res.served_by and res.served_by != self.brain.model else ""
-        self.cb.log(f"[{who}{served}] {cost}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
+        head = "[Own memory] free: this worked here before" if remembered else f"[{who}{served}] {cost}"
+        self.cb.log(f"{head}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action == "look" else "")

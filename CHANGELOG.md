@@ -4,6 +4,12 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **Fewer AI calls.**
+  - While the route is followed without trouble, Leonida drives on by itself and shows the AI a picture every 30 s instead of every 6 s. It still asks at once when the route ends or it is stuck again after reversing.
+  - When the AI said to wait and the screen does not change, it is asked again after 6, 12, 24, then 30 s.
+  - **Repeat what worked**: menu and map steps that led to a finished objective are kept on your PC and repeated without the AI when the same screen comes back for the same objective. A step that has no effect, or that was part of a failed attempt, loses its credit. The AI still decides when an objective is finished.
+  - The AI's answers are asked to be shorter. The AI tile and the reports show how many calls were saved. Both options are in the AI tab.
+- Fixed: after an autodrive of more than 6 seconds, the AI was not told that the minimap was back, so Leonida could stand still at the destination.
 - **PC games: the right window, the whole picture, and no blind driving.**
   - The game is told apart from browser tabs, chats and folders with its name in the title. Before, a "GTA VI" video could be captured instead of the game.
   - The whole game picture is used at any shape. Before, a 16:10 game lost 5% at the top and bottom, and a window's title bar could stay in the picture.

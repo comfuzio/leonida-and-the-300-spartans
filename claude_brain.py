@@ -49,8 +49,8 @@ Need = Literal["tired", "hungry", "low_fitness"]
 
 
 class Decision(BaseModel):
-    observation: str = Field(description="What is on screen right now, in one or two sentences.")
-    reasoning: str = Field(description="Why the chosen action moves us toward the objective.")
+    observation: str = Field(description="What is on screen right now that matters, in at most 20 words.")
+    reasoning: str = Field(description="Why this action, in at most 15 words.")
     action: Action
     button: Button = Field(description="Xbox button to tap for 'interact'; 'none' otherwise.")
     hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
@@ -65,7 +65,8 @@ class Decision(BaseModel):
                                         "edge) .. 1 (right edge); else 0.5.")
     target_y: float = Field(description="approach only: vertical position of the item in THIS frame, 0 (top) .. "
                                         "1 (bottom); else 0.5.")
-    progress_note: str = Field(description="Short memory for your next turn: progress, landmarks, next step.")
+    progress_note: str = Field(description="Memory for your next turn, in at most 20 words: progress, "
+                                           "landmarks, next step.")
     target_status: TargetStatus = Field(description="State of the CURRENT target: working (still going), "
                                                     "collected_now (game just confirmed it), already_collected "
                                                     "(you are at the spot and the game shows it was taken before), "
