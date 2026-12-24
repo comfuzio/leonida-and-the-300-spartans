@@ -76,6 +76,9 @@ class Callbacks:
 
 
 NOT_HERE_CONFIRMATIONS = 2
+# Map moves in a row (opening it, pushing the cursor) without pressing anything or leaving the map.
+MAP_WARN = 6  # tell the AI to settle for a place
+MAP_LIMIT, MAP_LIMIT_KNOWN = 12, 24  # then give up on the target; more when it is known where it is
 
 _PROVIDER_LABELS = {"claude": "Claude", "openai": "OpenAI", "gemini": "Gemini", "hetzner": "Hetzner",
                     "ollama": "Ollama", "lmstudio": "LM Studio", "custom": "AI"}
@@ -133,6 +136,7 @@ class Agent:
         self._seen_toasts: set[str] = set()
         self._guide_tried: set[int] = set()
         self._not_here = 0
+        self._map_moves = 0  # see MAP_LIMIT
         self._pending_jpeg: bytes | None = None
         self._pending_frame: np.ndarray | None = None  # the frame the planner is looking at
         # On-foot approach: the AI points at the item, the tracker follows it locally.
@@ -486,6 +490,10 @@ class Agent:
                           + (f"\n- target_character: {self.target.character}" if self.target.character else "")
                           + (f"\n- not_here_reports: {self._not_here}/{NOT_HERE_CONFIRMATIONS}"
                              if self._not_here else ""))
+        if self._map_moves >= MAP_WARN:
+            telemetry += (f"\n- map_search: {self._map_moves} map moves in a row without a destination. Stop scanning: "
+                          "set the destination on the nearest place or area that the guide, notes or places name, "
+                          "or report target_status not_here if none of them says where it is")
         self._pending_jpeg = jpeg
         self._pending_frame = frame.copy()
         self._pending = self._pool.submit(self._decide, jpeg, self.cfg.objective, telemetry, list(self.history))
@@ -569,6 +577,7 @@ class Agent:
                 self.recorder.add("already_collected", t.name, t.note)
         self.target = target
         self._episode, self._wait_gap, self._helped = None, 0.0, False
+        self._map_moves = 0
         self._not_here = 0
         self.cb.queue_changed()
         if target is None:
@@ -638,6 +647,7 @@ class Agent:
         self.cb.log(f"Detour '{rule.label}' {outcome} - resuming: {self.cfg.objective}")
 
     def _reset_motion(self) -> None:
+        self._map_moves = 0
         self._wait_gap = 0.0
         self.action = "wait"
         self._action_until = 0.0
@@ -820,6 +830,8 @@ class Agent:
                 return
         else:
             self._not_here = 0
+        if not remembered and self._map_search_over(d, jpeg):
+            return
         if d.action == "autodrive" and not self.cfg.autodrive_available:
             self.cb.log("This game has no autodrive - following the GPS instead.")
             self.action = "follow_gps"
@@ -839,6 +851,30 @@ class Agent:
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
             self.pad.release_all()
             self.pad.tap(btn, 0.15)
+
+    def _map_search_over(self, d: Decision, jpeg: bytes | None) -> bool:
+        """Count map moves; True when the search went on for too long and the objective was dropped."""
+        if d.action not in ("map_cursor", "open_map"):
+            if d.action not in ("wait", "look"):  # neither presses anything nor leaves the map
+                self._map_moves = 0
+            return False
+        self._map_moves += 1
+        known = (self._care is None and self.target is not None and self.target.location_hint) \
+            or place_notes(self.cfg.objective, self.cfg.game)
+        if self._map_moves < (MAP_LIMIT_KNOWN if known else MAP_LIMIT):
+            return False
+        why = f"{self._map_moves} map moves without finding a destination"
+        self._map_moves = 0
+        self.pad.release_all()
+        if self.pad.dry_run:  # says nothing about the target: the map cannot move
+            self.cb.log(f"Paused to save AI calls: {why}. In a dry run the map does not react.")
+            self.set_paused(True)
+        elif self._care is not None:
+            self._finish_care(f"given up ({why})")
+        else:
+            self.cb.log("Tip: add where it is to the objective, or as a note in the AI tab (Notes…).")
+            self._finish_target("not_found", why, jpeg)
+        return True
 
     # --------------------------------------------------------------- actions
     def _apply(self, reading, compass, is_stuck: bool, frame: np.ndarray | None = None) -> None:

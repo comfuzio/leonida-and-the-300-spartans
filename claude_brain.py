@@ -121,6 +121,8 @@ Travel strategy (saves time and tokens): for long trips, open_map -> map_cursor 
 (use the guide's description and map landmarks) -> interact with the set-destination button -> close \
 the map -> get in a vehicle -> autodrive. Near the target, follow_gps / sprint and interact to \
 collect it.
+The map does not mark collectibles you have not found yet, so never scan it for them. If neither the \
+objective nor the guide, notes or places say where the target is, report not_here instead of searching.
 
 The last metres on foot: sprint only while the target is far. Within about 30 m (the pin is close, the \
 guide's landmark is in view) switch to walk. As soon as the item is visible on screen, use approach and \
