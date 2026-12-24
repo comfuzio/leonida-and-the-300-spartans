@@ -56,6 +56,7 @@ from hazards import HAZARD_KINDS
 from leonida_guides import same_game
 from missions import MissionQueue, Target
 from learned import open_steps
+from notes_dialog import NotesDialog
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
@@ -652,6 +653,10 @@ class MainWindow(QMainWindow):
         learned_row.setSpacing(8)
         learned_row.addWidget(self.use_learned, 1)
         learned_row.addWidget(self.forget_btn)
+        self.notes_btn = _button("Notes…", "", 36)
+        self.notes_btn.setToolTip("Your own tips for the AI, and what Leonida wrote down about earlier goals")
+        self.notes_btn.setEnabled(self.learned is not None)
+        self.notes_btn.clicked.connect(self.on_notes)
         self.forget_btn.clicked.connect(self.on_forget_learned)
         self._show_learned()
         self.key_edit = QLineEdit()
@@ -692,6 +697,7 @@ class MainWindow(QMainWindow):
         af.addRow("Plan every", self.interval)
         af.addRow("Fewer calls", self.save_calls)
         af.addRow("", learned_row)
+        af.addRow("Your tips", self.notes_btn)
         self._ai_form = af
         tabs.addTab(ai, "AI")
 
@@ -2417,7 +2423,8 @@ class MainWindow(QMainWindow):
                           open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
                           autodrive_available=game.has_autodrive, game=game.search_name, platform=str(self.platform.currentData()),
-                          save_calls=self.save_calls.isChecked())
+                          save_calls=self.save_calls.isChecked(),
+                          repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:
@@ -2485,7 +2492,7 @@ class MainWindow(QMainWindow):
                 self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
-                           learned=self.learned if self.use_learned.isChecked() else None,
+                           learned=self.learned,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
                            copilot=self.copilot)
         self._live_behaviour = bcfg
@@ -2579,14 +2586,23 @@ class MainWindow(QMainWindow):
         h, w = rgb.shape[:2]
         self.bridge.frame.emit(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
 
+    def _learned_count(self) -> int:
+        return self.learned.count() if self.learned is not None else 0
+
+    def on_notes(self) -> None:
+        game = self._game()
+        if self.learned is not None:
+            NotesDialog(self.learned, game.search_name, game.name, self).exec()
+            self._show_learned()
+
     def _show_learned(self) -> None:
-        n = self.learned.count() if self.learned is not None else 0
+        n = self._learned_count()
         self.forget_btn.setEnabled(n > 0)
-        self.forget_btn.setToolTip(f"Delete the {n} learned step(s) from this PC" if n else "Nothing learned yet")
+        self.forget_btn.setToolTip(f"Delete the {n} learned step(s) and note(s) from this PC" if n else "Nothing learned yet")
 
     def on_forget_learned(self) -> None:
-        n = self.learned.count() if self.learned is not None else 0
-        if n and QMessageBox.question(self, "Learned steps", f"Forget all {n} learned step(s)? Leonida will ask the "
+        n = self._learned_count()
+        if n and QMessageBox.question(self, "Learned steps", f"Forget all {n} learned step(s) and note(s)? Your own notes stay. Leonida will ask the "
                                       "AI for them again.") == QMessageBox.StandardButton.Yes:
             self.learned.clear()
         self._show_learned()

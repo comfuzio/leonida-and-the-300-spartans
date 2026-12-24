@@ -61,6 +61,7 @@ class AgentConfig:
     # "stuck" is only answered with a reverse, and an unchanged screen is not asked about again and again.
     save_calls: bool = True
     cruise_check_s: float = 30.0  # even then, look at least this often
+    repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
 
@@ -113,6 +114,7 @@ class Agent:
         self.behaviour = behaviour or BehaviourConfig()
         self.copilot = copilot  # Copilot: the player's own controller can take over at any time
         self.learned = learned
+        self._helped = False  # the player drove during this goal: the notes do not tell how it was done
         self._episode = None  # the current attempt, for ``learned``
         self.saved_calls = 0  # AI calls that were not needed (estimate)
         self._saved_t = 0.0
@@ -175,7 +177,23 @@ class Agent:
 
     def _reference(self, guide: Guide | None, objective: str) -> str:
         """What the AI gets to read for an objective: the guide's part about it, and the places it names."""
-        return "\n\n".join(t for t in (relevant_excerpt(guide, objective), place_notes(objective, self.cfg.game)) if t)
+        return "\n\n".join(t for t in (self._own_notes(objective), relevant_excerpt(guide, objective),
+                                       place_notes(objective, self.cfg.game)) if t)
+
+    def _own_notes(self, objective: str) -> str:
+        if self.learned is None:
+            return ""
+        name = self.target.name if self.target is not None and self._care is None else ""  # says more than the text
+        return self.learned.notes_for(self.cfg.game, f"{name} {objective}", mine_only=not self.cfg.repeat_learned)
+
+    def _write_down(self, goal: str, status: str) -> None:
+        """Keep how a goal went, in the AI's own words, for the next time."""
+        if self.learned is None or not self.cfg.repeat_learned or self.pad.dry_run or status not in ("collected", "not_found") or self._helped:
+            return
+        told = [h.partition(": ")[2] for h in self.history[-4:]]
+        if self.learned.write_down(self.cfg.game, goal, " | ".join(dict.fromkeys(t for t in told if t)),
+                                   status == "collected"):
+            self.cb.log("Wrote a note about this goal for next time.")
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -279,6 +297,7 @@ class Agent:
                     if not self._player_drove:  # a plan asked for before the takeover is out of date
                         self._pending = None
                         self.autodriving = False
+                        self._helped = True
                         if self._episode is not None:
                             self._episode.spoiled = True
                     self._player_drove = True
@@ -484,7 +503,7 @@ class Agent:
 
     def _recall(self, frame: np.ndarray) -> bool:
         """Repeat a step that worked on this very screen before, instead of asking the AI."""
-        if self.learned is None or self.pad.dry_run:
+        if self.learned is None or not self.cfg.repeat_learned or self.pad.dry_run:
             return False
         if self._episode is None:
             self._episode = self.learned.begin(f"{self.cfg.game}|{self.cfg.platform}", self.cfg.objective)
@@ -549,7 +568,7 @@ class Agent:
             if self.recorder is not None:
                 self.recorder.add("already_collected", t.name, t.note)
         self.target = target
-        self._episode, self._wait_gap = None, 0.0
+        self._episode, self._wait_gap, self._helped = None, 0.0, False
         self._not_here = 0
         self.cb.queue_changed()
         if target is None:
@@ -594,7 +613,8 @@ class Agent:
         self._episode = None
         paused = self.target.name if self.target is not None else self.cfg.objective
         self.cfg.objective = rule.objective
-        self.guide_excerpt = ""
+        self.guide_excerpt = self._own_notes(rule.objective)
+        self._helped = False
         self.history.clear()
         self._reset_motion()
         self.cb.log(f"DETOUR: {rule.label} ({reason}) - pausing '{paused}'")
@@ -608,6 +628,9 @@ class Agent:
             return
         self._care_last[rule.key] = time.monotonic()
         self._end_episode(outcome == "done")
+        if outcome == "done":
+            self._write_down(rule.objective, "collected")
+        self._helped = True  # the detour is in between: too little is known about the rest
         if self._care_saved is not None:
             self.cfg.objective, self.guide_excerpt, self.history, self._episode = self._care_saved
             self._care_saved = None
@@ -652,6 +675,7 @@ class Agent:
         """Close the current target (or the single objective) and move on / pause."""
         self._end_episode(status == "collected")
         name = self.target.name if self.target is not None else self.cfg.objective
+        self._write_down(name, status)
         kind = self.target.kind if self.target is not None else "collectible"
         if self.store is not None:
             how = {"collected": "agent", "already_collected": "already"}.get(status, "agent")

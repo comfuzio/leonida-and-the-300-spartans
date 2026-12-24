@@ -85,7 +85,7 @@ def test_ai_plan_gets_the_places_and_works_without_a_guide():
 def test_agent_reads_guide_and_places_for_the_objective():
     from agent import Agent, AgentConfig
     a = Agent.__new__(Agent)
-    a.cfg = AgentConfig(game="GTA VI")
+    a.cfg, a.learned = AgentConfig(game="GTA VI"), None
     assert "Bantam Boxing Gym" in a._reference(None, "Go to the Bantam Boxing Gym")
     a.cfg = AgentConfig()
     assert a._reference(None, "Go to the Bantam Boxing Gym") == ""
