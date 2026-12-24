@@ -55,6 +55,7 @@ from footage import FootageRecorder, Label, Recording, list_recordings, split_li
 from hazards import HAZARD_KINDS
 from leonida_guides import same_game
 from missions import MissionQueue, Target
+from learned import open_steps
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
@@ -637,6 +638,22 @@ class MainWindow(QMainWindow):
         self.interval.setDecimals(1)
         self.interval.setSuffix(" s")
         self.interval.setValue(float(self.settings.value("interval", 6.0)))
+        self.save_calls = QCheckBox("Ask the AI only when needed")
+        self.save_calls.setToolTip("While the route is followed without trouble, or the screen does not change, "
+                                   "Leonida goes on by itself and looks every 30 s instead of every few seconds")
+        self.save_calls.setChecked(self.settings.value("save_calls", True, type=bool))
+        self.use_learned = QCheckBox("Repeat what worked")
+        self.use_learned.setToolTip("Menu and map steps that led to a finished objective are kept on this PC and "
+                                    "repeated without the AI when the same screen comes back for the same objective")
+        self.use_learned.setChecked(self.settings.value("use_learned", True, type=bool))
+        self.forget_btn = _button("Forget", "", 36)
+        self.learned = open_steps()
+        learned_row = QHBoxLayout()
+        learned_row.setSpacing(8)
+        learned_row.addWidget(self.use_learned, 1)
+        learned_row.addWidget(self.forget_btn)
+        self.forget_btn.clicked.connect(self.on_forget_learned)
+        self._show_learned()
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_edit.setClearButtonEnabled(True)
@@ -673,6 +690,8 @@ class MainWindow(QMainWindow):
         af.addRow("Model", model_row)
         af.addRow("Effort", self.effort)
         af.addRow("Plan every", self.interval)
+        af.addRow("Fewer calls", self.save_calls)
+        af.addRow("", learned_row)
         self._ai_form = af
         tabs.addTab(ai, "AI")
 
@@ -2397,7 +2416,8 @@ class MainWindow(QMainWindow):
                           source=self._source(), game_window=prof.captures_game_window,
                           open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
-                          autodrive_available=game.has_autodrive, game=game.search_name)
+                          autodrive_available=game.has_autodrive, game=game.search_name, platform=str(self.platform.currentData()),
+                          save_calls=self.save_calls.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:
@@ -2465,6 +2485,7 @@ class MainWindow(QMainWindow):
                 self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
+                           learned=self.learned if self.use_learned.isChecked() else None,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
                            copilot=self.copilot)
         self._live_behaviour = bcfg
@@ -2523,6 +2544,7 @@ class MainWindow(QMainWindow):
         if live is not None and live.current_character:  # switches made during the run
             self.bh_current.setCurrentText(live.current_character)
             self._live_behaviour = None
+        self._show_learned()
         if self.recorder is not None:
             try:
                 self._last_report = self.recorder.write(self.store)
@@ -2557,6 +2579,18 @@ class MainWindow(QMainWindow):
         h, w = rgb.shape[:2]
         self.bridge.frame.emit(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
 
+    def _show_learned(self) -> None:
+        n = self.learned.count() if self.learned is not None else 0
+        self.forget_btn.setEnabled(n > 0)
+        self.forget_btn.setToolTip(f"Delete the {n} learned step(s) from this PC" if n else "Nothing learned yet")
+
+    def on_forget_learned(self) -> None:
+        n = self.learned.count() if self.learned is not None else 0
+        if n and QMessageBox.question(self, "Learned steps", f"Forget all {n} learned step(s)? Leonida will ask the "
+                                      "AI for them again.") == QMessageBox.StandardButton.Yes:
+            self.learned.clear()
+        self._show_learned()
+
     @Slot(QImage)
     def on_frame(self, img: QImage) -> None:
         self.video.set_image(img)
@@ -2571,7 +2605,8 @@ class MainWindow(QMainWindow):
         if s["planner_busy"]:
             self.t_claude.set(f"{s['calls']} calls", "thinking…", ui.INFO)
         else:
-            self.t_claude.set(f"{s['calls']} calls", f"{_k(s['in'])} in · {_k(s['out'])} out")
+            self.t_claude.set(f"{s['calls']} calls", f"{_k(s['in'])} in · {_k(s['out'])} out"
+                              + (f" · {s['saved']} saved" if s.get("saved") else ""))
         self.t_cost.set(f"{s.get('currency', '$')}{s['cost']:.3f}", f"{_k(s['cache_read'])} cached")
         live = self.controller is not None and not self.controller.dry_run
         self.pad_view.set_state(s["pad"], live)
@@ -2587,6 +2622,7 @@ class MainWindow(QMainWindow):
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
+                     ("save_calls", self.save_calls.isChecked()), ("use_learned", self.use_learned.isChecked()),
                      (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
@@ -2605,6 +2641,9 @@ class MainWindow(QMainWindow):
         finally:
             if self.controller is not None:
                 self.controller.close()
+            if self.learned is not None:
+                self.learned.close()
+                self.learned = None
             if self._logfile is not None:
                 self._logfile.close()
                 self._logfile = None
