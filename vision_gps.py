@@ -80,6 +80,10 @@ class GpsReading:
     # Where the vehicle points on the minimap (same scale as ``angle``). The map turns with the
     # camera, which lags behind the vehicle in turns. None = the game's arrow could not be read.
     heading: float | None = None
+    # The next sharp turn on the visible route: how sharp (radians, + = right; 0 = none in sight) and how
+    # far along the route (fractions of the minimap half-size; about 40 m each on GTA VI's big minimap).
+    turn: float = 0.0
+    turn_at: float = math.inf
 
     def for_vehicle(self) -> "GpsReading":
         """The same route with the error measured from the vehicle's nose instead of the camera."""
@@ -87,6 +91,25 @@ class GpsReading:
             return self
         turn = math.remainder(self.angle - self.heading, math.tau)
         return replace(self, error=max(-1.0, min(1.0, turn / (math.pi / 2))))
+
+
+TURN_STEP, TURN_REACH = 0.15, 1.65  # the route is measured every step up to there (minimap half-sizes)
+SHARP_TURN = math.radians(45)  # gentler bends need no braking
+
+
+def next_turn(points: list[tuple[float, float]], first: float = 0.3, step: float = TURN_STEP) -> tuple[float, float]:
+    """(turn, distance) of the first sharp turn on a route given as points ``step`` apart, the first one
+    ``first`` ahead of the player; (0, inf) when there is none."""
+    if len(points) < 3 or points[0] == points[2]:  # the line starts far from the player: parked beside the road
+        return 0.0, math.inf
+    # Directions over two steps: over one, a bump in the line's edge looks like a bend.
+    way = [(first + (i + 1) * step, math.atan2(b[0] - a[0], a[1] - b[1]))
+           for i, (a, b) in enumerate(zip(points, points[2:])) if math.dist(a, b) > 2]
+    for i, (at, _) in enumerate(way):
+        bends = [math.remainder(w - way[0][1], math.tau) for _, w in way[i:i + 3]]
+        if abs(bends[0]) >= SHARP_TURN:
+            return max(bends, key=abs), at
+    return 0.0, math.inf
 
 
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
@@ -266,27 +289,34 @@ class GpsTracker:
         keep[0] = False
         return np.where(keep[labels], mask, 0).astype(np.uint8) if n > 1 else mask
 
-    def _point_ahead(self, mask: np.ndarray, cx: int, cy: int, reach: float) -> tuple[float, float] | None:
-        """The point ``reach`` pixels along the route, walking along the line from the player. Averaging
-        the whole visible route instead would cut across bends and react to turns that come later."""
+    def _points_ahead(self, mask: np.ndarray, cx: int, cy: int, reaches: list[float]) -> list[tuple[float, float]]:
+        """The points this many pixels (ascending) along the route, walking along the line from the player.
+        Averaging the whole visible route instead would cut across bends and react to turns that come
+        later. The route's end is the last point, however far it was meant to be."""
         road = cv2.dilate(mask, self._kernel)  # bridges one-pixel breaks
         ys, xs = np.nonzero(road)
         if xs.size == 0:
-            return None
+            return []
         d = np.hypot(xs - cx, ys - cy)
         i = int(np.argmin(d))
-        left = reach - float(d[i])  # the line starts a little ahead of the arrow
+        gap = float(d[i])  # the line starts a little ahead of the arrow
         front = np.zeros_like(road)
         front[ys[i], xs[i]] = 255
         seen, edge = front, front
-        steps = 0.0
-        while steps < left:
-            grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
-            new = cv2.subtract(grown, seen)
-            if not new.any():
-                break  # the visible route ends here: aim at its end
-            seen, edge = grown, new
-            steps += 1.0
+        steps, points = 0.0, []
+        for reach in reaches:
+            while steps < reach - gap:
+                grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
+                new = cv2.subtract(grown, seen)
+                if not new.any():  # the visible route ends here: aim at its end
+                    return [*points, self._middle(edge)]
+                seen, edge = grown, new
+                steps += 1.0
+            points.append(self._middle(edge))
+        return points
+
+    @staticmethod
+    def _middle(edge: np.ndarray) -> tuple[float, float]:
         ey, ex = np.nonzero(edge)
         # Near a fork or with the player mid-line the front has two ends: take the one further ahead.
         n, labels = cv2.connectedComponents(edge, connectivity=8)
@@ -342,11 +372,18 @@ class GpsTracker:
             return GpsReading(False, 0.0, 0.0, n, empty.roi_px, center_px, None, mask)
 
         route = np.where(weights > 0, mask, 0).astype(np.uint8)
-        px, py = self._point_ahead(route, cx, cy, self.cfg.look_ahead * 0.5 * min(h, w)) or (cx, cy - 1)
+        half = 0.5 * min(h, w)
+        px, py = (self._points_ahead(route, cx, cy, [self.cfg.look_ahead * half]) or [(cx, cy - 1)])[0]
+        reaches = [half * (0.3 + TURN_STEP * i) for i in range(round((TURN_REACH - 0.3) / TURN_STEP) + 1)]
+        k = 2 if h >= 150 else 1  # half the size is plenty for this, and about 8 times faster
+        small = mask if k == 1 else np.where(cv2.resize(mask, (w // k, h // k), interpolation=cv2.INTER_AREA) > 90,
+                                             np.uint8(255), np.uint8(0))
+        turn, turn_at = next_turn(self._points_ahead(small, cx // k, cy // k, [v / k for v in reaches]))
         mx, my = px - cx, py - cy
         angle = math.atan2(mx, -my)  # 0 = up, +right
         error = max(-1.0, min(1.0, angle / (math.pi / 2)))
-        return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading)
+        return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading,
+                          turn, turn_at)
 
 
 @dataclass
@@ -450,11 +487,14 @@ class SteeringController:
 
     def __init__(self, kp: float = 1.4, kd: float = 5.0, smooth: float = 0.35,
                  cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2,
-                 brake_s: float = 1.2, dead_zone: float = 0.15) -> None:
+                 brake_s: float = 1.2, dead_zone: float = 0.15, turn_from: float = 1.2) -> None:
         self.kp, self.kd, self.smooth = kp, kd, smooth
         self.cruise, self.min_throttle, self.search_throttle = cruise, min_throttle, search_throttle
         self.dead_zone = dead_zone
         self.brake_s = brake_s  # longest braking for one sharp turn
+        self.turn_from = turn_from  # ease off the gas when a sharp turn is this close (see GpsReading.turn_at)
+        self._turns: deque[tuple[float, float]] = deque()  # (time, distance of the turn), the last second
+        self._turn_brake_until = 0.0
         self._brake_since: float | None = None
         self._prev_err: float | None = None  # None: no reading just before, so no rate of change yet
         self._prev_t = time.monotonic()
@@ -463,6 +503,8 @@ class SteeringController:
     def reset(self) -> None:
         self._prev_err, self._steer = None, 0.0
         self._brake_since = None
+        self._turns.clear()
+        self._turn_brake_until = 0.0
         self._prev_t = time.monotonic()
 
     def update(self, reading: GpsReading, speed_scale: float = 1.0) -> ReflexOutput:
@@ -490,7 +532,30 @@ class SteeringController:
         elif self._brake_since is None:
             self._brake_since = now
         brake = 0.35 if self._brake_since is not None and now - self._brake_since < self.brake_s else 0.0
+        slow, turn_brake = self._before_turn(getattr(reading, "turn", 0.0), getattr(reading, "turn_at", math.inf), now)
+        if speed_scale > 0:
+            throttle = max(self.min_throttle, throttle * slow)
+        if turn_brake:
+            throttle, brake = 0.0, max(brake, turn_brake)
         return ReflexOutput(self._stick(), min(1.0, throttle), brake)
+
+    def _before_turn(self, turn: float, at: float, now: float) -> tuple[float, float]:
+        """(factor for the gas, brake) for a sharp turn ``at`` ahead. The gas never goes below the least
+        that moves a parked vehicle, and the brake needs a turn that comes closer quickly: a vehicle that
+        stands or crawls in front of a turn is not held there."""
+        if at > self.turn_from:
+            self._turns.clear()
+            return 1.0, 0.0
+        if self._turns and abs(at - self._turns[-1][1]) > 0.5:
+            self._turns.clear()  # another turn, or a misread line
+        self._turns.append((now, at))
+        while now - self._turns[0][0] > 1.0:
+            self._turns.popleft()
+        was = self._turns[0][1]
+        if was - at >= 0.29 and at > 0.3 and now > self._turn_brake_until + 1.5:
+            self._turn_brake_until = now + 0.5
+        sharp = min(1.0, abs(turn) / (math.pi / 2))
+        return 1.0 - 0.6 * sharp, 0.3 * sharp if now < self._turn_brake_until else 0.0
 
     def _stick(self) -> float:
         a = abs(self._steer)
