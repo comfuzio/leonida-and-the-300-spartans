@@ -9,6 +9,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
   - When the AI said to wait and the screen does not change, it is asked again after 6, 12, 24, then 30 s.
   - **Repeat what worked**: menu and map steps that led to a finished objective are kept on your PC and repeated without the AI when the same screen comes back for the same objective. A step that has no effect, or that was part of a failed attempt, loses its credit. The AI still decides when an objective is finished.
   - The AI's answers are asked to be shorter. The AI tile and the reports show how many calls were saved. Both options are in the AI tab.
+- **No endless map searches.** After 6 map moves in a row without a destination the AI is told to settle for a known place. After 12 (24 when it is known where the target is) Leonida gives up on the target and goes on with the next one; a dry run pauses. One earlier run scanned the map 26 times for an item that its guide did not list.
 - **Notes**: write your own tips for the AI (AI tab, **Notes…**). Leonida also notes how it finished a goal, or that it did not find something there, and reads that the next time.
 - Fixed: after an autodrive of more than 6 seconds, the AI was not told that the minimap was back, so Leonida could stand still at the destination.
 - **PC games: the right window, the whole picture, and no blind driving.**
