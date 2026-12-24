@@ -2,6 +2,8 @@
 
 **An AI autopilot for open-world driving games, built for GTA VI's state of Leonida.** It watches the screen, plays with a virtual controller, and uses Claude as its brain.
 
+> **This is not a PC port of GTA VI.** Leonida contains no game files or game code and cannot run the game. You need your own legal copy, running on your own console or PC; Leonida only looks at the picture and presses controller buttons. It has nothing to do with other projects that have "Leonida" in their name.
+
 > ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
 
 [![Build packages](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml/badge.svg)](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml)
