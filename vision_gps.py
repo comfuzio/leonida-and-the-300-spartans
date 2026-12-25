@@ -57,6 +57,10 @@ class MinimapConfig:
     # Steer toward the point this far along the route (fractions of the minimap half-size). Further
     # ahead cuts across bends, over the pavement.
     look_ahead: float = 0.6
+    # ... but never so far that the straight way there leaves the route by more than this (same unit;
+    # 0.05 is about 2 m on GTA VI's big minimap): in a bend, and beside the line, the aim comes closer.
+    aim_off: float = 0.05
+    aim_nearest: float = 0.3
     # A route is a line: pieces shorter than this (fraction of the frame height) are map icons, the
     # ring around the destination, or scenery. GTA VI's icons are ~0.025-0.035.
     min_length: float = 0.045
@@ -110,6 +114,19 @@ def next_turn(points: list[tuple[float, float]], first: float = 0.3, step: float
         if abs(bends[0]) >= SHARP_TURN:
             return max(bends, key=abs), at
     return 0.0, math.inf
+
+
+def aim_point(way: list[tuple[float, float]], player: tuple[float, float], off: float) -> tuple[float, float]:
+    """The furthest of these route points (nearest first) that can be reached in a straight line without
+    leaving the route by more than ``off``. A point past a bend would lead across the pavement."""
+    best = way[0]
+    for i in range(1, len(way)):
+        dx, dy = way[i][0] - player[0], way[i][1] - player[1]
+        length = math.hypot(dx, dy)
+        if length < 1 or any(abs((x - player[0]) * dy - (y - player[1]) * dx) > off * length for x, y in way[:i]):
+            break
+        best = way[i]
+    return best
 
 
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
@@ -373,7 +390,10 @@ class GpsTracker:
 
         route = np.where(weights > 0, mask, 0).astype(np.uint8)
         half = 0.5 * min(h, w)
-        px, py = (self._points_ahead(route, cx, cy, [self.cfg.look_ahead * half]) or [(cx, cy - 1)])[0]
+        near, far = min(self.cfg.aim_nearest, self.cfg.look_ahead), self.cfg.look_ahead
+        steps = max(1, round((far - near) / 0.05))
+        way = self._points_ahead(route, cx, cy, [half * (near + (far - near) * i / steps) for i in range(steps + 1)])
+        px, py = aim_point(way, (cx, cy), max(3.0, self.cfg.aim_off * half)) if way else (cx, cy - 1)
         reaches = [half * (0.3 + TURN_STEP * i) for i in range(round((TURN_REACH - 0.3) / TURN_STEP) + 1)]
         k = 2 if h >= 150 else 1  # half the size is plenty for this, and about 8 times faster
         small = mask if k == 1 else np.where(cv2.resize(mask, (w // k, h // k), interpolation=cv2.INTER_AREA) > 90,

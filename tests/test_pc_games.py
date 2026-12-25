@@ -17,7 +17,7 @@ def _frame_with_route(roi, center, bgr, turn_right=True):
     cv2.rectangle(img, (x0, y0), (x1, y1), (45, 45, 45), -1)
     cx, cy = x0 + int(center[0] * (x1 - x0)), y0 + int(center[1] * (y1 - y0))
     dx = 1 if turn_right else -1
-    pts = np.array([(cx, cy), (cx, cy - 20), (cx + dx * 35, cy - 40)], np.int32)
+    pts = np.array([(cx, cy), (cx, cy - 10), (cx + dx * 35, cy - 30)], np.int32)
     cv2.polylines(img, [pts], False, bgr, 5)
     return img
 

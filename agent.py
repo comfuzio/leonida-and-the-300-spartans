@@ -56,6 +56,7 @@ class AgentConfig:
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
     compass: CompassConfig = field(default_factory=CompassConfig)
+    stick_dead_zone: float = 0.15  # how much of the left stick's travel the game ignores in a vehicle
     game: str = ""  # guide name of the game ("GTA VI"): which place list fits
     # Fewer AI calls: the interval call is skipped while the route is followed without trouble, a first
     # "stuck" is only answered with a reverse, and an unchanged screen is not asked about again and again.
@@ -148,7 +149,7 @@ class Agent:
         self.guide_excerpt = self._reference(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
         self.compass = CompassTracker(cfg.compass)
-        self.steer = SteeringController()
+        self.steer = SteeringController(dead_zone=cfg.stick_dead_zone)
         self.turn_round = TurnAround()
         self._close_told = float("-inf")  # when the AI was told that the destination is right here
         self.look = SteeringController(kd=0.25, dead_zone=0.0)  # turns the camera on foot
