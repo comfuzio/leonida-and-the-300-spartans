@@ -565,6 +565,75 @@ class ReflexOutput:
     brake: float
 
 
+def destination_close(frame: np.ndarray, reading: GpsReading) -> bool:
+    """Is the destination's drop right beside the player on the minimap (about 35 m or less in a car)?"""
+    x0, y0, x1, y1 = reading.roi_px
+    chart = frame[y0:y1, x0:x1]
+    if chart.size == 0:
+        return False
+    lo, hi = ROUTE_COLORS["teal"]
+    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    cx, cy = reading.center_px
+    tip = 0.01 * frame.shape[0]  # the place is where the drop points, below its middle
+    return any(math.hypot(x0 + x - cx, y0 + y + tip - cy) < 0.065 * frame.shape[0]
+               for x, y, *_ in _drops(mask, frame.shape[0]))
+
+
+class TurnAround:
+    """Turns a vehicle whose route starts behind it. The minimap shows next to nothing below the player's arrow,
+    so there is no line to follow; the destination's marker tells the side. The vehicle turns to one side until
+    the route is back or the marker is ahead, although the marker can jump to the other edge on the way."""
+
+    WAIT = 0.7  # the route line can be misread for a moment
+    AHEAD = 0.35  # marker this close to the middle: done (the edge of the picture is about 0.5)
+    BEHIND = 0.6
+    ON_ROUTE = 0.7  # the line is back, but at the side (1 = 90 degrees) it is soon lost again: turn on
+    LIMIT = 25.0
+    REST = 20.0  # after giving up
+    REVERSES = 4  # against kerbs and fences, without asking the AI
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.side = 0.0  # 0 = not turning
+        self.gave_up = False
+        self.reverses = 0
+        self._no_route: float | None = None
+        self._since = 0.0
+        self._rest_until = float("-inf")
+
+    @property
+    def active(self) -> bool:
+        return self.side != 0.0
+
+    def update(self, route: float | None, compass: CompassReading, now: float) -> ReflexOutput | None:
+        """What to press while turning; None = nothing to turn for, drive as usual. ``route``: the steering
+        error of the route line, None without a line. ``gave_up`` is True once when it took too long."""
+        self.gave_up = False
+        if route is not None and (not self.active or abs(route) < self.ON_ROUTE):
+            self._no_route, self.side, self.reverses = None, 0.0, 0
+            return None
+        if self._no_route is None:
+            self._no_route = now
+        if not self.active:
+            if (now - self._no_route < self.WAIT or now < self._rest_until or not compass.found
+                    or abs(compass.error) < self.BEHIND):
+                return None
+            self.side, self._since, self.reverses = math.copysign(1.0, compass.error), now, 0
+        elif route is None and compass.found and abs(compass.error) < self.AHEAD:
+            self.side = 0.0
+            return None
+        elif now - self._since > self.LIMIT:
+            self.side, self.gave_up, self._rest_until = 0.0, True, now + self.REST
+            return None
+        t = now - self._since
+        if t < 0.6:
+            return ReflexOutput(self.side, 0.0, 0.35)  # slow down first
+        # One firm press starts the engine of a parked car, 0.35 keeps it rolling.
+        return ReflexOutput(self.side, 0.7 if t < 1.1 else 0.35, 0.0)
+
+
 class SteeringController:
     """PD steering with EMA smoothing; throttle backs off in sharp turns. ``dead_zone``: games ignore
     the first part of the stick's travel, so small corrections start just past it."""
