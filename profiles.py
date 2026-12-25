@@ -47,6 +47,7 @@ class GameProfile:
     minimap_center: tuple[float, float] = (0.495, 0.76)  # player arrow inside the minimap box
     # Other (box, arrow) pairs the game can use, e.g. GTA VI's smaller dynamic minimap
     minimap_alternatives: tuple[tuple[tuple[float, float, float, float], tuple[float, float]], ...] = ()
+    stick_dead_zone: float = 0.15  # how much of the left stick's travel the game ignores in a vehicle
     minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
@@ -138,6 +139,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         minimap_center=(0.498, 0.749),
         minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
         autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",
+        stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint."),

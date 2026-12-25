@@ -63,7 +63,7 @@ def _tracker():
 def test_route_is_read_in_both_minimap_sizes(layout, inverted):
     for side in (-1, 1):
         img = _scene()
-        cx, cy = _minimap(img, layout, [(0, -12), (side * 5, -25), (side * 35, -35)], inverted)
+        cx, cy = _minimap(img, layout, [(0, -8), (side * 5, -14), (side * 35, -24)], inverted)
         r = _tracker().analyze(img)
         assert r.found and r.color == "teal" and r.error * side > 0.1
         assert abs(r.center_px[0] - cx) <= 1 and abs(r.center_px[1] - cy) <= 1
