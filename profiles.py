@@ -15,6 +15,8 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
+from autodrive import GTA_VI_COMBO
+
 from capture import DEFAULT_WINDOW_TITLES
 
 
@@ -52,6 +54,7 @@ class GameProfile:
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
     has_autodrive: bool = True  # the game can drive itself to the waypoint
+    autodrive_bars: bool = False  # its autodrive runs in a cinematic camera with black bars (autodrive.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
@@ -138,7 +141,8 @@ GAME_PROFILES: dict[str, GameProfile] = {
         minimap_roi=(0.0166, 0.7587, 0.2344, 0.9740),
         minimap_center=(0.498, 0.749),
         minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
-        autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",
+        autodrive_combo=GTA_VI_COMBO,  # used by hand on a PS5
+        autodrive_bars=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
@@ -219,15 +223,17 @@ def window_titles_for(platform_key: str | None, game_key: str | None) -> tuple[s
 
 
 def parse_combo(text: str) -> list[tuple[str, float]]:
-    """'DPAD_DOWN:1.2, START, B:1.2' -> [('DPAD_DOWN', 1.2), ('START', 0.15), ('B', 1.2)]."""
+    """'DPAD_DOWN:0.7, START, B:1.5' -> [('DPAD_DOWN', 0.7), ('START', 0.15), ('B', 1.5)]. With "+" the next
+    button is pressed while the one before stays down: 'DPAD_DOWN:0.7+START' -> [..., ('+START', 0.15)]."""
     from controller import BUTTONS
 
     steps: list[tuple[str, float]] = []
-    for part in text.replace(";", ",").split(","):
+    for part in text.replace(";", ",").replace("+", ",+").split(","):
         part = part.strip()
         if not part:
             continue
-        name, _, hold = part.partition(":")
+        with_last = part.startswith("+") and bool(steps)
+        name, _, hold = part.lstrip("+").partition(":")
         name = name.strip().upper()
         if name not in BUTTONS:
             raise ValueError(f"Unknown button '{name}' (use: {', '.join(sorted(BUTTONS))})")
@@ -235,7 +241,7 @@ def parse_combo(text: str) -> list[tuple[str, float]]:
             secs = float(hold) if hold.strip() else 0.15
         except ValueError:
             raise ValueError(f"Bad hold time in '{part}'") from None
-        steps.append((name, max(0.05, min(5.0, secs))))
+        steps.append(("+" * with_last + name, max(0.05, min(5.0, secs))))
     if not steps:
         raise ValueError("Empty button sequence")
     return steps

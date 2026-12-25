@@ -587,16 +587,28 @@ class ReflexOutput:
 
 def destination_close(frame: np.ndarray, reading: GpsReading) -> bool:
     """Is the destination's drop right beside the player on the minimap (about 35 m or less in a car)?"""
-    x0, y0, x1, y1 = reading.roi_px
-    chart = frame[y0:y1, x0:x1]
-    if chart.size == 0:
-        return False
-    lo, hi = ROUTE_COLORS["teal"]
-    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    x0, y0, _, _ = reading.roi_px
     cx, cy = reading.center_px
     tip = 0.01 * frame.shape[0]  # the place is where the drop points, below its middle
     return any(math.hypot(x0 + x - cx, y0 + y + tip - cy) < 0.065 * frame.shape[0]
-               for x, y, *_ in _drops(mask, frame.shape[0]))
+               for x, y in _minimap_drops(frame, reading))
+
+
+def destination_on_minimap(frame: np.ndarray, reading: GpsReading) -> bool:
+    """Is the destination within the minimap? A place further away has its drop on the minimap's edge."""
+    x0, y0, x1, y1 = reading.roi_px
+    edge = 0.022 * frame.shape[0]
+    return any(edge < x < x1 - x0 - edge and edge < y < y1 - y0 - edge for x, y in _minimap_drops(frame, reading))
+
+
+def _minimap_drops(frame: np.ndarray, reading: GpsReading) -> list[tuple[float, float]]:
+    x0, y0, x1, y1 = reading.roi_px
+    chart = frame[y0:y1, x0:x1]
+    if chart.size == 0:
+        return []
+    lo, hi = ROUTE_COLORS["teal"]
+    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    return [(x, y) for x, y, *_ in _drops(mask, frame.shape[0])]
 
 
 class TurnAround:
@@ -793,6 +805,12 @@ class StuckDetector:
         self._charts: deque[tuple[float, np.ndarray]] = deque()  # minimaps while pushing, ~10 per second
         self._still: deque[tuple[float, bool]] = deque()  # (time, got nowhere in the last lag_s)
         self._moved = False  # since the gas came on
+
+    @property
+    def moving(self) -> bool:
+        """The gas is on and the vehicle gets somewhere, read from the minimap over the last second."""
+        lately = [still for t, still in self._still if self._still[-1][0] - t <= self.HOLD_S]
+        return len(lately) >= 5 and sum(lately) < 0.2 * len(lately)
 
     def _forget_charts(self) -> None:
         self._charts.clear()

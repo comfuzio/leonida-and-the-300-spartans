@@ -220,7 +220,7 @@ class LocalBrain:
         if not self.model:
             raise ValueError("Choose a local vision model first (press Refresh to list them)")
         self.rules = rules or system_rules("A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options.",
-                                           "BACK", "DPAD_DOWN:1.2, START, B:1.2")
+                                           "BACK", "DPAD_DOWN:0.7+START, B:1.5")
         self.effort = effort  # local servers have no effort setting; kept for logs
         self.timeout = timeout
         self.usage = Usage()
