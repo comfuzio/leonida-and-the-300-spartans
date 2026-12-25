@@ -136,9 +136,9 @@ def _arrow_score(gray: np.ndarray, lay: MinimapLayout) -> int:
     """``_disc_score`` at the spot this layout puts the player arrow."""
     h, w = gray.shape[:2]
     x0, y0, x1, y1 = lay.roi
-    # radius: inside the disc, outside the arrow
+    # radius: inside the disc, outside the arrow: it must not reach the street around the disc
     return _disc_score(gray, (x0 + lay.center[0] * (x1 - x0)) * w, (y0 + lay.center[1] * (y1 - y0)) * h,
-                       0.04 * (y1 - y0) * h)
+                       0.033 * (y1 - y0) * h)
 
 
 def _disc_score(gray: np.ndarray, cx: float, cy: float, radius: float) -> int:

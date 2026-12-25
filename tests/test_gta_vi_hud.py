@@ -89,6 +89,24 @@ def test_hidden_minimap_gives_no_route_until_it_returns():
     assert gps.analyze(shown).found and not gps.hidden
 
 
+@pytest.mark.parametrize("layout", [BIG, SMALL], ids=["always visible", "dynamic"])
+def test_minimap_is_seen_on_pale_streets(layout):
+    """Real pictures: the disc is only a little wider than the arrow, and pale sand or concrete around it
+    must not be mistaken for a hidden minimap."""
+    gps = _tracker()
+    img = np.full((H, W, 3), (200, 210, 220), np.uint8)
+    cx, cy = _minimap(img, layout, [(0, -12), (0, -50)])
+    # the pale street right up to the edge of the disc
+    mask = np.zeros((H, W), np.uint8)
+    cv2.circle(mask, (cx, cy), 11, 255, -1)
+    cv2.circle(mask, (cx, cy), 5 if layout is BIG else 4, 0, -1)
+    img[mask > 0] = (200, 210, 220)
+    cv2.line(img, (cx, cy - 12), (cx, cy - 50), TEAL, 5)
+    for _ in range(gps.cfg.hide_after + 5):
+        r = gps.analyze(img)
+    assert gps.shown and r.found
+
+
 def test_an_icon_over_the_arrow_for_a_moment_changes_nothing():
     gps = _tracker()
     img = _scene()
