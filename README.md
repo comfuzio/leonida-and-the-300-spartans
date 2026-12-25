@@ -90,6 +90,18 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 | `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
 
+## First steps (Windows and a PS5)
+
+1. **Download** the app and unzip it (next section), then open `Leonida.exe`.
+2. **Install the controller driver**: `winget install --id ViGEm.ViGEmBus`. For a virtual DualSense, install [VIIPER](#video-source-capture-tab) instead.
+3. **Connect to the PS5** with a Remote Play app (PS Remote Play, Asobi, chiaki-ng) and start the game. Turn your own controller off, so that Leonida's becomes player 1.
+4. **Check the picture**: Leonida finds the Remote Play window by itself and shows it. The red corners should sit around the minimap. For a capture card, pick it in the **Capture** tab.
+5. **Check the controller**: untick **Dry run**, open the **Controls** tab and press **Test input → START → Press once**. The game's pause menu should open. This costs nothing.
+6. **Choose the AI**: in the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
+7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
+
+**F12** or the red button lets go of all controls at once.
+
 ## Download (Windows)
 
 The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need the **ViGEmBus driver** (`winget install --id ViGEm.ViGEmBus`) and an AI key.
