@@ -54,6 +54,7 @@ class GameProfile:
     surface_button: str = ""  # held to swim up when the air runs low
     air_bar: tuple[float, float, float, float] | None = None  # the oxygen meter without its icon, see read_air
     study_button: str = ""  # with the focus trigger LT held; "" = nothing to study in this game
+    stick_dead_zone: float = 0.15  # how much of the left stick's travel the game ignores in a vehicle
     minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
@@ -86,7 +87,7 @@ class GameProfile:
             minimap.center = tuple(hud.center)
         if hud.outer is not None:
             minimap.outer_radius = hud.outer
-        return minimap, CompassConfig(enabled=self.has_compass)
+        return minimap, CompassConfig(enabled=self.has_compass, drop_pin=not self.custom)
 
     @property
     def color_names(self) -> tuple[str, ...]:
@@ -149,6 +150,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         minimap_center=(0.498, 0.749),
         minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
         autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",
+        stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint."),

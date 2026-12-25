@@ -31,7 +31,7 @@ from places import place_notes
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MinimapConfig, SteeringController,
-                        StuckDetector, draw_overlay, steering_source)
+                        ReflexOutput, StuckDetector, TurnAround, destination_close, draw_overlay, steering_source)
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +81,7 @@ class AgentConfig:
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
     compass: CompassConfig = field(default_factory=CompassConfig)
+    stick_dead_zone: float = 0.15  # how much of the left stick's travel the game ignores in a vehicle
     game: str = ""  # guide name of the game ("GTA VI"): which place list fits
     # Fewer AI calls: the interval call is skipped while the route is followed without trouble, a first
     # "stuck" is only answered with a reverse, and an unchanged screen is not asked about again and again.
@@ -182,7 +183,9 @@ class Agent:
         self.guide_excerpt = self._reference(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
         self.compass = CompassTracker(cfg.compass)
-        self.steer = SteeringController()
+        self.steer = SteeringController(dead_zone=cfg.stick_dead_zone)
+        self.turn_round = TurnAround()
+        self._close_told = float("-inf")  # when the AI was told that the destination is right here
         self.look = SteeringController(kd=0.25, dead_zone=0.0)  # turns the camera on foot
         self.stuck = StuckDetector()
 
@@ -341,6 +344,7 @@ class Agent:
                     self._player_drove = True
                     self._macro, self._macro_held = [], None
                     self.steer.reset()
+                    self.turn_round.reset()
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "YOU (co-pilot)"
@@ -350,6 +354,7 @@ class Agent:
                         self._episode.spoiled = True
                     self._wait_gap = 0.0
                     self.steer.reset()
+                    self.turn_round.reset()
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
@@ -359,6 +364,7 @@ class Agent:
                     self.action, self._action_until, self.autodriving = "wait", 0.0, False
                     self._wait_gap = 0.0
                     self.steer.reset()
+                    self.turn_round.reset()
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "GAME NOT IN FRONT"
@@ -425,7 +431,7 @@ class Agent:
     def _maybe_plan(self, frame: np.ndarray, reading, compass, is_stuck: bool) -> None:
         now = time.monotonic()
         # "Lost" only when neither the minimap route nor the compass pin is visible (arrived?).
-        if reading.found or compass.found or self.action != "follow_gps":
+        if reading.found or compass.found or self.turn_round.active or self.action != "follow_gps":
             self._route_lost_since = None
         elif self._route_lost_since is None:
             self._route_lost_since = now
@@ -435,7 +441,10 @@ class Agent:
         if is_stuck and self.cfg.auto_unstuck and now >= self._unstuck_until and self.action == "follow_gps":
             # Reversing is for vehicles; on foot a stuck character just asks the planner (below).
             self._unstuck_until = now + 1.5
-            if self.cfg.save_calls and now - self._auto_reverse_t > 20.0:
+            if self.turn_round.active:
+                self.turn_round.reverses += 1
+            if self.cfg.save_calls and (now - self._auto_reverse_t > 20.0
+                                        or 0 < self.turn_round.reverses <= TurnAround.REVERSES):
                 is_stuck = False  # a reverse usually does it; the AI is asked when it happens again
                 self.saved_calls += 1
             self._auto_reverse_t = now
@@ -977,6 +986,13 @@ class Agent:
         # on foot the compass bearing comes first.
         # In a vehicle the error counts from its nose, not from the camera that lags behind it.
         route = reading.for_vehicle() if act == "follow_gps" else reading
+        if act != "follow_gps":
+            self.turn_round.reset()
+        else:
+            out = self._turn_round(reading, compass, frame, now)
+            if out is not None:
+                self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=out.throttle * (speed > 0), lt=out.brake)
+                return
         source = steering_source(route, compass, prefer_compass=(act == "sprint"))
         out = (self.steer if act == "follow_gps" else self.look).update(source, speed)
         if act == "follow_gps":
@@ -1140,6 +1156,35 @@ class Agent:
         fire = self.action == "defend" and ready and now % 0.6 < 0.2  # single shots
         self._hold_only(self.cfg.study_button if self.action == "study" and ready else None)
         self.pad.set_axes(lx=0.0, ly=0.0, rx=look_stick(right), ry=look_stick(up), lt=1.0, rt=float(fire))
+
+    def _turn_round(self, reading, compass, frame: np.ndarray | None, now: float):
+        """Turn the vehicle when the route lies behind it; None = drive as usual."""
+        # Without a minimap a missing route says nothing.
+        if not reading.found and not self.gps.shown and not self.turn_round.active:
+            self.turn_round.reset()
+            return None
+        if not reading.found and now - self._close_told < 8.0:
+            return ReflexOutput(0.0, 0.0, 0.0)  # roll out and wait for the AI's answer
+        was = self.turn_round.active
+        out = self.turn_round.update(reading.for_vehicle().error if reading.found else None, compass, now)
+        if out is not None and not was:
+            if now - self._close_told > 60.0 and frame is not None and destination_close(frame, reading):
+                self.turn_round.reset()
+                self._close_told = now
+                self._foot_event = ("the route has ended and the destination is close by, beside or behind the "
+                                    "vehicle: stop and walk there, or drive on with follow_gps")
+                self.cb.log("The destination is close by, beside or behind the vehicle: asking the AI.")
+                return ReflexOutput(0.0, 0.0, 0.0)
+            self.steer.reset()
+            self.cb.log(f"The route lies behind: turning round to the {'right' if out.steer > 0 else 'left'}.")
+        elif was and out is None:
+            self.steer.reset()
+            if self.turn_round.gave_up:
+                self._foot_event = "could not turn the vehicle round towards the destination - find another way"
+                self.cb.log("Turning round took too long: asking the AI.")
+            else:
+                self.cb.log("Turned round.")
+        return out
 
     def _apply_approach(self, frame: np.ndarray | None, speed: float, now: float) -> None:
         """Walk to the spot the AI pointed at, keeping it centred with the camera."""

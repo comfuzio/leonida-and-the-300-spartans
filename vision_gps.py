@@ -57,6 +57,10 @@ class MinimapConfig:
     # Steer toward the point this far along the route (fractions of the minimap half-size). Further
     # ahead cuts across bends, over the pavement.
     look_ahead: float = 0.6
+    # ... but never so far that the straight way there leaves the route by more than this (same unit;
+    # 0.05 is about 2 m on GTA VI's big minimap): in a bend, and beside the line, the aim comes closer.
+    aim_off: float = 0.05
+    aim_nearest: float = 0.3
     # A route is a line: pieces shorter than this (fraction of the frame height) are map icons, the
     # ring around the destination, or scenery. GTA VI's icons are ~0.025-0.035.
     min_length: float = 0.045
@@ -110,6 +114,19 @@ def next_turn(points: list[tuple[float, float]], first: float = 0.3, step: float
         if abs(bends[0]) >= SHARP_TURN:
             return max(bends, key=abs), at
     return 0.0, math.inf
+
+
+def aim_point(way: list[tuple[float, float]], player: tuple[float, float], off: float) -> tuple[float, float]:
+    """The furthest of these route points (nearest first) that can be reached in a straight line without
+    leaving the route by more than ``off``. A point past a bend would lead across the pavement."""
+    best = way[0]
+    for i in range(1, len(way)):
+        dx, dy = way[i][0] - player[0], way[i][1] - player[1]
+        length = math.hypot(dx, dy)
+        if length < 1 or any(abs((x - player[0]) * dy - (y - player[1]) * dx) > off * length for x, y in way[:i]):
+            break
+        best = way[i]
+    return best
 
 
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
@@ -373,7 +390,10 @@ class GpsTracker:
 
         route = np.where(weights > 0, mask, 0).astype(np.uint8)
         half = 0.5 * min(h, w)
-        px, py = (self._points_ahead(route, cx, cy, [self.cfg.look_ahead * half]) or [(cx, cy - 1)])[0]
+        near, far = min(self.cfg.aim_nearest, self.cfg.look_ahead), self.cfg.look_ahead
+        steps = max(1, round((far - near) / 0.05))
+        way = self._points_ahead(route, cx, cy, [half * (near + (far - near) * i / steps) for i in range(steps + 1)])
+        px, py = aim_point(way, (cx, cy), max(3.0, self.cfg.aim_off * half)) if way else (cx, cy - 1)
         reaches = [half * (0.3 + TURN_STEP * i) for i in range(round((TURN_REACH - 0.3) / TURN_STEP) + 1)]
         k = 2 if h >= 150 else 1  # half the size is plenty for this, and about 8 times faster
         small = mask if k == 1 else np.where(cv2.resize(mask, (w // k, h // k), interpolation=cv2.INTER_AREA) > 90,
@@ -400,6 +420,10 @@ class CompassConfig:
     heading: tuple[float, float] = (0.5, 0.034)  # the arrow in the middle of the bar, frame fractions
     hide_after: int = 10  # frames without that arrow before the bar counts as hidden
     ring: float = 0.055  # width (fraction of the frame height) of the selected pin with its ring
+    # GTA VI: the destination is a drop with a hole (or any icon inside a ring). Other teal icons are the
+    # player's own car and home. Close by, the drop leaves the bar and stands in the picture itself.
+    drop_pin: bool = True
+    focal: float = 0.584  # of the picture's width: about 81 degrees, measured on a PS5
 
 
 @dataclass
@@ -410,6 +434,49 @@ class CompassReading:
     roi_px: tuple[int, int, int, int]
     center_x_px: int
     color: str | None = None
+
+
+def _drop_shape() -> np.ndarray:
+    m = np.zeros((40, 36), np.uint8)
+    cv2.circle(m, (18, 17), 17, 255, -1)
+    cv2.fillPoly(m, [np.array([(4, 26), (32, 26), (18, 39)], np.int32)], 255)
+    cv2.circle(m, (18, 17), 7, 0, -1)
+    return m > 0
+
+
+_DROP = _drop_shape()
+_DROP_LIKE = 0.62  # overlap with that shape: real pins 0.65-0.86, car and home icons at most 0.53
+
+
+def _drops(mask: np.ndarray, frame_h: int) -> list[tuple[float, float, float, float]]:
+    """(x, y, area, likeness) of every destination drop in a teal mask."""
+    out = []
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    lo, hi = 0.012 * frame_h, 0.03 * frame_h  # the drop is 0.016 wide and 0.018 high
+    for i in np.flatnonzero((stats[:, 2] > lo) & (stats[:, 2] < hi) & (stats[:, 3] > 1.2 * lo) & (stats[:, 3] < hi)):
+        if i == 0:
+            continue
+        x, y, w, h, area = stats[i].tolist()
+        blob = (labels[y:y + h, x:x + w] == i).astype(np.uint8) * 255
+        blob = cv2.resize(blob, _DROP.shape[::-1], interpolation=cv2.INTER_LINEAR) > 127
+        like = float((blob & _DROP).sum() / (blob | _DROP).sum())
+        if like >= _DROP_LIKE and blob[14:20, 15:21].mean() < 0.4:  # the hole
+            out.append((x + w / 2, y + h / 2, float(area), like))
+    return out
+
+
+def _is_ring(mask: np.ndarray, x: float, y: float, frame_h: int) -> bool:
+    """Is there a ring of arcs around this point, with a gap between it and the icon inside?"""
+    r = 0.03 * frame_h
+    x0, y0 = max(0, int(x - r)), max(0, int(y - r))
+    ys, xs = np.nonzero(mask[y0:int(y + r) + 1, x0:int(x + r) + 1])
+    if xs.size < 8:
+        return False
+    dx, dy = xs + x0 + 0.5 - x, ys + y0 + 0.5 - y
+    dist = np.hypot(dx, dy) / frame_h
+    arcs = (dist > 0.016) & (dist < 0.028)
+    sides = [((dx * a > 0) & (dy * b > 0) & arcs).sum() for a in (-1, 1) for b in (-1, 1)]
+    return min(sides) >= 2 and arcs.mean() > 0.4
 
 
 class CompassTracker:
@@ -451,16 +518,53 @@ class CompassTracker:
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
             m = cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
             n, _, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
-            for x, y, area in self._pins(stats[1:n], self.cfg.ring * fh):
+            pins = self._pins(stats[1:n], self.cfg.ring * fh)
+            if self.cfg.drop_pin and name == "teal":
+                pins = [p for p in pins if _is_ring(m, p[0], p[1], fh)] + [d[:3] for d in _drops(m, fh)]
+            for x, y, area in pins:
                 if (area >= min_area and self.cfg.pin_y[0] <= (ry0 + y) / fh <= self.cfg.pin_y[1]
                         and (best is None or area > best[0])):
                     best = (area, x, y, name)
+        if self.cfg.drop_pin and (best is None or best[3] != "teal"):
+            near = self._in_picture(frame, empty)
+            if near is not None:
+                return near
         if best is None:
             return empty
         _, mx, my, color = best
         mx_px, my_px = int(rx0 + mx), int(ry0 + my)
         err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * fw)))
         return CompassReading(True, err, (mx_px, my_px), empty.roi_px, cx, color)
+
+    def _in_picture(self, frame: np.ndarray, empty: CompassReading) -> CompassReading | None:
+        """The destination's drop in the picture, with the distance below it. When the destination is out
+        of view, the drop waits at the left or right edge."""
+        if "teal" not in self.cfg.hsv_ranges or not self._presence.seen:
+            return None
+        fh, fw = frame.shape[:2]
+        scale = min(1.0, 1280 / fw)
+        img = frame if scale == 1.0 else cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        h, w = img.shape[:2]
+        top = int(0.10 * h)  # below the bar, above the minimap
+        view = img[top:int(0.75 * h)]
+        lo, hi = self.cfg.hsv_ranges["teal"]
+        hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+        found = None
+        for x, y, _, like in _drops(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)), h):
+            at_edge = min(x, w - x) < 0.03 * w
+            if not at_edge:
+                text = hsv[int(y + 0.017 * h):int(y + 0.042 * h), max(0, int(x - 0.02 * h)):int(x + 0.02 * h)]
+                if ((text[..., 1] < 70) & (text[..., 2] > 150)).sum() < 6e-5 * h * h:
+                    continue
+            if found is None or like > found[2]:
+                found = (x, y, like, at_edge)
+        if found is None:
+            return None
+        x, y, _, at_edge = found
+        side = x / w - self.cfg.center_x
+        # The bar shows about 83 degrees to each side; bring the angle in the picture to that scale.
+        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side / self.cfg.focal)) / 83
+        return CompassReading(True, err, (int(x / scale), int((y + top) / scale)), empty.roi_px, empty.center_x_px, "teal")
 
 
 def steering_source(route: GpsReading, compass: CompassReading, prefer_compass: bool = False):
@@ -479,6 +583,75 @@ class ReflexOutput:
     steer: float
     throttle: float
     brake: float
+
+
+def destination_close(frame: np.ndarray, reading: GpsReading) -> bool:
+    """Is the destination's drop right beside the player on the minimap (about 35 m or less in a car)?"""
+    x0, y0, x1, y1 = reading.roi_px
+    chart = frame[y0:y1, x0:x1]
+    if chart.size == 0:
+        return False
+    lo, hi = ROUTE_COLORS["teal"]
+    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    cx, cy = reading.center_px
+    tip = 0.01 * frame.shape[0]  # the place is where the drop points, below its middle
+    return any(math.hypot(x0 + x - cx, y0 + y + tip - cy) < 0.065 * frame.shape[0]
+               for x, y, *_ in _drops(mask, frame.shape[0]))
+
+
+class TurnAround:
+    """Turns a vehicle whose route starts behind it. The minimap shows next to nothing below the player's arrow,
+    so there is no line to follow; the destination's marker tells the side. The vehicle turns to one side until
+    the route is back or the marker is ahead, although the marker can jump to the other edge on the way."""
+
+    WAIT = 0.7  # the route line can be misread for a moment
+    AHEAD = 0.35  # marker this close to the middle: done (the edge of the picture is about 0.5)
+    BEHIND = 0.6
+    ON_ROUTE = 0.7  # the line is back, but at the side (1 = 90 degrees) it is soon lost again: turn on
+    LIMIT = 25.0
+    REST = 20.0  # after giving up
+    REVERSES = 4  # against kerbs and fences, without asking the AI
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.side = 0.0  # 0 = not turning
+        self.gave_up = False
+        self.reverses = 0
+        self._no_route: float | None = None
+        self._since = 0.0
+        self._rest_until = float("-inf")
+
+    @property
+    def active(self) -> bool:
+        return self.side != 0.0
+
+    def update(self, route: float | None, compass: CompassReading, now: float) -> ReflexOutput | None:
+        """What to press while turning; None = nothing to turn for, drive as usual. ``route``: the steering
+        error of the route line, None without a line. ``gave_up`` is True once when it took too long."""
+        self.gave_up = False
+        if route is not None and (not self.active or abs(route) < self.ON_ROUTE):
+            self._no_route, self.side, self.reverses = None, 0.0, 0
+            return None
+        if self._no_route is None:
+            self._no_route = now
+        if not self.active:
+            if (now - self._no_route < self.WAIT or now < self._rest_until or not compass.found
+                    or abs(compass.error) < self.BEHIND):
+                return None
+            self.side, self._since, self.reverses = math.copysign(1.0, compass.error), now, 0
+        elif route is None and compass.found and abs(compass.error) < self.AHEAD:
+            self.side = 0.0
+            return None
+        elif now - self._since > self.LIMIT:
+            self.side, self.gave_up, self._rest_until = 0.0, True, now + self.REST
+            return None
+        t = now - self._since
+        if t < 0.6:
+            return ReflexOutput(self.side, 0.0, 0.35)  # slow down first
+        # One firm press starts the engine of a parked car, 0.35 keeps it rolling.
+        return ReflexOutput(self.side, 0.7 if t < 1.1 else 0.35, 0.0)
 
 
 class SteeringController:

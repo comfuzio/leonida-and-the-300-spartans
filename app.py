@@ -2442,6 +2442,7 @@ class MainWindow(QMainWindow):
                           source=self._source(), game_window=prof.captures_game_window,
                           open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
+                          stick_dead_zone=game.stick_dead_zone,
                           autodrive_available=game.has_autodrive, game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked(), dive_button=game.dive_button,
