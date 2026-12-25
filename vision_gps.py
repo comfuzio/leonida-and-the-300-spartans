@@ -495,6 +495,9 @@ class SteeringController:
         self.turn_from = turn_from  # ease off the gas when a sharp turn is this close (see GpsReading.turn_at)
         self._turns: deque[tuple[float, float]] = deque()  # (time, distance of the turn), the last second
         self._turn_brake_until = 0.0
+        self._seen: deque[tuple[float, float, float, float]] = deque()  # (time, turn_at, turn, error), the last second
+        self._start_t = float("-inf")  # last firm press that starts the engine of a parked vehicle
+        self._push = 0.0  # a little more gas after it, until the vehicle rolls
         self._brake_since: float | None = None
         self._prev_err: float | None = None  # None: no reading just before, so no rate of change yet
         self._prev_t = time.monotonic()
@@ -505,6 +508,9 @@ class SteeringController:
         self._brake_since = None
         self._turns.clear()
         self._turn_brake_until = 0.0
+        self._seen.clear()
+        self._start_t = float("-inf")
+        self._push = 0.0
         self._prev_t = time.monotonic()
 
     def update(self, reading: GpsReading, speed_scale: float = 1.0) -> ReflexOutput:
@@ -515,6 +521,7 @@ class SteeringController:
             # Lost the line: straighten out and coast slowly so the planner can re-assess.
             self._steer *= 0.8
             self._prev_err = None
+            self._seen.clear()
             return ReflexOutput(self._stick(), self.search_throttle * speed_scale, 0.0)
         err = reading.error
         d = 0.0 if self._prev_err is None else (err - self._prev_err) / dt
@@ -535,9 +542,31 @@ class SteeringController:
         slow, turn_brake = self._before_turn(getattr(reading, "turn", 0.0), getattr(reading, "turn_at", math.inf), now)
         if speed_scale > 0:
             throttle = max(self.min_throttle, throttle * slow)
+            if not brake and not turn_brake:
+                throttle = self._start_engine(reading, throttle, now)
         if turn_brake:
             throttle, brake = 0.0, max(brake, turn_brake)
         return ReflexOutput(self._stick(), min(1.0, throttle), brake)
+
+    def _start_engine(self, reading: GpsReading, throttle: float, now: float) -> float:
+        """The gas, with one firm press for a vehicle that stands. The engine of a parked car in GTA VI is off
+        and starts only from about 0.6; gentle gas (a turn ahead, a low speed) leaves it standing. After that
+        0.3 is enough. A vehicle stands while nothing about the route changes. On a straight road that is also
+        true while it drives, so there it gets the press only once."""
+        at = min(getattr(reading, "turn_at", math.inf), 9.0)
+        self._seen.append((now, at, getattr(reading, "turn", 0.0), reading.error))
+        while now - self._seen[0][0] > 1.0:
+            self._seen.popleft()
+        changes = [max(v) - min(v) for v in list(zip(*self._seen))[1:]]
+        if changes[0] > 0.2:
+            self._push = 0.0  # it rolls
+        still = now - self._seen[0][0] > 0.8 and all(c < most for c, most in zip(changes, (0.05, 0.06, 0.03)))
+        first = self._start_t == float("-inf")
+        if still and throttle < 0.6 and (first or at <= self.turn_from and now - self._start_t > 4.0):
+            self._start_t, self._push = now, 0.06
+        if now - self._start_t < 0.5:
+            return max(throttle, 0.7)
+        return throttle + self._push if at <= self.turn_from else throttle
 
     def _before_turn(self, turn: float, at: float, now: float) -> tuple[float, float]:
         """(factor for the gas, brake) for a sharp turn ``at`` ahead. The gas never goes below the least
