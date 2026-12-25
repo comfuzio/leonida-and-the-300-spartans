@@ -68,7 +68,7 @@ def drive(monkeypatch):
 def test_fast_towards_a_turn_less_gas_then_a_short_brake(drive):
     out = drive(speed=.6)
     assert out[0][1:] == (.65, 0.0)
-    assert all(t < .3 for at, t, _ in out if at < 1.1)
+    assert all(t < .3 for at, t, _ in out if .3 < at < 1.1)  # at 0 the simulated car stands
     braked = [at for at, _, b in out if b]
     assert 8 <= len(braked) <= 14 and .5 < min(braked) and max(braked) < 1.2
 
@@ -81,3 +81,36 @@ def test_parked_or_crawling_it_keeps_the_gas_and_never_brakes(drive, speed):
 
 def test_no_turn_no_change(drive):
     assert all(o[1:] == (.65, 0.0) for o in drive(.6, turn=0.0, start=9))
+
+
+def _reading(turn_at, turn=-1.03, err=.05):
+    return GpsReading(True, err, 0.0, 500, (0, 0, 1, 1), (0, 0), turn=turn, turn_at=turn_at)
+
+
+@pytest.mark.parametrize("turn_at", [.75, math.inf])
+def test_a_parked_car_gets_one_firm_press_that_starts_its_engine(monkeypatch, turn_at):
+    clock = NS(now=100.0)
+    monkeypatch.setattr(vg, "time", NS(monotonic=lambda: clock.now))
+    c, at, gas, engine = SteeringController(), turn_at, [], None
+    for i in range(8 * 24):  # as measured in GTA VI: the engine starts from .6, then .3 moves it and .25 keeps it rolling
+        o = c.update(_reading(at, -1.03 if turn_at < 9 else 0.0), .7)
+        gas.append(o.throttle)
+        engine = i if engine is None and o.throttle >= .6 else engine
+        if engine is not None and i > engine + 24 and o.throttle >= (.3 if at == turn_at else .25):
+            at -= .4 / 24
+            if at < .2:
+                break
+        clock.now += 1 / 24
+    assert engine and engine < 1.5 * 24
+    assert sum(g >= .6 for g in gas) <= 13  # half a second, once
+    assert at < .3 or turn_at > 9
+
+
+def test_no_firm_press_in_a_long_bend(monkeypatch):
+    clock = NS(now=100.0)
+    monkeypatch.setattr(vg, "time", NS(monotonic=lambda: clock.now))
+    c = SteeringController()
+    for i in range(5 * 24):  # moving: the turn stays as far away, but its angle and the error change
+        o = c.update(_reading(.6, 1.2 + .2 * math.sin(i / 7), .2 + .05 * math.sin(i / 5)))
+        assert o.throttle < .5
+        clock.now += 1 / 24
