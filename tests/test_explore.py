@@ -1,11 +1,14 @@
 """Buildings, number pads, air under water and animals. A simulated pad and drawn frames, no AI and no game."""
 
 import time
+from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 
 from claude_brain import Decision, Scene, clamp_decision, system_rules
-from explore import KEYPAD, Aim, AirWatch, clean_code, code_steps
+from explore import KEYPAD, Aim, AirWatch, clean_code, code_steps, read_air
 from foot import TrackResult
 from learned import LearnedSteps
 from profiles import GAME_PROFILES
@@ -217,3 +220,55 @@ def test_the_rules_name_every_new_action():
     rules = system_rules("legend", "BACK", "B")
     for word in ("enter_code", "swim", "study", "defend", "Never use it on people", "Never guess codes"):
         assert word in rules
+
+
+# ---------------------------------------------------------------- the oxygen meter
+BAR = GAME_PROFILES["gta_vi"].air_bar
+
+
+def _hud(row):
+    """Top left corner of a real GTA VI picture (PS5, 25 December 2026) in an otherwise black one."""
+    strip = cv2.imread(str(Path(__file__).parent / "fixtures" / "gta_vi_air_bar.png"))
+    frame = np.zeros((576, 1024, 3), np.uint8)
+    frame[:58, :154] = strip[row * 58:(row + 1) * 58]
+    return frame
+
+
+@pytest.mark.parametrize("size", [(1024, 576), (1280, 720), (1920, 1080), (2560, 1440)])
+def test_reads_the_oxygen_meter(size):
+    seen = [read_air(cv2.resize(_hud(i), size, interpolation=cv2.INTER_CUBIC), BAR) for i in range(6)]
+    assert seen[:5] == pytest.approx([.98, .62, .34, .18, .39], abs=.03) and seen[5] is None
+
+
+def test_the_stamina_bar_is_not_air():
+    frame = _hud(1)
+    frame[17:32, 21:35] = 60  # another icon: one shape in the middle
+    frame[19:30, 26:30] = (228, 242, 120)
+    assert read_air(frame, BAR) is None and read_air(frame, None) is None
+
+
+def test_filling_up_means_at_the_surface():
+    w = AirWatch()
+    w.dive(0)
+    for t, air in enumerate((.98, .60, .30)):
+        w.see_bar(air, t)
+    assert w.low(2) and w.sees_bar(2)
+    w.see_bar(.45, 3)
+    assert not w.underwater
+    w.see_bar(.98, 4), w.see_bar(.98, 5), w.see_bar(None, 6)
+    assert not w.underwater and not w.sees_bar(9)
+    w.see_bar(.96, 20)  # the next dive
+    assert w.underwater
+
+
+def test_the_meter_on_screen_starts_the_way_up_without_the_ai(agent):
+    agent.cfg.air_bar = BAR
+    feed(agent, action="swim", button="RB", hold_seconds=9)
+    agent._apply(None, None, False, _hud(1))
+    assert agent.pad.state.buttons == {"RB"}
+    agent._air_look_t -= 1
+    agent._apply(None, None, False, _hud(2))
+    assert agent.pad.state.buttons == {"A"}
+    agent._air_look_t -= 1
+    agent._apply(None, None, False, _hud(4))  # it fills up: he is at the surface
+    assert not agent.pad.state.buttons and not agent.air.underwater

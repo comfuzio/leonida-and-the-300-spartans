@@ -2445,7 +2445,8 @@ class MainWindow(QMainWindow):
                           autodrive_available=game.has_autodrive, game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked(), dive_button=game.dive_button,
-                          surface_button=game.surface_button, study_button=game.study_button)
+                          surface_button=game.surface_button, study_button=game.study_button,
+                          air_bar=game.air_bar)
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:

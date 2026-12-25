@@ -21,7 +21,7 @@ import numpy as np
 from capture import encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
-from explore import Aim, AirWatch, clean_code, code_steps
+from explore import Aim, AirWatch, clean_code, code_steps, read_air
 from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from learned import LearnedSteps, fingerprint, same_screen
@@ -76,6 +76,7 @@ class AgentConfig:
     dive_button: str = ""  # see GameProfile
     surface_button: str = ""
     study_button: str = ""
+    air_bar: tuple[float, float, float, float] | None = None
     auto_unstuck: bool = True
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
@@ -170,6 +171,7 @@ class Agent:
         self._approach_ctl = ApproachController()
         self.aim = Aim()
         self.air = AirWatch()
+        self._air_look_t = 0.0
         self._surfacing: float | None = None  # since when Leonida swims up by itself
         self._surfaced_t = float("-inf")
         self._clues: list[str] = []  # read in the game, for the current objective
@@ -929,6 +931,9 @@ class Agent:
         if now < self._unstuck_until or (self.action == "unstuck_reverse" and now < self._action_until):
             self.pad.set_axes(lx=self._unstuck_dir * 0.8, ly=0.0, rx=0.0, ry=0.0, rt=0.0, lt=0.9)
             return
+        if frame is not None and self.cfg.air_bar and now - self._air_look_t >= 0.5:
+            self._air_look_t = now
+            self.air.see_bar(read_air(frame, self.cfg.air_bar), now)
         if self._swim_up(now):
             return
         act = self.action
@@ -1020,7 +1025,8 @@ class Agent:
     def _see_scene(self, d: Decision) -> None:
         """Keep what the AI read: air, clues and studied animals."""
         s = d.scene
-        self.air.report(s is not None and s.underwater, s.air if s is not None else -1.0, self._last_plan_t)
+        if not self.air.sees_bar(time.monotonic()):
+            self.air.report(s is not None and s.underwater, s.air if s is not None else -1.0, self._last_plan_t)
         if d.action == "swim" and d.button != "none" and d.button == self.cfg.dive_button:
             self.air.dive(time.monotonic())
         if s is None:

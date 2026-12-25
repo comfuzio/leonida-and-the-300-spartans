@@ -10,6 +10,9 @@ from __future__ import annotations
 import re
 from collections import deque
 
+import cv2
+import numpy as np
+
 from foot import TrackResult
 
 KEYPAD = ("123", "456", "789", " 0 ")  # a phone's; the usual one in games
@@ -44,9 +47,33 @@ alone. When the game shows that an animal is studied, or lists studied animals i
 """
 
 
+def read_air(frame: np.ndarray, bar: tuple[float, float, float, float] | None) -> float | None:
+    """The oxygen meter of GTA VI: the bright part of the bar in ``bar`` (fractions of the picture), from 0
+    to 1. None: not on screen, or it is the stamina bar, which has a lightning icon in the same place."""
+    if bar is None:
+        return None
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = bar
+    row = frame[int(y0 * h):max(int(y0 * h) + 1, int(y1 * h)), int(x0 * w):int(x1 * w)]
+    icon = frame[int((y0 - 0.007) * h):int((y1 + 0.007) * h), int((x0 - 0.0137) * w):int((x0 - 0.0029) * w)]
+    if not row.size or not icon.size:
+        return None
+    hsv = cv2.cvtColor(row, cv2.COLOR_BGR2HSV)
+    teal = (hsv[..., 0] > 78) & (hsv[..., 0] < 112) & (hsv[..., 1] > 80)
+    full = (teal & (hsv[..., 2] > 170)).mean(axis=0) > 0.6
+    bar_shown = (teal & (hsv[..., 2] > 70)).mean(axis=0) > 0.6
+    n = int(full.sum())
+    if bar_shown.mean() < 0.95 or full[n + 1 + full.size // 30:].any():
+        return None  # no bar, or the bright part is not one piece from the left
+    # Lungs: two lobes with a dark gap between them at the bottom.
+    low = cv2.resize(icon.max(axis=2), (24, 24), interpolation=cv2.INTER_AREA)[13:18].mean(axis=0)
+    left, gap, right = low[4:10].max(), low[10:14].min(), low[14:20].max()
+    return n / full.size if min(left, right) > 1.35 * gap else None
+
+
 class AirWatch:
-    """How much air is left, between two looks of the AI. Reads nothing by itself: without a meter reading
-    it assumes a short breath, so that it is wrong on the safe side."""
+    """How much air is left, between two looks of the AI. Where the meter cannot be read from the picture
+    (``see_bar``), it assumes a short breath, so that it is wrong on the safe side."""
 
     BREATH_S = 40.0  # assumed until two readings show how fast the meter really drops
     LOW = 0.35
@@ -59,6 +86,8 @@ class AirWatch:
         self._t = 0.0
         self._read = False  # ``_air`` comes from the meter
         self._rate = 1.0 / self.BREATH_S
+        self._bar: float | None = None
+        self._bar_t = float("-inf")
 
     @property
     def underwater(self) -> bool:
@@ -82,6 +111,21 @@ class AirWatch:
             # Never "it does not drop at all": a misread meter must not switch the watch off.
             self._rate = min(0.1, max(1 / 300, (self._air - air) / dt))
         self._air, self._t, self._read = min(1.0, air), seen_at, True
+
+    def see_bar(self, air: float | None, now: float) -> None:
+        """The meter read from the picture (``read_air``). It only fills up at the surface."""
+        if air is None:
+            return
+        before, self._bar, self._bar_t = self._bar, air, now
+        if before is not None and air > before + 0.02:
+            self.reset()
+            self._bar, self._bar_t = air, now
+        elif self.underwater or (before is not None and air < before):
+            self.report(True, air, now)
+
+    def sees_bar(self, now: float) -> bool:
+        """The meter itself was read just now: better than what the AI saw in an older picture."""
+        return now - self._bar_t < 3.0
 
     def left(self, now: float) -> float | None:
         return None if self._air is None else max(0.0, self._air - self._rate * max(0.0, now - self._t))

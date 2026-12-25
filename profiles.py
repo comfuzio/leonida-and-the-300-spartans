@@ -52,6 +52,7 @@ class GameProfile:
     explore_notes: str = ""
     dive_button: str = ""
     surface_button: str = ""  # held to swim up when the air runs low
+    air_bar: tuple[float, float, float, float] | None = None  # the oxygen meter without its icon, see read_air
     study_button: str = ""  # with the focus trigger LT held; "" = nothing to study in this game
     minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
@@ -151,12 +152,15 @@ GAME_PROFILES: dict[str, GameProfile] = {
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint."),
-        # From guides and the player, not tried by Leonida yet.
+        # Diving tried on a PS5 on 25 December 2026; study_button is from guides.
         dive_button="RB", surface_button="A", study_button="RB",
+        air_bar=(0.0352, 0.0365, 0.1240, 0.0469),
         explore_notes=(
             "Water and animals in GTA VI (from guides; if the game's own prompts differ, follow those):\n"
-            "- swim with button RB dives, with button A it goes up. The oxygen meter is at the top left. Scuba gear is on some "
-            "boats: hold Y at its prompt; it comes with a speargun.\n"
+            "- swim with button RB dives, with button A it goes up. RB has to stay held to stay down: without it the "
+            "character floats up slowly. A full breath lasts about 50 seconds. The oxygen meter (lungs) is at the top "
+            "left; Leonida reads it by itself. Scuba gear is on some boats: hold Y at its prompt; it comes with a "
+            "speargun.\n"
             "- LT focuses on an animal and shows what you can do; RB studies it. Each species counts once, in the wild "
             "or at the zoo.\n"
             # Tried on a PS5 on 25 December 2026.
