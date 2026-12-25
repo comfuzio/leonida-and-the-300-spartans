@@ -49,6 +49,11 @@ def test_gta_vi_ai_knows_how_to_get_around_without_stealing_cars():
     assert all("RydeMe" not in g.ai_context() for k, g in GAME_PROFILES.items() if k != "gta_vi")
 
 
+def test_gta_vi_ai_knows_reading_doors_and_training():
+    ctx = GAME_PROFILES["gta_vi"].ai_context()
+    assert all(w in ctx for w in ("Show Text", "Examine", "Fitness app", "padlock"))
+
+
 def test_gta_vi_ai_knows_its_way_around_the_house():
     ctx = GAME_PROFILES["gta_vi"].ai_context()
     for word in ("Your Bedroom", "own side of the bed", "Dress", "Call my vehicle", "overeating", "marked zone", "time to recover"):

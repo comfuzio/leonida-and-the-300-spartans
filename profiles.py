@@ -158,7 +158,17 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "- swim with button RB dives, with button A it goes up. The oxygen meter is at the top left. Scuba gear is on some "
             "boats: hold Y at its prompt; it comes with a speargun.\n"
             "- LT focuses on an animal and shows what you can do; RB studies it. Each species counts once, in the wild "
-            "or at the zoo."),
+            "or at the zoo.\n"
+            # Tried on a PS5 on 25 December 2026.
+            "Houses and training in GTA VI:\n"
+            "- A door's prompt says Open while it is closed and Close while it is open: do not press Y at Close.\n"
+            "- Reading: Y at Examine picks the thing up. Then RB opens it or turns the page, LB goes back, X flips it, Y at Show "
+            "Text shows it as large plain text, B puts it back.\n"
+            "- Over a railing or low wall: walk against it and press A.\n"
+            "- Training only counts while its workout window is open (phone, Fitness app). Stand close until the prompt "
+            "with a heart shows and press Y; a padlock there means it is done for now. A keeps the weight, then LT and RT together "
+            "for each repetition, let go in between, until the counter is full. A punching bag has no prompt: stand at it "
+            "and press X, and rest when the bar at the top left is short."),
         # Tried on a PS5 on 15 December 2026 ("Y" etc. are the pad names every platform legend explains).
         travel_notes=(
             "Getting around in GTA VI:\n"
