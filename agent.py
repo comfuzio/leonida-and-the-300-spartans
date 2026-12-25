@@ -344,7 +344,8 @@ class Agent:
                         self.pad.state.rt > 0.2 or self.pad.state.ly > 0.2)
                     # In a dry run nothing moves the character, so "stuck" would only be noise.
                     is_stuck = (not self.pad.dry_run and self.stuck.update(
-                                    frame, pushing, reading.roi_px if self.gps.shown else None)
+                                    frame, pushing, reading.roi_px if self.gps.shown else None,
+                                    reading.center_px)
                                 and time.monotonic() >= self._stuck_ready_at)
                     self._maybe_plan(frame, reading, compass, is_stuck)
                     if self._macro or self._macro_held:
