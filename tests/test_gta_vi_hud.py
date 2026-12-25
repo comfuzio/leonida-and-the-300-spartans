@@ -359,3 +359,24 @@ def test_spinning_against_a_wall_is_stuck_although_the_camera_sways(monkeypatch)
     at = _watch(monkeypatch, sway, still)
     assert at is not None and at < 4.5
     assert _watch(monkeypatch, sway, still, minimap=False) is None  # the scene alone cannot tell
+
+
+def test_rocking_against_a_fence_is_stuck_although_the_minimap_turns_too(monkeypatch):
+    """Real ride: half a minute at a fence, the minimap changing as much as in slow driving."""
+    def rock(size, px):
+        h, w = size
+        return lambda t: _WIDE[:h, 300 + int(px * math.sin(3 * t)):][:, :w]
+    scene, chart = rock((H, W), 12), rock((120, 220), 12)
+    assert np.abs(chart(0.5).astype(float) - chart(1.5)).mean() > 1.5  # no standstill
+    at = _watch(monkeypatch, scene, chart, seconds=12)
+    assert at is not None and at < 8
+    assert _watch(monkeypatch, _drift(25, (H, W)), _drift(20, (120, 220)), seconds=20) is None  # driving
+
+
+def test_letting_go_of_the_gas_starts_the_watch_again(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stuck, img = StuckDetector(), np.full((H, W, 3), 90, np.uint8)
+    for i in range(20 * 20):  # waiting behind a car: short pushes only
+        now[0] += 0.05
+        assert not stuck.update(img, i % 40 < 30, (20, 440, 240, 560))

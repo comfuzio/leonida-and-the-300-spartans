@@ -771,17 +771,30 @@ class StuckDetector:
 
     Pictures are compared over ``lag_s``, not with the one just before: at 24 fps, slow driving on a dark
     road changes less between two frames than noise does. A minimap that stands still is enough on its own,
-    because the scene sways while the wheels spin against a wall."""
+    because the scene sways while the wheels spin against a wall.
+
+    A motorbike that pushes against a fence rocks, and its minimap turns with it, by as much as slow driving
+    changes it. But it keeps coming back to where it was: with the gas on, some minimap picture from
+    ``back_s`` ago looks like the present one all the time. On the road that never happens."""
+
+    # Recorded in GTA VI (grey levels): rocking against a fence 0.4-1.5, sliding along a garage door up to 3,
+    # driving 4.3 and more.
+    BACK_MAP, BACK_SCENE = 3.0, 12.0
 
     def __init__(self, threshold: float = 2.2, window_s: float = 2.5, lag_s: float = 1.0,
-                 map_threshold: float = 1.0) -> None:
+                 map_threshold: float = 1.0, back_s: tuple[float, float] = (2.0, 4.0)) -> None:
         self.threshold, self.map_threshold = threshold, map_threshold
         self.window_s, self.lag_s = window_s, lag_s
         self._past: deque[tuple[float, np.ndarray, np.ndarray | None]] = deque()  # small pictures, last lag_s
         self._hist: deque[tuple[float, float]] = deque()  # (time, change / threshold); below 1 = still
         self.last_diff = 0.0  # scene change over lag_s
+        self.back_s = back_s
+        self._trail: deque[tuple[float, np.ndarray, np.ndarray]] = deque()  # ~10 per second while pushing
+        self._back_since: float | None = None  # looks like a moment ago since then
 
     def reset(self) -> None:
+        self._trail.clear()
+        self._back_since = None
         self._past.clear()
         self._hist.clear()
 
@@ -789,6 +802,25 @@ class StuckDetector:
     def _small(picture: np.ndarray, size: tuple[int, int]) -> np.ndarray:
         gray = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
         return cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+
+    def _came_back(self, now: float, scene: np.ndarray, chart: np.ndarray | None, pushing: bool) -> bool:
+        """Has the vehicle been where it was ``back_s`` ago for a second, although we push?"""
+        if not pushing or chart is None:
+            self._trail.clear()
+            self._back_since = None
+            return False
+        if not self._trail or now - self._trail[-1][0] >= 0.09:
+            self._trail.append((now, scene, chart))
+            near, far = self.back_s
+            while now - self._trail[0][0] > far:
+                self._trail.popleft()
+            # a full trail only: with one or two old pictures, a slow start would look the same
+            same = now - self._trail[0][0] >= far - 0.3 and any(
+                float(np.mean(np.abs(chart - c))) < self.BACK_MAP
+                and float(np.mean(np.abs(scene - s))) < self.BACK_SCENE
+                for t, s, c in self._trail if now - t >= near)
+            self._back_since = (self._back_since or now) if same else None
+        return self._back_since is not None and now - self._back_since >= 1.0
 
     def update(self, frame: np.ndarray, pushing: bool,
                minimap: tuple[int, int, int, int] | None = None) -> bool:
@@ -801,12 +833,13 @@ class StuckDetector:
             x0, y0, x1, y1 = minimap
             chart = self._small(frame[y0:y1, x0:x1], (54, 30))
         now = time.monotonic()
+        came_back = self._came_back(now, scene, chart, pushing)
         self._past.append((now, scene, chart))
         while len(self._past) > 1 and now - self._past[1][0] >= self.lag_s:
             self._past.popleft()
         then, old_scene, old_chart = self._past[0]
         if now - then < self.lag_s:
-            return False
+            return came_back
         self.last_diff = float(np.mean(np.abs(scene - old_scene)))
         change = self.last_diff / self.threshold
         if chart is not None and old_chart is not None:
@@ -815,8 +848,8 @@ class StuckDetector:
         while self._hist and now - self._hist[0][0] > self.window_s:
             self._hist.popleft()
         if not self._hist or now - self._hist[0][0] < self.window_s * 0.8:
-            return False
-        return max(d for _, d in self._hist) < 1.0
+            return came_back
+        return came_back or max(d for _, d in self._hist) < 1.0
 
 
 def draw_overlay(frame: np.ndarray, reading: GpsReading, compass: CompassReading | None = None) -> np.ndarray:
