@@ -771,7 +771,17 @@ class StuckDetector:
 
     Pictures are compared over ``lag_s``, not with the one just before: at 24 fps, slow driving on a dark
     road changes less between two frames than noise does. A minimap that stands still is enough on its own,
-    because the scene sways while the wheels spin against a wall."""
+    because the scene sways while the wheels spin against a wall.
+
+    A motorbike that pushes against a fence rocks, and its minimap turns with it, by as much as slow driving
+    changes it. So the turning is taken out: ``_stood_still`` looks at how far the vehicle itself got."""
+
+    # Recorded in GTA VI: against a fence or garage door the shift stays below 1 px in a second, and the old
+    # minimap, turned the same way, matches the new one (2 grey levels; 4 and more while driving, where a
+    # straight road offers little to track). Most readings of the last HOLD_S must say so. A vehicle that has
+    # not moved since the gas came on gets START_S: a parked one has to start its engine first.
+    STILL_PX, STILL_MATCH, HOLD_S, START_S = 1.0, 3.5, 1.0, 2.5
+    _CHART = (224, 124)  # size the minimap is tracked at
 
     def __init__(self, threshold: float = 2.2, window_s: float = 2.5, lag_s: float = 1.0,
                  map_threshold: float = 1.0) -> None:
@@ -780,8 +790,17 @@ class StuckDetector:
         self._past: deque[tuple[float, np.ndarray, np.ndarray | None]] = deque()  # small pictures, last lag_s
         self._hist: deque[tuple[float, float]] = deque()  # (time, change / threshold); below 1 = still
         self.last_diff = 0.0  # scene change over lag_s
+        self._charts: deque[tuple[float, np.ndarray]] = deque()  # minimaps while pushing, ~10 per second
+        self._still: deque[tuple[float, bool]] = deque()  # (time, got nowhere in the last lag_s)
+        self._moved = False  # since the gas came on
+
+    def _forget_charts(self) -> None:
+        self._charts.clear()
+        self._still.clear()
+        self._moved = False
 
     def reset(self) -> None:
+        self._forget_charts()
         self._past.clear()
         self._hist.clear()
 
@@ -790,9 +809,61 @@ class StuckDetector:
         gray = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
         return cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
 
-    def update(self, frame: np.ndarray, pushing: bool,
-               minimap: tuple[int, int, int, int] | None = None) -> bool:
-        """``minimap``: its box in pixels while it is visible."""
+    @classmethod
+    def _stood_still(cls, old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]) -> bool:
+        """Did the map only turn around the player arrow, without moving under it?"""
+        mask = np.zeros(old.shape, np.uint8)
+        mask[4:-8, 4:-4] = 255  # not the panel's edge ...
+        cv2.circle(mask, (round(arrow[0]), round(arrow[1])), 9, 0, -1)  # ... nor the arrow: they never move
+        points = cv2.goodFeaturesToTrack(old, 60, 0.01, 6, mask=mask)
+        if points is None or len(points) < 8:
+            return False
+        moved, ok, _ = cv2.calcOpticalFlowPyrLK(old, new, points, None, winSize=(21, 21), maxLevel=3)
+        ok = ok.ravel() == 1
+        if ok.sum() < 8:
+            return False
+        fit, inliers = cv2.estimateAffinePartial2D(points[ok], moved[ok], method=cv2.RANSAC,
+                                                   ransacReprojThreshold=2.0, maxIters=300)
+        if fit is None or inliers.sum() < 8 or inliers.mean() < 0.35:
+            return False
+        if np.hypot(*(fit @ np.array([*arrow, 1.0]) - arrow)) >= cls.STILL_PX:
+            return False
+        turned = cv2.warpAffine(old, fit, old.shape[::-1], borderMode=cv2.BORDER_REPLICATE)
+        a, b = (cv2.GaussianBlur(p, (5, 5), 0)[8:-10, 8:-8].astype(np.float32) for p in (turned, new))
+        return float(np.mean(np.abs((a - a.mean()) - (b - b.mean())))) < cls.STILL_MATCH
+
+    def _going_nowhere(self, now: float, frame: np.ndarray, pushing: bool,
+                       minimap: tuple[int, int, int, int] | None, arrow: tuple[int, int] | None) -> bool:
+        """The gas is on, but the vehicle does not get anywhere."""
+        if not pushing or minimap is None or arrow is None:
+            self._forget_charts()
+            return False
+        if not self._charts or now - self._charts[-1][0] >= 0.09:
+            x0, y0, x1, y1 = minimap
+            w, h = self._CHART
+            chart = cv2.resize(cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY), (w, h),
+                               interpolation=cv2.INTER_AREA)
+            self._charts.append((now, chart))
+            while len(self._charts) > 1 and now - self._charts[1][0] >= self.lag_s:
+                self._charts.popleft()
+            then, old = self._charts[0]
+            if now - then >= self.lag_s:
+                at = ((arrow[0] - x0) * w / (x1 - x0), (arrow[1] - y0) * h / (y1 - y0))
+                self._still.append((now, self._stood_still(old, chart, at)))
+                while now - self._still[0][0] > max(self.HOLD_S, self.START_S) + 0.1:
+                    self._still.popleft()
+        if not self._still:
+            return False
+        lately = [still for t, still in self._still if now - t <= self.HOLD_S]
+        if now - self._still[0][0] >= self.HOLD_S and sum(lately) < 0.2 * len(lately):
+            self._moved = True
+        hold = self.HOLD_S if self._moved else self.START_S
+        window = [still for t, still in self._still if now - t <= hold]
+        return now - self._still[0][0] >= hold and sum(window) >= 0.8 * len(window) > 0
+
+    def update(self, frame: np.ndarray, pushing: bool, minimap: tuple[int, int, int, int] | None = None,
+               arrow: tuple[int, int] | None = None) -> bool:
+        """``minimap``: its box in pixels while it is visible; ``arrow``: the player's place in the frame."""
         fh, fw = frame.shape[:2]
         # Centre band only: ignores HUD animation and the sky.
         scene = self._small(frame[int(fh * 0.2): int(fh * 0.75), int(fw * 0.2): int(fw * 0.8)], (64, 36))
@@ -801,12 +872,13 @@ class StuckDetector:
             x0, y0, x1, y1 = minimap
             chart = self._small(frame[y0:y1, x0:x1], (54, 30))
         now = time.monotonic()
+        nowhere = self._going_nowhere(now, frame, pushing, minimap, arrow)
         self._past.append((now, scene, chart))
         while len(self._past) > 1 and now - self._past[1][0] >= self.lag_s:
             self._past.popleft()
         then, old_scene, old_chart = self._past[0]
         if now - then < self.lag_s:
-            return False
+            return nowhere
         self.last_diff = float(np.mean(np.abs(scene - old_scene)))
         change = self.last_diff / self.threshold
         if chart is not None and old_chart is not None:
@@ -815,8 +887,8 @@ class StuckDetector:
         while self._hist and now - self._hist[0][0] > self.window_s:
             self._hist.popleft()
         if not self._hist or now - self._hist[0][0] < self.window_s * 0.8:
-            return False
-        return max(d for _, d in self._hist) < 1.0
+            return nowhere
+        return nowhere or max(d for _, d in self._hist) < 1.0
 
 
 def draw_overlay(frame: np.ndarray, reading: GpsReading, compass: CompassReading | None = None) -> np.ndarray:

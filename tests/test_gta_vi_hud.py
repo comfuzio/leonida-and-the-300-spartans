@@ -359,3 +359,63 @@ def test_spinning_against_a_wall_is_stuck_although_the_camera_sways(monkeypatch)
     at = _watch(monkeypatch, sway, still)
     assert at is not None and at < 4.5
     assert _watch(monkeypatch, sway, still, minimap=False) is None  # the scene alone cannot tell
+
+
+def _streets():
+    """A made-up town map, larger than the minimap."""
+    rng = np.random.default_rng(7)
+    town = np.full((900, 900), 200, np.uint8)
+    for x, y, w, h in zip(rng.integers(0, 880, 500), rng.integers(0, 880, 500), rng.integers(8, 40, 500),
+                          rng.integers(8, 40, 500)):
+        cv2.rectangle(town, (int(x), int(y)), (int(x + w), int(y + h)), int(rng.integers(120, 235)), -1)
+    return cv2.GaussianBlur(town, (3, 3), 0)
+
+
+_TOWN, _BOX, _ARROW = _streets(), (20, 440, 240, 560), (130, 530)
+
+
+def _first_stuck(monkeypatch, way, turn, seconds, gas=lambda t: True):
+    """Drive over the town map: ``way(t)`` px forward, turned by ``turn(t)`` degrees, in front of a scene
+    that never keeps still. Returns when the detector first says stuck."""
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stuck, (x0, y0, x1, y1) = StuckDetector(), _BOX
+    for i in range(int(seconds * 20)):
+        t = i / 20
+        now[0] = 100.0 + t
+        img = np.zeros((H, W, 3), np.uint8)
+        img[:] = _WIDE[:, 300 + int(60 * math.sin(5 * t)):][:, :W, None]
+        turned = cv2.getRotationMatrix2D((450, 600 - way(t)), turn(t), 1.0)
+        turned[:, 2] += _ARROW[0] - x0 - 450, _ARROW[1] - y0 - 600 + way(t)
+        img[y0:y1, x0:x1] = cv2.warpAffine(_TOWN, turned, (x1 - x0, y1 - y0))[..., None]
+        cv2.circle(img, _ARROW, 6, (15, 15, 15), -1)
+        if stuck.update(img, gas(t), _BOX, _ARROW):
+            return t
+    return None
+
+
+def test_rocking_against_a_fence_is_noticed_within_seconds(monkeypatch):
+    """Real ride: half a minute of spinning wheels, because the minimap turned with the rocking bike."""
+    rock = lambda t: 6 * math.sin(3 * t)  # noqa: E731
+    drive_4s = lambda t: 12 * min(t, 4.0)  # noqa: E731
+    at = _first_stuck(monkeypatch, drive_4s, rock, 12)
+    assert at is not None and 5 < at < 6.8
+    assert _first_stuck(monkeypatch, lambda t: 4 * t, rock, 20) is None  # slow, but it gets somewhere
+    assert _first_stuck(monkeypatch, lambda t: 12 * t, rock, 20) is None
+
+
+def test_a_parked_bike_has_time_to_start(monkeypatch):
+    start = lambda t: 10 * max(0.0, t - 2.5)  # noqa: E731
+    assert _first_stuck(monkeypatch, start, lambda t: 0, 12) is None
+    at = _first_stuck(monkeypatch, lambda t: 0, lambda t: 0, 12)  # it never starts
+    assert at is not None and at < 4
+    assert _first_stuck(monkeypatch, lambda t: 0, lambda t: 0, 12, gas=lambda t: False) is None
+
+
+def test_letting_go_of_the_gas_starts_the_watch_again(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stuck, img = StuckDetector(), np.full((H, W, 3), 90, np.uint8)
+    for i in range(20 * 20):  # waiting behind a car: short pushes only
+        now[0] += 0.05
+        assert not stuck.update(img, i % 40 < 30, _BOX, _ARROW)
