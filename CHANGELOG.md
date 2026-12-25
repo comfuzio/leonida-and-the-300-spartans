@@ -2,6 +2,11 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **First start**: the objective is empty instead of a guide item you did not choose, labels and hints are no longer cut off, and the README has a short list of first steps.
+- VIIPER 0.10.3 also checked on a PS5 (DualSense).
+
 ## 0.6.2-beta.8 - 2026-12-25 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
