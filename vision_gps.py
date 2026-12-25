@@ -400,6 +400,10 @@ class CompassConfig:
     heading: tuple[float, float] = (0.5, 0.034)  # the arrow in the middle of the bar, frame fractions
     hide_after: int = 10  # frames without that arrow before the bar counts as hidden
     ring: float = 0.055  # width (fraction of the frame height) of the selected pin with its ring
+    # GTA VI: the destination is a drop with a hole (or any icon inside a ring). Other teal icons are the
+    # player's own car and home. Close by, the drop leaves the bar and stands in the picture itself.
+    drop_pin: bool = True
+    focal: float = 0.584  # of the picture's width: about 81 degrees, measured on a PS5
 
 
 @dataclass
@@ -410,6 +414,49 @@ class CompassReading:
     roi_px: tuple[int, int, int, int]
     center_x_px: int
     color: str | None = None
+
+
+def _drop_shape() -> np.ndarray:
+    m = np.zeros((40, 36), np.uint8)
+    cv2.circle(m, (18, 17), 17, 255, -1)
+    cv2.fillPoly(m, [np.array([(4, 26), (32, 26), (18, 39)], np.int32)], 255)
+    cv2.circle(m, (18, 17), 7, 0, -1)
+    return m > 0
+
+
+_DROP = _drop_shape()
+_DROP_LIKE = 0.62  # overlap with that shape: real pins 0.65-0.86, car and home icons at most 0.53
+
+
+def _drops(mask: np.ndarray, frame_h: int) -> list[tuple[float, float, float, float]]:
+    """(x, y, area, likeness) of every destination drop in a teal mask."""
+    out = []
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    lo, hi = 0.012 * frame_h, 0.03 * frame_h  # the drop is 0.016 wide and 0.018 high
+    for i in np.flatnonzero((stats[:, 2] > lo) & (stats[:, 2] < hi) & (stats[:, 3] > 1.2 * lo) & (stats[:, 3] < hi)):
+        if i == 0:
+            continue
+        x, y, w, h, area = stats[i].tolist()
+        blob = (labels[y:y + h, x:x + w] == i).astype(np.uint8) * 255
+        blob = cv2.resize(blob, _DROP.shape[::-1], interpolation=cv2.INTER_LINEAR) > 127
+        like = float((blob & _DROP).sum() / (blob | _DROP).sum())
+        if like >= _DROP_LIKE and blob[14:20, 15:21].mean() < 0.4:  # the hole
+            out.append((x + w / 2, y + h / 2, float(area), like))
+    return out
+
+
+def _is_ring(mask: np.ndarray, x: float, y: float, frame_h: int) -> bool:
+    """Is there a ring of arcs around this point, with a gap between it and the icon inside?"""
+    r = 0.03 * frame_h
+    x0, y0 = max(0, int(x - r)), max(0, int(y - r))
+    ys, xs = np.nonzero(mask[y0:int(y + r) + 1, x0:int(x + r) + 1])
+    if xs.size < 8:
+        return False
+    dx, dy = xs + x0 + 0.5 - x, ys + y0 + 0.5 - y
+    dist = np.hypot(dx, dy) / frame_h
+    arcs = (dist > 0.016) & (dist < 0.028)
+    sides = [((dx * a > 0) & (dy * b > 0) & arcs).sum() for a in (-1, 1) for b in (-1, 1)]
+    return min(sides) >= 2 and arcs.mean() > 0.4
 
 
 class CompassTracker:
@@ -451,16 +498,53 @@ class CompassTracker:
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
             m = cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
             n, _, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
-            for x, y, area in self._pins(stats[1:n], self.cfg.ring * fh):
+            pins = self._pins(stats[1:n], self.cfg.ring * fh)
+            if self.cfg.drop_pin and name == "teal":
+                pins = [p for p in pins if _is_ring(m, p[0], p[1], fh)] + [d[:3] for d in _drops(m, fh)]
+            for x, y, area in pins:
                 if (area >= min_area and self.cfg.pin_y[0] <= (ry0 + y) / fh <= self.cfg.pin_y[1]
                         and (best is None or area > best[0])):
                     best = (area, x, y, name)
+        if self.cfg.drop_pin and (best is None or best[3] != "teal"):
+            near = self._in_picture(frame, empty)
+            if near is not None:
+                return near
         if best is None:
             return empty
         _, mx, my, color = best
         mx_px, my_px = int(rx0 + mx), int(ry0 + my)
         err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * fw)))
         return CompassReading(True, err, (mx_px, my_px), empty.roi_px, cx, color)
+
+    def _in_picture(self, frame: np.ndarray, empty: CompassReading) -> CompassReading | None:
+        """The destination's drop in the picture, with the distance below it. When the destination is out
+        of view, the drop waits at the left or right edge."""
+        if "teal" not in self.cfg.hsv_ranges or not self._presence.seen:
+            return None
+        fh, fw = frame.shape[:2]
+        scale = min(1.0, 1280 / fw)
+        img = frame if scale == 1.0 else cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        h, w = img.shape[:2]
+        top = int(0.10 * h)  # below the bar, above the minimap
+        view = img[top:int(0.75 * h)]
+        lo, hi = self.cfg.hsv_ranges["teal"]
+        hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+        found = None
+        for x, y, _, like in _drops(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)), h):
+            at_edge = min(x, w - x) < 0.03 * w
+            if not at_edge:
+                text = hsv[int(y + 0.017 * h):int(y + 0.042 * h), max(0, int(x - 0.02 * h)):int(x + 0.02 * h)]
+                if ((text[..., 1] < 70) & (text[..., 2] > 150)).sum() < 6e-5 * h * h:
+                    continue
+            if found is None or like > found[2]:
+                found = (x, y, like, at_edge)
+        if found is None:
+            return None
+        x, y, _, at_edge = found
+        side = x / w - self.cfg.center_x
+        # The bar shows about 83 degrees to each side; bring the angle in the picture to that scale.
+        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side / self.cfg.focal)) / 83
+        return CompassReading(True, err, (int(x / scale), int((y + top) / scale)), empty.roi_px, empty.center_x_px, "teal")
 
 
 def steering_source(route: GpsReading, compass: CompassReading, prefer_compass: bool = False):

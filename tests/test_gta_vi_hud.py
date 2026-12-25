@@ -3,6 +3,7 @@ are not a route, and the ringed compass pin. Frames are drawn here; the sizes an
 
 import math
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -123,6 +124,63 @@ def test_compass_ignores_scenery_while_the_hud_is_hidden():
     cv2.circle(leaf, (450, 33), 6, (40, 220, 240), -1)
     found = [compass.analyze(leaf).found for _ in range(compass.cfg.hide_after + 3)]
     assert not any(found[compass.cfg.hide_after - 1:])
+
+
+def _real(bar, near=None, at=(0, 0)):
+    """A dark picture with a real compass bar (0, 1: home and a contact, no destination; 2: a destination
+    187 m away) and, if wanted, a real marker with its distance (0-2) around ``at``."""
+    strip = cv2.imread(str(Path(__file__).parent / "fixtures" / "gta_vi_destination.png"))
+    img = np.full((H, W, 3), 12, np.uint8)
+    img[8:52, 340:684] = strip[bar * 44:bar * 44 + 44]
+    if near is not None:
+        img[at[1] - 20:at[1] + 40, at[0] - 50:at[0] + 50] = strip[132:192, near * 100:near * 100 + 100]
+    return img
+
+
+def _read(img, size=(W, H)):
+    return CompassTracker(GAME.vision()[1]).analyze(cv2.resize(img, size, interpolation=cv2.INTER_CUBIC))
+
+
+SIZES = [(1024, 576), (1280, 720), (1920, 1080), (2560, 1440)]
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_own_home_on_the_compass_is_not_the_destination(size):
+    assert not _read(_real(0), size).found and not _read(_real(1), size).found
+    r = _read(_real(2), size)
+    assert r.found and r.error == pytest.approx(-0.96, abs=0.03)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_destination_close_by_is_read_from_the_picture(size):
+    for near in range(3):
+        for x, err in ((200, -0.33), (512, 0.0), (770, 0.28)):
+            r = _read(_real(0, near, (x, 224)), size)
+            assert r.found and r.error == pytest.approx(err, abs=0.05)
+            assert abs(r.marker_px[0] / size[0] - x / W) < 0.005
+
+
+def test_a_destination_out_of_view_waits_at_the_edge():
+    marker = _real(0, 0, (512, 224))[204:236, 500:524]
+    for x, err in ((6, -1.0), (994, 1.0)):
+        img = _real(0)
+        img[204:236, x:x + 24] = marker
+        assert _read(img).error == err
+
+
+def test_teal_things_in_the_picture_are_not_the_destination():
+    img = _real(0)
+    cv2.circle(img, (300, 200), 6, TEAL, -1)  # no hole
+    cv2.rectangle(img, (600, 200), (611, 212), TEAL, -1)
+    img[215:225, 290:310] = 255
+    assert not _read(img).found
+    hidden = _real(0, 0, (512, 224))
+    hidden[:60] = 12  # no compass: a menu, the map or a film
+    assert not _read(hidden).found  # never seen yet
+    compass = CompassTracker(GAME.vision()[1])
+    assert compass.analyze(_real(0, 0, (512, 224))).found
+    found = [compass.analyze(hidden).found for _ in range(compass.cfg.hide_after + 2)]
+    assert not found[-1]
 
 
 def test_boxes_saved_by_older_versions_still_get_both_sizes_but_custom_ones_do_not():

@@ -79,7 +79,7 @@ class GameProfile:
             minimap.center = tuple(hud.center)
         if hud.outer is not None:
             minimap.outer_radius = hud.outer
-        return minimap, CompassConfig(enabled=self.has_compass)
+        return minimap, CompassConfig(enabled=self.has_compass, drop_pin=not self.custom)
 
     @property
     def color_names(self) -> tuple[str, ...]:
