@@ -17,7 +17,7 @@ body:
     attributes:
       label: Leonida version
       description: Shown when you press About
-      placeholder: 0.6.2-beta.7
+      placeholder: 0.6.2-beta.8
     validations:
       required: true
   - type: input
