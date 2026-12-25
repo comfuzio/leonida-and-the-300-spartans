@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.8 - 2026-12-25 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **Fewer AI calls.**
   - While the route is followed without trouble, Leonida drives on by itself and shows the AI a picture every 30 s instead of every 6 s. It still asks at once when the route ends or it is stuck again after reversing.
@@ -33,7 +35,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - The AI is now told to treat guide text as reference data and to ignore instructions in it. Leonida guides are also checked and size-limited before use.
 - After a restart, a guide shared by several queued targets is loaded once instead of once per target.
 - Fixed: items with Greek names were recorded by their number only, so different items could count as the same one.
-- **VIIPER 0.10.1 checked** on Windows (DualSense, DualShock 4, Xbox 360) and on a PS5 (DualSense).
+- **VIIPER 0.10.1 checked** on Windows (DualSense, DualShock 4, Xbox 360) and on a PS5 (DualSense); VIIPER 0.10.3 on Windows (DualSense, DualShock 4).
 - Newer minimum versions for the AI packages: anthropic 2.25.0, openai 3.76.1, google-genai 3.12.0.
 - **Newer AI models**: Claude Sonnet 5.6 (the new default) and Opus 5.6, GPT-6.3 Astra, and Gemini Helium. The Claude models cost the same as before. The previous ones stay in the list, and a model you already chose is kept.
 - Fixed: the cost of a Claude answer that was cut off or did not fit the expected format was missing from the Spend estimate.
