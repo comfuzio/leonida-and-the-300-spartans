@@ -62,10 +62,27 @@ def test_race_marker():
 
 def test_gas():
     b = Balance()
-    assert b.throttle(b.aim, 0) == b.gas
-    assert b.throttle(115, 0) < b.gas < b.throttle(101, 0)
-    assert b.throttle(118, 60) == b.top_gas  # not high yet, but on the way over
+    assert abs(b.throttle(b.aim, 0) - b.gas) < 0.02
+    assert b.throttle(120, 0) < b.throttle(b.aim, 0) < b.throttle(101, 0)
+    assert b.throttle(118, 60) < 0.2  # not high yet, but on the way over
     assert b.throttle(90, 0) == 1.0
+
+
+def test_it_learns_what_a_bike_needs():
+    b = Balance()
+    before = b.throttle(105, 0)
+    for _ in range(1000):
+        b.throttle(105, 0, 0.01)
+    assert before < b.throttle(105, 0) <= 1.0
+    for _ in range(20000):
+        b.throttle(100, 0, 0.01)
+    assert b.learnt == b.learn  # not without end
+
+
+def test_the_settings_of_one_ride_do_not_leak_into_the_next():
+    a = Wheelie(0.0)
+    a.balance.throttle(90, 0, 0.05)
+    assert a.balance.learnt > 0 and Wheelie(0.0).balance.learnt == 0
 
 
 def simulate(seconds, bike=True, marker=512, dt=0.025, **kw):

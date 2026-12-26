@@ -1,8 +1,8 @@
 """Riding a motorbike on its back wheel for as long as possible, without AI calls.
 
-Learned by hand in GTA VI on a PS5 (December 2026) with a '72 Dinka Enduro: 39 seconds in one go, more than the 0.4 km
-of the game's wheelie challenge. The stick stays fully back and the front wheel is kept LOW with small, quick
-corrections of the gas; a high wheel tips over backwards. How high the wheel is shows in the picture from behind: the
+Learned in GTA VI on a PS5 (December 2026); this control completed the game's challenge (0.4 km) on an SFB 1000. The
+stick stays fully back and the front wheel is kept fairly low with quick, strong corrections of the gas; a high wheel
+tips over backwards. How high the wheel is shows in the picture from behind: the
 number plate sinks towards the tyre's foot as the front comes up. The plate is found as a bright box with something
 dark above it (lamp, seat) and the dark tyre below, so neither the light nor the rider's clothes matter much.
 
@@ -13,7 +13,7 @@ Own work; the idea of balancing with feedback from what is seen owes something t
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -24,42 +24,46 @@ SEEN = 0.75  # how plate-like the best spot has to be
 
 ROLL_S, ROLL_GAS = 2.4, 0.36  # roll first, so that the camera comes round behind the bike
 LEAN_S = 0.1  # then the stick goes back
-MAX_S = 45.0
+MAX_S = 22.0  # a fast bike covers 800 m in this time; the drag strip ends soon after
+QUICK_H, QUICK_V = 0.02, 0.035  # s: smoothing of the height and its speed; slower than this it starts to rock
 LOST_S = 0.9  # plate gone this long = fallen
 STOP_S = 1.8  # brake afterwards
 PIN_S = 1.0  # the destination gone from the compass this long = nearly there: the road may end
 NO_PLATE = 0.5  # seen in fewer than this share of the pictures while rolling = not a bike from behind
 
 
-@dataclass(frozen=True)
+@dataclass
 class Balance:
-    """Gas for the wheel height ``h`` (about 108 = a low, steady wheelie, over 145 = nearly upright)."""
-    aim: float = 108.0
-    gas: float = 0.67  # holds it there
-    kp: float = 0.011  # less gas per unit too high
-    kd: float = 0.007  # less gas per unit/s on the way up
-    ahead: float = 0.22  # s: how far ahead of the picture to act
-    lift: float = 125.0  # lifting gas from the start until the wheel gets here ...
+    """Gas for the wheel height ``h`` (83 = on the ground, about 110-125 = a steady wheelie, over 145 = nearly upright).
+
+    Fitted to rides in the game: the higher the wheel, the less gas holds it there, and near the top hardly any. The
+    gas for a height comes from that curve; the rest corrects quickly what is left."""
+    aim: float = 112.5
+    gas: float = 0.72  # holds the wheel at 110
+    curve: float = 0.41  # how much of the fitted curve to follow
+    kp: float = 0.015  # less gas per unit too high
+    kd: float = 0.0083  # less gas per unit/s on the way up
+    ki: float = 0.0081  # per unit and second: learns what this bike and speed need ...
+    learn: float = 0.12  # ... up to this much gas
+    lift: float = 98.0  # full gas from the start until the wheel gets here ...
     lift_s: float = 3.0  # ... or for this long
     lift_gas: float = 1.0
-    top: float = 127.0
-    top_gas: float = 0.3
-    low: float = 95.0  # below it: most gas
-    min_gas: float = 0.4
+    ahead: float = 0.28  # s: how far ahead of the picture to look for that
+    min_gas: float = 0.03
     max_gas: float = 1.0
     tip: float = 140.0  # nearly over: closing the gas is too slow here, a tap of the brake brings the bike back
-    tip_brake: float = 0.35
+    tip_brake: float = 0.3
+    learnt: float = field(default=0.0, init=False)
 
     def tipping(self, h: float, v: float) -> bool:
         return h + 0.15 * v > self.tip
 
-    def throttle(self, h: float, v: float) -> float:
-        soon = h + self.ahead * v
-        if soon > self.top:
-            return self.top_gas
-        if soon < self.low:
-            return self.max_gas
-        return max(self.min_gas, min(self.max_gas, self.gas - self.kp * (h - self.aim) - self.kd * v))
+    def throttle(self, h: float, v: float, dt: float = 0.0) -> float:
+        self.learnt = max(-self.learn, min(self.learn, self.learnt - self.ki * (h - self.aim) * min(0.05, dt)))
+        h += 0.01 * v
+        y = max(-15.0, min(30.0, h - 110))
+        gas = self.gas - self.curve * (1.9 * y + 0.34 * y * y) / 650 + self.learnt
+        return max(self.min_gas, min(self.max_gas, gas - self.kp * (h - self.aim) - self.kd * v))
 
 
 def _box(a: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -213,7 +217,7 @@ class Wheelie:
             return self._end(now, "time is up")
         if self._pin_t is not None and now - self._pin_t > PIN_S:
             return self._end(now, "the destination is close")
-        self._follow_wheel(frame, now, t)
+        dt = self._follow_wheel(frame, now, t)
         if now - self._seen_t > LOST_S:
             return self._end(now, "the bike fell over or its number plate is out of sight")
         if t <= LEAN_S:
@@ -224,7 +228,7 @@ class Wheelie:
         if b.tipping(self.h, self.v):
             self._launch = False
             return Pad(lx=self._aim.stick, ly=-1.0, brake=b.tip_brake)
-        gas = b.lift_gas if self._launch else b.throttle(self.h, self.v)
+        gas = b.lift_gas if self._launch else b.throttle(self.h, self.v, dt)
         return Pad(lx=self._aim.stick, ly=-1.0, gas=gas)
 
     def _roll(self, frame: np.ndarray, now: float) -> Pad:
@@ -241,7 +245,7 @@ class Wheelie:
             return Pad(gas=0.6)
         return Pad(lx=self._aim.stick, gas=ROLL_GAS)
 
-    def _follow_wheel(self, frame: np.ndarray, now: float, t: float) -> None:
+    def _follow_wheel(self, frame: np.ndarray, now: float, t: float) -> float:
         dt = max(0.004, now - self._last_t)
         self._last_t = now
         h, seen = self._height(frame, t)
@@ -249,7 +253,8 @@ class Wheelie:
             self._seen_t = now
         if t <= dt or self.h == 0.0:
             self.h = h
-            return
+            return dt
         old = self.h
-        self.h += min(1.0, dt / 0.045) * (h - self.h)
-        self.v += min(1.0, dt / 0.09) * ((self.h - old) / dt - self.v)
+        self.h += min(1.0, dt / QUICK_H) * (h - self.h)
+        self.v += min(1.0, dt / QUICK_V) * ((self.h - old) / dt - self.v)
+        return dt
