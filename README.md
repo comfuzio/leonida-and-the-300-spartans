@@ -67,6 +67,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
+| `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
@@ -280,6 +281,8 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 
 - **Greet NPCs politely**: when a pedestrian is close and the game shows a greet / talk prompt, the AI may greet them once with the button you choose, then carries on. It never insults, pushes or attacks anyone.
 - **De-escalate conflicts** (on by default): never start or join a fight or draw a weapon. If an NPC turns hostile or police appear, it calmly walks or drives away and resumes when it is calm.
+- **Fight back when attacked** (on by default): only when a person keeps attacking and leaving does not help. Bare hands, until they give up, never against the police.
+- **Breaking free and the police** (GTA VI, automatic): when somebody pulls the character out of the vehicle or holds them down, Leonida presses Square quickly at once, without waiting for the AI. It also sees a wanted level by the red and blue compass bar, tells the AI to get out of sight, and does not use the game's calm autodrive until it is over.
 - **Care: sleep, eat, gym**: each has a tick box, the instruction the AI gets for the detour (edit it to match your game), and a timer. *when shown* means only when the game visibly shows the need (a meter or icon, a message, or the character's animation); a number of minutes also triggers it on a schedule. A detour pauses the current guide step and resumes it afterwards with its notes, without ticking anything off. The same detour won't repeat within 10 minutes.
 - **Characters**: list the playable characters and the button sequence that switches to each, e.g. `Jason = DPAD_DOWN:0.6, DPAD_LEFT; Lucia = DPAD_DOWN:0.6, DPAD_RIGHT` (same format as Autodrive; check your game's controls). Set who you're *playing as*. With **Auto-switch**, a planned achievement step that names a character (the planner takes this from the guide) switches to them before starting. Without a sequence for that character, Leonida asks you in the log to switch yourself.
 
