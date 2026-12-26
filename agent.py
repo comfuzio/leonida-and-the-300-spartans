@@ -31,6 +31,7 @@ from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, H
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
 from defence import MASH_S, Danger
+from traffic import ASK_S, Detector, Traffic
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
@@ -71,6 +72,7 @@ class AgentConfig:
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
     autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
     struggle_button: str = ""  # breaks free when somebody grabs the character; "" = not known for this game
+    keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
 
 
@@ -167,6 +169,7 @@ class Agent:
         self._estop = threading.Event()
         self._thread: threading.Thread | None = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="planner")
+        self._look_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="traffic")
         self._pending: Future[BrainResult] | None = None
 
         self.action = "wait"  # no input until Claude has seen the screen once
@@ -206,6 +209,11 @@ class Agent:
         self._route_t = 0.0
         self.danger = Danger()  # somebody grabs the character, the police
         self._mash_t, self._punches = 0.0, 0
+        self.traffic = Traffic()  # the vehicle in front
+        self._eyes: Detector | None = None
+        self._looking: Future | None = None  # its answer about the last picture
+        self._look_t = 0.0
+        self._braking = False
 
     def _reference(self, guide: Guide | None, objective: str) -> str:
         """What the AI gets to read for an objective: the guide's part about it, and the places it names."""
@@ -249,6 +257,7 @@ class Agent:
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=3.0)
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._look_pool.shutdown(wait=False, cancel_futures=True)
         self.pad.release_all()
 
     def _cancel_macro(self) -> None:
@@ -999,7 +1008,11 @@ class Agent:
         route = reading.for_vehicle() if act == "follow_gps" else reading
         if act != "follow_gps":
             self.turn_round.reset()
+            self.traffic.reset()
         else:
+            self._watch_traffic(frame, reading, now)
+            if now < self._unstuck_until:  # it stood behind something for too long
+                return
             out = self._turn_round(reading, compass, frame, now)
             if out is not None:
                 self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=out.throttle * (speed > 0), lt=out.brake)
@@ -1007,7 +1020,13 @@ class Agent:
         source = steering_source(route, compass, prefer_compass=(act == "sprint"))
         out = (self.steer if act == "follow_gps" else self.look).update(source, speed)
         if act == "follow_gps":
-            self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=out.throttle, lt=out.brake)
+            gas, brake = self.traffic.limit(out.throttle, out.brake, now)
+            if (gas, brake) != (out.throttle, out.brake) and brake > out.brake and not self._braking:
+                self.cb.log(f"Braking: {self.traffic.ahead.box.kind} about {self.traffic.ahead.gap:.0f} m ahead.")
+            self._braking = brake > out.brake
+            if gas == 0.0 and out.throttle > 0:
+                self._warm_up_stuck()  # it stands on purpose
+            self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=gas, lt=brake)
         elif act == "sprint":
             # On foot the minimap follows the camera: turn the camera toward the route, run forward.
             self.pad.set_axes(lx=0.0, ly=speed, rx=out.steer * 0.6, ry=0.0, lt=0.0, rt=0.0)
@@ -1017,6 +1036,38 @@ class Agent:
         elif act == "walk":
             # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
             self.pad.set_axes(lx=0.0, ly=0.7 * speed, rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
+
+    def _watch_traffic(self, frame: np.ndarray | None, reading, now: float) -> None:
+        """Let the model look at the road about eight times a second, beside the reflex loop."""
+        if not self.cfg.keep_distance or self.pad.dry_run or frame is None:
+            return
+        if self._looking is not None and self._looking.done():
+            done, self._looking = self._looking, None
+            try:
+                self.traffic.see(done.result(), self.pad.state.lx, self._look_t)
+            except Exception as exc:
+                self.cfg.keep_distance = False
+                self.traffic.reset()
+                self.cb.log(f"Keeping distance is off, the car recognition failed: {exc!r}")
+                return
+        if self._looking is None and now - self._look_t >= 0.12:
+            self._look_t = now
+            self._looking = self._look_pool.submit(self._look_ahead, frame.copy(),
+                                                   reading.roi_px if self.gps.shown else None)
+        what = self.traffic.event(now)
+        if what == "ask":
+            self._foot_event = (f"standing behind a {self.traffic.ahead.box.kind} for {ASK_S:.0f} s: at a red light or "
+                                "in a queue keep follow_gps; if it is parked or broken down, use unstuck_reverse "
+                                "and then drive round it")
+        elif what == "go":
+            self.cb.log("The way has been blocked for a long time: backing up and trying to get past.")
+            self._unstuck_until = now + 1.5
+            self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
+
+    def _look_ahead(self, frame: np.ndarray, hide) -> list:
+        if self._eyes is None:
+            self._eyes = Detector()
+        return self._eyes(frame, hide)
 
     def _turn_round(self, reading, compass, frame: np.ndarray | None, now: float):
         """Turn the vehicle when the route lies behind it; None = drive as usual."""
