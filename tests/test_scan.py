@@ -147,6 +147,21 @@ def test_no_marker_anywhere():
     assert s.done and not s.ok and "no marker" in s.why and "RB" not in g.pressed and g.state == "world"
 
 
+def test_a_vehicle_with_a_marker_does_not_hold_it_up():
+    g = Game(1300, -60)
+
+    def picture():  # Lucia's bike stands in the way of the search and carries a marker as well
+        f = Game.picture(g)
+        if g.state == "camera":
+            x = MID[0] + (g.x - 800 + 1900) % 3800 - 1900
+            if 12 < x < 1012 and 70 < MID[1] + g.y + 60 < 480:
+                ring(f, x, MID[1] + g.y + 60)
+        return f
+    g.picture = picture
+    s = play(g)
+    assert s.ok, s.why
+
+
 def test_the_game_does_not_count_it():
     s = play(Game(counts=False))
     assert s.done and not s.ok and "did not take" in s.why

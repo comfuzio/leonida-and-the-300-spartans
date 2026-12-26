@@ -254,7 +254,7 @@ For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAi
 1. Set the destination on the road beside the place, drive there and get off, with a free view of it.
 2. Start Leonida with an objective such as `Scan the landmark here with WAiNK`.
 
-If no marker is in sight all round, Leonida says so: go closer, or to another side.
+If no marker is in sight all round, Leonida says so: go closer, or to another side. Vehicles carry the same marker, so do not park right in front of the place. Tried on a PS5.
 
 ### The last metres on foot
 

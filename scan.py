@@ -34,7 +34,7 @@ SETTLE_S = 0.3  # let the picture arrive after a turn
 TURN_S = 0.42  # one step of looking round, less than the width of the picture
 ROUND = 9  # steps for once round
 TILTS = (0.0, 0.3, -0.6, 0.9)  # s of tilting up before each round: as it is, up, down, higher up
-AIM_TRIES = 18
+AIM_TRIES = 12  # for one marker
 HOLD_S = 1.6
 NAME_S = 4.0  # wait for the name this long
 MAX_S = 110.0
@@ -187,6 +187,7 @@ class Scan:
         self._aims = 0
         self._lost = 0
         self._nudges = 0
+        self._skipped = 0
         self._seen: tuple[int, int, float] | None = None
         self._last: tuple[int, int, float, float] | None = None  # ring seen at x, y after turning so long
         self._rate = [750.0, 700.0]  # pixels a second of full stick (measured), corrected while aiming
@@ -247,7 +248,7 @@ class Scan:
                 self._seen, self._next = ring, now + 0.15  # does it stay there?
                 return Pad()
             self.log.append("Scan: the marker is in sight.")
-            self._step, self._last, self._seen, self._nudges = self._aim, None, None, 0
+            self._step, self._last, self._seen, self._nudges, self._aims, self._lost = self._aim, None, None, 0, 0, 0
             return self._aim(f, now)
         self._seen = None
         self._n += 1
@@ -255,6 +256,9 @@ class Scan:
             self._n = 0
             self._round += 1
             if self._round >= len(TILTS):
+                if self._skipped:
+                    return self._end(now, False, "nothing with a marker could be scanned: vehicles carry one too, or the "
+                                                 "place is too far away or hidden")
                 return self._end(now, False, "no marker in sight all round: too far away, something is in the way, "
                                              "or it was scanned before")
             return self._turn(now, TURN_S, TILTS[self._round])
@@ -265,7 +269,7 @@ class Scan:
             return self._shoot(now)
         self._aims += 1
         if self._aims > AIM_TRIES:
-            return self._end(now, False, "the marker cannot be scanned from here: go closer or round what is in the way")
+            return self._skip(now)
         ring, last = find_ring(f), self._last
         if last is not None:  # where it should be after the last turn
             dx, dy = last[0] - last[2] * self._rate[0], last[1] + last[3] * self._rate[1]
@@ -284,14 +288,12 @@ class Scan:
             self._lost += 1
             self._last = None
             if last is None or self._lost > 2:
-                self._step, self._n = self._search, 0
-                return Pad()
+                return self._skip(now)
             return self._turn(now, -last[2] / 2, -last[3] / 2)
         else:  # it should be behind the frame, where the game offers the scan
             self._nudges += 1
             if self._nudges > 4:
-                self._step, self._n, self._last = self._search, 0, None
-                return Pad()
+                return self._skip(now)
         x = max(-0.4, min(0.4, 0.9 * dx / self._rate[0]))
         y = max(-0.25, min(0.25, -0.9 * dy / self._rate[1]))
         x = 0.0 if abs(dx) < 10 else math.copysign(max(0.03, abs(x)), x)
@@ -300,6 +302,12 @@ class Scan:
             x = 0.03 if self._aims % 2 else -0.03
         self._last = (dx, dy, x, y)
         return self._turn(now, x, y)
+
+    def _skip(self, now: float) -> Pad:
+        """This marker leads nowhere (vehicles carry one too): look on beyond it."""
+        self._skipped += 1
+        self._step, self._last, self._seen = self._search, None, None
+        return self._turn(now, TURN_S, 0.0)
 
     def _shoot(self, now: float) -> Pad:
         self.log.append("Scan: the marker is in the frame - scanning.")
