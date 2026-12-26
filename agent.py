@@ -213,6 +213,7 @@ class Agent:
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
         self._looming = Looming()
+        self._dodging = False
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
         self._braking = False
@@ -1028,6 +1029,14 @@ class Agent:
                 self.cb.log(f"Braking: {near.box.kind} about {near.gap:.0f} m ahead." if near is not None else
                             "Braking: something in front comes closer fast.")
             self._braking = brake > out.brake
+            side = self.traffic.dodge(now)
+            if side and brake == 0.0:
+                if not self._dodging:
+                    self.cb.log(f"Steering round the {self.traffic.ahead.box.kind} on the {'left' if side < 0 else 'right'}.")
+                self._dodging = True
+                self.pad.set_axes(lx=0.7 * side, ly=0.0, rx=0.0, ry=0.0, rt=0.35, lt=0.0)
+                return
+            self._dodging = False
             if gas == 0.0 and out.throttle > 0:
                 self._warm_up_stuck()  # it stands on purpose
             self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=gas, lt=brake)
@@ -1051,7 +1060,7 @@ class Agent:
                 boxes, growth = done.result()
                 self.traffic.see(boxes, self.pad.state.lx, self._look_t)
                 # In a bend the house or tree straight ahead grows as well, but the way leads past it.
-                self.traffic.grows(growth if abs(self.pad.state.lx) < 0.4 else 0.0, self._look_t)
+                self.traffic.grows(growth if abs(self.pad.state.lx) < 0.6 else 0.0, self._look_t)
             except Exception as exc:
                 self.cfg.keep_distance = False
                 self.traffic.reset()

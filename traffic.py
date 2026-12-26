@@ -165,7 +165,8 @@ NEW_M = 15.0  # metres: something this near that has only just appeared is taken
 EASE_S, BRAKE_S = 5.0, 3.0  # seconds until they would touch: gas off, brake
 OWN_KEEP_S = 8.0  # its own place in the picture hardly changes
 KEEP_S = 0.7  # the model misses a car now and then
-GROW_EASE_S, GROW_BRAKE_S = 2.0, 1.3  # the same for something the model does not know
+GROW_EASE_S, GROW_BRAKE_S = 2.4, 1.6  # the same for something the model does not know
+DODGE_S = 1.5  # standing behind something that leaves room on one side
 KEEP_NEAR_S = 2.0
 ASK_S = 12.0  # standing behind the same thing: the AI looks
 WAIT_S = 35.0  # longer than a red light
@@ -185,11 +186,14 @@ class Traffic:
         self.ahead: Ahead | None = None
         self._seen: deque[tuple[float, float]] = deque()  # (time, gap)
         self._growth = (float("-inf"), 0.0)  # when, how fast something in front grows (looming.py)
+        self._boxes: list[Box] = []
+        self._twice = False
         self._waiting: float | None = None
         self._asked = False
         self._ignore_until = float("-inf")
 
     def see(self, boxes: list[Box], steer: float, now: float) -> None:
+        self._boxes = boxes
         if self.own is not None and self.ahead is not None and self.ahead.gap < STOP_GAP + 1.0:
             o = self.own  # right behind a car the model often takes both for one: it is still there
             both = [b for b in boxes if b.kind not in RIDER and _overlap(b, o) > 0.8 * _area(o)
@@ -232,14 +236,16 @@ class Traffic:
 
     def grows(self, rate: float, now: float) -> None:
         """What looming.py measured: 1 / rate is the time until the camera reaches the thing in front."""
+        before = self.touch_in(now)
         self._growth = (now, rate)
+        self._twice = before < GROW_BRAKE_S and self.touch_in(now) < GROW_BRAKE_S
 
     def touch_in(self, now: float) -> float:
         """Seconds until the vehicle runs into whatever grows in front of it; infinite if nothing does."""
         t, rate = self._growth
         if now - t > KEEP_S or rate <= 0.0:
             return math.inf
-        return max(0.0, 1.0 / rate - OWN_FRONT_M / max(self._speed, 6.0))
+        return max(0.0, 1.0 / rate - OWN_FRONT_M / max(self._speed, 8.0))
 
     def closing(self) -> float:
         """Metres per second it comes nearer (below 0: it drives away)."""
@@ -254,8 +260,8 @@ class Traffic:
         soon = self.touch_in(now)
         if now >= self._ignore_until and soon < GROW_EASE_S:
             gas = 0.0
-            if soon < GROW_BRAKE_S:
-                stop = max(stop, 0.8)
+            if soon < GROW_BRAKE_S and self._twice:  # one look alone can be a tree that swings past in a turn
+                stop = 1.0
         if self._limit_t is not None:
             dt = min(0.3, max(0.0, now - self._limit_t))
             self._speed = max(0.0, self._speed + dt * (5.0 * gas - 8.0 * stop - 0.2 * self._speed))
@@ -282,6 +288,27 @@ class Traffic:
         if gap < 2.5 * STOP_GAP and closing > -0.5:  # rolls slowly in a queue
             return min(throttle, 0.3), brake
         return throttle, brake
+
+    def dodge(self, now: float) -> float:
+        """Which way to steer round something that only reaches into the way from one side, such as a motorhome
+        parked at the kerb: -1 left, 1 right, 0 = stay behind it."""
+        own, ahead = self.own, self.ahead
+        if (self._waiting is None or now - self._waiting < DODGE_S or own is None or ahead is None
+                or ahead.box.kind in RIDER or now < self._ignore_until):
+            return 0.0
+        b, wide = ahead.box, own.x1 - own.x0
+        if b.x0 > own.cx + 0.05 * wide:
+            side = -1.0
+        elif b.x1 < own.cx - 0.05 * wide:
+            side = 1.0
+        else:
+            return 0.0
+        edge = own.x0 if side < 0 else own.x1
+        for o in self._boxes:  # somebody is driving past there
+            near = o.x1 if side < 0 else o.x0
+            if (o.cx - own.cx) * side > 0.3 * wide and o.y1 > own.y0 + 0.02 and (near - edge) * side < 0.6 * wide:
+                return 0.0
+        return side
 
     @property
     def waiting(self) -> bool:

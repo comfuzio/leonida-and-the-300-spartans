@@ -234,3 +234,31 @@ def test_it_waits_when_the_model_takes_both_cars_for_one():
         t.see([OWN], 0.0, now)
         gas, _ = t.limit(0.6, 0.0, now)
     assert gas == 0.6
+
+
+def test_steers_round_what_is_parked_at_the_side(monkeypatch):
+    camper = Box("truck", 0.8, 0.53, 0.25, 0.86, 0.65)  # as seen on the PS5
+    a, run, logs = make(monkeypatch, [OWN, camper])
+    run(1)
+    assert a.pad.state.rt == 0.0 and a.traffic.waiting
+    run(2)
+    assert a.pad.state.lx < -0.5 and a.pad.state.rt > 0.3
+    assert any("on the left" in line for line in logs)
+
+
+@pytest.mark.parametrize("others", ([seen(2.0)], [Box("truck", 0.8, 0.53, 0.25, 0.86, 0.65), Box("car", 0.8, 0.1, 0.5, 0.33, 0.75)]))
+def test_stays_behind_a_queue_or_while_somebody_passes(monkeypatch, others):
+    a, run, _ = make(monkeypatch, [OWN, *others])
+    run(5)
+    assert a.pad.state.rt == 0.0 and a.traffic.dodge(100.0) == 0.0
+
+
+def test_one_look_alone_does_not_brake():
+    t = Traffic()
+    t._speed = 10.0
+    t.grows(1.0, 1.0)
+    assert t.limit(0.6, 0.0, 1.0) == (0.0, 0.0)  # only off the gas
+    t.grows(1.0, 1.15)
+    assert t.limit(0.6, 0.0, 1.15) == (0.0, 1.0)
+    t.grows(0.0, 1.3)
+    assert t.limit(0.6, 0.0, 1.3) == (0.6, 0.0)
