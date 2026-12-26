@@ -31,6 +31,7 @@ from reports import SessionRecorder
 from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
+from defence import MASH_S, Danger
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
@@ -86,6 +87,7 @@ class AgentConfig:
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
     autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
+    struggle_button: str = ""  # breaks free when somebody grabs the character; "" = not known for this game
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
 
 
@@ -219,6 +221,8 @@ class Agent:
         self._rolling_since: float | None = None
         self._route_since: float | None = None
         self._route_t = 0.0
+        self.danger = Danger()  # somebody grabs the character, the police
+        self._mash_t, self._punches = 0.0, 0
 
     def _reference(self, guide: Guide | None, objective: str) -> str:
         """What the AI gets to read for an objective: the guide's part about it, and the places it names."""
@@ -387,13 +391,19 @@ class Agent:
                                     reading.center_px)
                                 and time.monotonic() >= self._stuck_ready_at)
                     self._watch_autodrive(frame, reading, compass)
-                    self._maybe_plan(frame, reading, compass, is_stuck)
-                    if self._macro or self._macro_held:
+                    self._watch_danger(frame)
+                    if not self.danger.held:
+                        self._maybe_plan(frame, reading, compass, is_stuck)
+                    if self.danger.held:
+                        self._break_free()
+                    elif self._macro or self._macro_held:
                         self._run_macro(reading)
                     else:
                         self._apply(reading, compass, is_stuck, frame)
                     self._check_care_timers()
                     label = "autodriving" if self.autodriving and self.action == "autodrive" else self.action
+                    if self.danger.held:
+                        label = "breaking free"
                     if time.monotonic() < self._unstuck_until:
                         label = "unstuck_reverse (auto)" if self.action != "unstuck_reverse" else label
 
@@ -525,6 +535,8 @@ class Agent:
                      f"- autodrive_failed_before: {self._autodrive_failed} (if True, do not choose autodrive "
                      f"again; drive with follow_gps)\n"
                      f"- pad: {self._pad_str()}")
+        if self.cfg.struggle_button:
+            telemetry += f"\n- police: {self.danger.wanted}"
         if self.pad.dry_run:
             telemetry += ("\n- dry_run: True (no input reaches the game; the screen will not react to your "
                           "actions - that is expected, not a failed press)")
@@ -556,6 +568,8 @@ class Agent:
 
     def _not_needed(self, frame: np.ndarray, now: float, gap: float) -> bool:
         """Nothing happened since the last answer that the AI would have to look at."""
+        if self.danger.wanted:
+            return False
         if self.action == "follow_gps":
             return gap < self.cfg.cruise_check_s  # a route that is really gone is an event; a flicker is not
         if self.action == "wait" and self._asked_screen is not None and gap < self._wait_gap:
@@ -834,6 +848,14 @@ class Agent:
             if self._episode is not None:
                 self.learned.observe(self._episode, screen, d)
         self.decision = d
+        if d.action == "fight":
+            why = ("fighting back is switched off" if not self.behaviour.fight_back
+                   else "not against the police" if self.danger.wanted
+                   else "" if "hostile_npc" in d.hazards_seen else "nobody is attacking")
+            if why:
+                self.cb.log(f"No fight: {why}. Getting away instead.")
+                d.action = "sprint"
+            d.hold_seconds = min(d.hold_seconds, 4.0)
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
         self._approach = self._approach_track = self._approach_start = None
@@ -894,6 +916,10 @@ class Agent:
             return
         if d.action == "autodrive" and not self.cfg.autodrive_available:
             self.cb.log("This game has no autodrive - following the GPS instead.")
+            self.action = "follow_gps"
+            self._warm_up_stuck()
+        elif d.action == "autodrive" and self.danger.wanted:
+            self.cb.log("The game's autodrive is too calm for a police chase - driving itself.")
             self.action = "follow_gps"
             self._warm_up_stuck()
         elif d.action == "autodrive" and self._autodrive_failed:
@@ -978,6 +1004,16 @@ class Agent:
             d = self.decision
             if d is not None and now < self._action_until:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=look_stick(d.stick_x), ry=0.6 * look_stick(d.stick_y), lt=0.0, rt=0.0)
+            else:
+                self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return
+        if act == "fight":
+            if now < self._action_until:  # lock on, punch, and dodge once in a while
+                self.pad.set_axes(lx=0.0, ly=0.3, rx=0.0, ry=0.0, lt=1.0, rt=0.0)
+                if now - self._mash_t > 0.35:
+                    self._mash_t = now
+                    self._punches = (self._punches + 1) % 5
+                    self.pad.tap("X" if self._punches else "A", 0.08)
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
@@ -1143,6 +1179,42 @@ class Agent:
             self._autodrive_engaged = False
             self.cb.log("Autodrive: sequence sent - the game should be driving now.")
 
+    # ------------------------------------------------------------- trouble with people
+    def _watch_danger(self, frame: np.ndarray) -> None:
+        """Somebody grabs the character, or the police are after them: no time to ask the AI first."""
+        if not self.cfg.struggle_button or self.pad.dry_run:
+            return
+        in_vehicle = self.action in ("follow_gps", "autodrive", "unstuck_reverse") or self.autodriving
+        event = self.danger.update(time.monotonic(), frame, in_vehicle or self.action == "fight")
+        if event == "held":
+            self.cb.log(f"Somebody is grabbing the character - pressing {self.cfg.struggle_button} to break free.")
+            self._cancel_macro()
+            self.pad.release_all()
+            self._pending = None  # an answer for the moment before
+            self.autodriving = False
+            self._unstuck_until = 0.0
+            self.action, self._action_until = "wait", 0.0
+            self.steer.reset()
+            self.turn_round.reset()
+        elif event == "free":
+            self.pad.release_all()
+            self._warm_up_stuck()
+            self._foot_event = ("somebody grabbed the character and has let go or been shaken off - you may be on foot "
+                                "now: get away")
+        elif event == "police":
+            self.cb.log("The police are after the character.")
+            self._foot_event = "the police are after you (wanted level) - get out of their sight"
+        elif event == "calm":
+            self.cb.log("The police are no longer after the character.")
+            self._foot_event = "the police bar is gone - check that the stars are gone too, then go on"
+
+    def _break_free(self) -> None:
+        self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+        now = time.monotonic()
+        if now - self._mash_t >= MASH_S:
+            self._mash_t = now
+            self.pad.tap(self.cfg.struggle_button, 0.05)
+
     # ------------------------------------------------------------- autodrive
     @property
     def _reads_bars(self) -> bool:
@@ -1259,7 +1331,7 @@ class Agent:
             self._foot_event = "autodrive is on, but the vehicle has not moved for a minute"
 
     def _consider_autodrive(self, frame: np.ndarray, reading, compass, now: float) -> None:
-        if self.action != "follow_gps" or self.pad.dry_run:
+        if self.action != "follow_gps" or self.pad.dry_run or self.danger.wanted:
             self._rolling_since = self._route_since = None
             return
         want = self._autodrive_want

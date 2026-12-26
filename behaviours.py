@@ -2,6 +2,7 @@
 
 * **Polite interactions**: greet nearby NPCs when the game offers a greet/talk prompt.
 * **De-escalation**: never start or join fights; walk or drive calmly away from hostile NPCs.
+* **Fighting back**: with bare hands, only while somebody attacks, never against the police.
 * **Character care**: sleep when tired, eat when hungry, go to the gym - triggered only when the
   game visibly shows the need (status meter, message, animation) or on a timer you set. The current
   guide step is paused for the detour and resumed afterwards.
@@ -54,6 +55,7 @@ class BehaviourConfig:
     polite: bool = False
     greet_button: str = "DPAD_RIGHT"
     defuse: bool = True
+    fight_back: bool = True  # defend yourself with bare hands when leaving does not help
     care: dict[str, CareRule] = field(default_factory=lambda: {k: CareRule(**asdict(v))
                                                                for k, v in DEFAULT_CARE.items()})
     characters: list[Character] = field(default_factory=list)
@@ -72,7 +74,7 @@ class BehaviourConfig:
             data = json.loads(text or "{}")
         except ValueError:
             return cfg
-        for k in ("polite", "greet_button", "defuse", "current_character", "auto_switch", "care_cooldown_min"):
+        for k in ("polite", "greet_button", "defuse", "fight_back", "current_character", "auto_switch", "care_cooldown_min"):
             if k in data:
                 setattr(cfg, k, data[k])
         for key, rule in (data.get("care") or {}).items():
@@ -119,6 +121,9 @@ class BehaviourConfig:
             lines.append("- De-escalate: never start or join a fight, never draw or use a weapon. If an NPC turns "
                          "hostile, a fight starts or police appear, calmly leave: walk or drive away from them "
                          "(sprint / follow_gps away), or wait if they are leaving. Resume the objective once it is calm.")
+        lines.append("- If a person keeps attacking you and you cannot get away, defend yourself with fight until they "
+                     "give up, then leave. Never chase them." if self.fight_back else
+                     "- Do not use the fight action, not even in self-defence: get away instead.")
         care = self.enabled_care()
         if care:
             watched = ", ".join({"sleep": "tired", "eat": "hungry", "gym": "low_fitness"}[r.key] for r in care)

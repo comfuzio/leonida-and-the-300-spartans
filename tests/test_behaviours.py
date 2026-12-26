@@ -26,7 +26,7 @@ def test_config_roundtrip_and_prompt():
     assert rules.endswith(text) and "Behaviour settings chosen by the player" in rules
     assert BehaviourConfig.from_json("not json").polite is False
     off = BehaviourConfig(defuse=False)
-    assert off.prompt_section() == "" and system_rules("l", "B", "B", behaviour="") == system_rules("l", "B", "B")
+    assert "De-escalate" not in off.prompt_section() and system_rules("l", "B", "B", behaviour="") == system_rules("l", "B", "B")
 
 
 def _queue():
