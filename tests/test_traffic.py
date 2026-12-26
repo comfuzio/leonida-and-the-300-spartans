@@ -178,3 +178,52 @@ def test_the_agent_drives(monkeypatch, boxes, cfg):
     run(2)
     assert a.pad.state.rt > 0.2 and a.pad.state.lt == 0.0
     assert sum("recognition failed" in line for line in logs) == isinstance(boxes, Exception)
+
+
+def test_a_car_that_appears_close_in_front_is_braked_for_at_once():
+    t, now = Traffic(), 0.0
+    while now < 6.0:
+        now += 0.03
+        t.see([OWN], 0.0, now)
+        assert t.limit(0.6, 0.0, now) == (0.6, 0.0)
+    for _ in range(2):
+        now += 0.12
+        t.see([OWN, seen(8)], 0.0, now)
+    gas, brake = t.limit(0.6, 0.0, now)
+    assert gas == 0.0 and brake > 0.5
+    slow = Traffic()  # not when it hardly moves
+    for i in range(2):
+        slow.see([OWN, seen(8)], 0.0, i * 0.12)
+    assert slow.limit(0.6, 0.0, 0.2) == (0.3, 0.0)
+
+
+def test_somebody_beside_the_door_is_not_the_own_vehicle():
+    by_the_door = Box("person", 0.9, 0.36, 0.56, 0.48, 0.95)
+    assert own_vehicle([by_the_door], OWN) is None
+    assert own_vehicle([by_the_door, seen(4, -3)], OWN) is None
+
+
+def test_a_car_beside_it_is_not_in_the_way():
+    beside = Box("truck", 0.8, 0.63, 0.46, 0.98, 0.86)
+    assert in_the_way([OWN, beside], OWN) is None
+    touching = Box("car", 0.8, 0.53, 0.47, 0.98, 0.88)  # parked at the kerb, so near that the boxes overlap
+    assert in_the_way([OWN, touching], OWN) is None
+
+
+def test_it_waits_when_the_model_takes_both_cars_for_one():
+    t, now = Traffic(), 0.0
+    for _ in range(8):
+        now += 0.12
+        t.see([OWN, seen(3)], 0.0, now)
+        t.limit(0.6, 0.0, now)
+    both = Box("truck", 0.7, 0.33, 0.44, 0.67, 0.9)
+    for i in range(60):  # seven seconds, now and then nothing at all
+        now += 0.12
+        t.see([both] if i % 8 else [], 0.0, now)
+        assert t.limit(0.6, 0.0, now)[0] == 0.0
+    assert t.own == OWN
+    for _ in range(25):  # it has driven off
+        now += 0.12
+        t.see([OWN], 0.0, now)
+        gas, _ = t.limit(0.6, 0.0, now)
+    assert gas == 0.6

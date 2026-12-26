@@ -17,11 +17,11 @@ import numpy as np
 
 MODEL_FILE = Path(__file__).resolve().parent / "assets" / "yolox_nano.onnx"
 SIZE = 416  # the model looks at a square of this many pixels
-KINDS = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}  # COCO class -> name
+KINDS = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck", 8: "boat"}  # COCO class -> name
 RIDER = {"person", "bicycle", "motorcycle"}
 # Real width and height in metres. A van is often called a truck, so that is not a lorry's size.
 METRES = {"person": (0.6, 1.75), "bicycle": (0.6, 1.6), "motorcycle": (0.8, 1.6), "car": (1.9, 1.5),
-          "bus": (2.5, 3.0), "truck": (2.2, 2.2)}
+          "bus": (2.5, 3.0), "truck": (2.2, 2.2), "boat": (2.2, 2.2)}  # a boat on its trailer beside the road
 FOCAL = 1.03  # of the game's camera, in picture widths (own pickup: 1.9 m, 7 m away, 0.28 of the width)
 OWN_M = 7.0  # camera to the player's vehicle
 OWN_FRONT_M = 9.5  # camera to its front bumper
@@ -106,6 +106,8 @@ def own_vehicle(boxes: list[Box], last: Box | None = None) -> Box | None:
         same = [b for b in boxes if _overlap(b, last) > 0.5 * max(_area(b), _area(last))]
         if same:
             return max(same, key=lambda b: _overlap(b, last))
+        boxes = [b for b in boxes if _overlap(b, last) > 0.4 * min(_area(b), _area(last))
+                 and (b.kind in RIDER or last.kind not in RIDER) and (b.kind not in RIDER or last.kind in RIDER)]
     low = [b for b in boxes if b.y1 > 0.74 and 0.33 < b.cx < 0.67 and b.x1 - b.x0 < 0.75]
     return max(low, key=lambda b: (b.y1, _area(b)), default=None)
 
@@ -146,6 +148,10 @@ def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0) -> Ahead |
         gap = far - OWN_FRONT_M
         if gap > 45.0:
             continue
+        common = min(b.x1, own.x1) - max(b.x0, own.x0)
+        level = own.kind not in RIDER and b.y1 > own.y1 - 0.2 * (own.y1 - own.y0)  # its wheels are as near as the own ones
+        if gap < 1.0 and (level or common < 0.3 * (own.x1 - own.x0)):
+            continue  # it is in the next lane or parked beside the vehicle
         beside = (b.cx - 0.5) * far / FOCAL - left
         half = min(3.0, (b.x1 - b.x0) / 2 * far / FOCAL) + 0.9  # a car across the road is wider
         bend = steer * max(0.0, gap) ** 2 / 40.0  # the way the vehicle is about to take
@@ -155,9 +161,11 @@ def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0) -> Ahead |
 
 
 STOP_GAP = 4.0  # metres: stand still behind it
+NEW_M = 15.0  # metres: something this near that has only just appeared is taken for standing, until it is measured
 EASE_S, BRAKE_S = 5.0, 3.0  # seconds until they would touch: gas off, brake
 OWN_KEEP_S = 8.0  # its own place in the picture hardly changes
 KEEP_S = 0.7  # the model misses a car now and then
+KEEP_NEAR_S = 2.0
 ASK_S = 12.0  # standing behind the same thing: the AI looks
 WAIT_S = 35.0  # longer than a red light
 
@@ -168,6 +176,8 @@ class Traffic:
     def __init__(self) -> None:
         self.own: Box | None = None
         self._own_t = float("-inf")
+        self._speed = 0.0  # its own, m/s, guessed from the gas
+        self._limit_t: float | None = None
         self.reset()
 
     def reset(self) -> None:
@@ -178,37 +188,64 @@ class Traffic:
         self._ignore_until = float("-inf")
 
     def see(self, boxes: list[Box], steer: float, now: float) -> None:
+        if self.own is not None and self.ahead is not None and self.ahead.gap < STOP_GAP + 1.0:
+            o = self.own  # right behind a car the model often takes both for one: it is still there
+            both = [b for b in boxes if b.kind not in RIDER and _overlap(b, o) > 0.8 * _area(o)
+                    and b.y0 < o.y0 - 0.12 * (o.y1 - o.y0) and b.y1 > o.y1 - 0.2 * (o.y1 - o.y0)]
+            if both and o.kind not in RIDER:
+                self._own_t = now
+                self._remember(now, self.ahead.gap)
+                return
         own = own_vehicle(boxes, self.own if now - self._own_t < OWN_KEEP_S else None)
         if own is not None:
             if self.own is not None and _overlap(own, self.own) > 0.3 * _area(own):  # now and then the model sees only half of it, and the cab as another car
                 boxes = [b for b in boxes if b != own and not _part_of(b, self.own)]
-                own = Box(own.kind, own.score, *(0.95 * a + 0.05 * b for a, b in zip(self.own[2:], own[2:])))
+                new = 0.12 if _area(own) > 0.8 * _area(self.own) else 0.05  # slower while half of it is missing
+                own = Box(own.kind, own.score, *((1 - new) * a + new * b for a, b in zip(self.own[2:], own[2:])))
             self.own, self._own_t = own, now
         elif now - self._own_t > OWN_KEEP_S:
             self.own = None
         ahead = in_the_way(boxes, self.own, steer)
         if ahead is None:
-            if self._seen and now - self._seen[-1][0] > KEEP_S:
+            if self._seen and now - self._seen[-1][0] > self._keep():
                 self._seen.clear()
                 self.ahead = None
             return
-        if self._seen and abs(ahead.gap - self._seen[-1][1]) > 3.0 + 0.4 * self._seen[-1][1]:
-            self._seen.clear()  # another one
-        self._seen.append((now, ahead.gap))
+        if self._seen and self.ahead is not None:
+            dt = max(0.1, now - self._seen[-1][0])
+            if (abs(ahead.gap - self._seen[-1][1]) > 2.0 + 35.0 * dt * 0.5 + 0.15 * self._seen[-1][1]
+                    or abs(ahead.box.cx - self.ahead.box.cx) > 0.05 + 0.5 * dt):
+                self._seen.clear()  # another one
+        self._remember(now, ahead.gap)
+        self.ahead = ahead
+
+    def _remember(self, now: float, gap: float) -> None:
+        self._seen.append((now, gap))
         while now - self._seen[0][0] > 0.9:
             self._seen.popleft()
-        self.ahead = ahead
+
+    def _keep(self) -> float:
+        """How long something counts that is no longer seen: longer while standing right behind it."""
+        return KEEP_NEAR_S if self._waiting is not None else KEEP_S
 
     def closing(self) -> float:
         """Metres per second it comes nearer (below 0: it drives away)."""
-        if len(self._seen) < 4 or self._seen[-1][0] - self._seen[0][0] < 0.35:
-            return 0.0
+        if len(self._seen) < 4 or self._seen[-1][0] - self._seen[0][0] < 0.35:  # it has only just appeared
+            return 0.6 * self._speed if self._seen and self._seen[-1][1] < NEW_M else 0.0
         t, gap = np.array(self._seen).T
         return -float(np.polyfit(t - t[0], gap, 1)[0])
 
     def limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
         """Gas and brake with regard to the traffic."""
-        if self.ahead is None or now < self._ignore_until or len(self._seen) < 2 or now - self._seen[-1][0] > KEEP_S:
+        gas, stop = self._limit(throttle, brake, now)
+        if self._limit_t is not None:
+            dt = min(0.3, max(0.0, now - self._limit_t))
+            self._speed = max(0.0, self._speed + dt * (5.0 * gas - 8.0 * stop - 0.2 * self._speed))
+        self._limit_t = now
+        return gas, stop
+
+    def _limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
+        if self.ahead is None or now < self._ignore_until or (len(self._seen) < 2 and self._waiting is None) or now - self._seen[-1][0] > self._keep():
             self._waiting = None
             self._asked = False
             return throttle, brake
