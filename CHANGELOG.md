@@ -2,17 +2,8 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## 0.6.2-beta.9 - 2026-12-27 (test build)
+## Unreleased
 
-A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
-
-- **Wheelies** (GTA VI). Leonida can ride a motorbike on its back wheel by itself, without AI calls: it watches the number plate to see how high the front wheel is and corrects the gas many times a second. On a PS5 it completed the game's WHEELIE challenge (0.4 km) on an SFB 1000, started from a test script; the AI in the app has not started one yet. New action `wheelie`, used only when your objective asks for it.
-- **Long trips with the game's own autodrive** (GTA VI). Leonida hands a long route to the game, which stops at junctions and keeps its lane, and takes over again on arrival, without AI calls on the way. Switch it off with **Let the game drive long trips** in the Controls tab. Driven on a PS5: 1.4 km through town traffic, from the first metre to the arrival. When the cinematic camera ends on the way, the game lets go of the rolling vehicle; Leonida then brakes and looks what happened.
-- Fixed: **autodrive never started** in GTA VI. The vehicle has to be moving, and Options is pressed while D-pad down is held. Button sequences can now say that with a `+`: `DPAD_DOWN:0.7+START, B:1.5`. The old default is replaced in your settings; a sequence you changed yourself stays.
-- **Keeps its distance**. While Leonida steers a vehicle, a small recognition model on your PC (YOLOX-Nano, 4 MB, included) looks for cars, bikes and people in the way, without AI calls: gas off, brake, wait behind them, and ask the AI when it lasts. Switch it off with **Keep distance to cars and people in front** in the Controls tab. Driven on a PS5 through town traffic: it brakes, follows and queues at red lights, but still bumps into something now and then. For things the model does not know, such as trucks with an odd load or walls, it also brakes when something straight ahead grows quickly in the picture (tried on a PS5: it braked for a truck and for trees beside the road that the pickup was heading for). When it waits behind something that only reaches into the way from one side, such as a motorhome at the kerb, it steers round it (tested without the game only).
-- **Leonida defends itself** (GTA VI). When somebody pulls the character out of the vehicle or holds them down, it presses Square quickly at once, without an AI call: in the game that shook off a police officer. It notices a wanted level and tells the AI to get out of sight. New action `fight` and option **Fight back when attacked** (Behaviour tab): bare hands, only while a person attacks, never against the police.
-- **First start**: the objective is empty instead of a guide item you did not choose, labels and hints are no longer cut off, and the README has a short list of first steps.
-- VIIPER 0.10.3 also checked on a PS5 (DualSense).
 - **Buildings, clues, codes, diving and animals (groundwork; so far only diving was tried in a game).**
   - The AI has rules for rooms, floors, doors and lifts, and for reading notes and writing on walls. Clues are kept on your PC and given back to it, so a code found in one room can be used in the next.
   - Number pads: the AI names the code and the highlighted key, Leonida types it. The same code is typed twice at most.
@@ -25,6 +16,18 @@ A test build: only offered to people who tick **Include test builds (pre-release
 - The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
 - PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
 - New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
+
+## 0.6.2-beta.9 - 2026-12-27 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
+
+- **Wheelies** (GTA VI). Leonida can ride a motorbike on its back wheel by itself, without AI calls: it watches the number plate to see how high the front wheel is and corrects the gas many times a second. On a PS5 it completed the game's WHEELIE challenge (0.4 km) on an SFB 1000, started from a test script; the AI in the app has not started one yet. New action `wheelie`, used only when your objective asks for it.
+- **Long trips with the game's own autodrive** (GTA VI). Leonida hands a long route to the game, which stops at junctions and keeps its lane, and takes over again on arrival, without AI calls on the way. Switch it off with **Let the game drive long trips** in the Controls tab. Driven on a PS5: 1.4 km through town traffic, from the first metre to the arrival. When the cinematic camera ends on the way, the game lets go of the rolling vehicle; Leonida then brakes and looks what happened.
+- Fixed: **autodrive never started** in GTA VI. The vehicle has to be moving, and Options is pressed while D-pad down is held. Button sequences can now say that with a `+`: `DPAD_DOWN:0.7+START, B:1.5`. The old default is replaced in your settings; a sequence you changed yourself stays.
+- **Keeps its distance**. While Leonida steers a vehicle, a small recognition model on your PC (YOLOX-Nano, 4 MB, included) looks for cars, bikes and people in the way, without AI calls: gas off, brake, wait behind them, and ask the AI when it lasts. Switch it off with **Keep distance to cars and people in front** in the Controls tab. Driven on a PS5 through town traffic: it brakes, follows and queues at red lights, but still bumps into something now and then. For things the model does not know, such as trucks with an odd load or walls, it also brakes when something straight ahead grows quickly in the picture (tried on a PS5: it braked for a truck and for trees beside the road that the pickup was heading for). When it waits behind something that only reaches into the way from one side, such as a motorhome at the kerb, it steers round it (tested without the game only).
+- **Leonida defends itself** (GTA VI). When somebody pulls the character out of the vehicle or holds them down, it presses Square quickly at once, without an AI call: in the game that shook off a police officer. It notices a wanted level and tells the AI to get out of sight. New action `fight` and option **Fight back when attacked** (Behaviour tab): bare hands, only while a person attacks, never against the police.
+- **First start**: the objective is empty instead of a guide item you did not choose, labels and hints are no longer cut off, and the README has a short list of first steps.
+- VIIPER 0.10.3 also checked on a PS5 (DualSense).
 
 ## 0.6.2-beta.8 - 2026-12-25 (test build)
 
