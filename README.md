@@ -67,6 +67,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
+| `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `learned.py`, `notes_dialog.py` | Menu and map steps that worked before, repeated without an AI call, and notes about earlier goals (SQLite, on this PC only) |
@@ -223,7 +224,11 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 2. Move the cursor to the target with **map_cursor** (stick + triggers to zoom).
 3. Set the destination with **interact**, then close the map.
 4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected.
-5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+5. On arrival the app switches back to the normal camera and Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+
+**Long trips**: with **Let the game drive long trips** (on by default), Leonida switches to autodrive without asking Claude once it has followed the route to your own destination for about 8 seconds and the destination is not on the minimap yet. The game keeps to the traffic rules; Leonida's own steering does not know stop signs. Mission routes (yellow) are left out. If the cinematic camera ends on the way, the game lets go of the vehicle while it is still rolling: Leonida brakes, using the minimap to tell the speed, and then asks Claude what happened. It does not keep a distance to the vehicle in front while braking.
+
+In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. The buttons were found by hand on a PS5; the automatic switch has not been driven in the game yet.
 
 ### The last metres on foot
 
@@ -236,7 +241,7 @@ Sprinting gets the character close but overshoots small targets, so near the tar
 
 On foot, a stuck character makes the AI re-plan instead of triggering the vehicle's automatic reverse.
 
-The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names. The default `DPAD_DOWN:1.2, START, B:1.2` means: hold D-pad down, tap Options, hold Circle. **Adjust these to what your game version actually needs.**
+The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names; `+` presses the next button while the one before is held. The default `DPAD_DOWN:0.7+START, B:1.5` means: hold D-pad down, tap Options while holding it, then hold Circle. **Adjust these to what your game version actually needs.**
 
 ## Using it
 

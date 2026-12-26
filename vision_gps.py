@@ -587,16 +587,28 @@ class ReflexOutput:
 
 def destination_close(frame: np.ndarray, reading: GpsReading) -> bool:
     """Is the destination's drop right beside the player on the minimap (about 35 m or less in a car)?"""
-    x0, y0, x1, y1 = reading.roi_px
-    chart = frame[y0:y1, x0:x1]
-    if chart.size == 0:
-        return False
-    lo, hi = ROUTE_COLORS["teal"]
-    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    x0, y0, _, _ = reading.roi_px
     cx, cy = reading.center_px
     tip = 0.01 * frame.shape[0]  # the place is where the drop points, below its middle
     return any(math.hypot(x0 + x - cx, y0 + y + tip - cy) < 0.065 * frame.shape[0]
-               for x, y, *_ in _drops(mask, frame.shape[0]))
+               for x, y in _minimap_drops(frame, reading))
+
+
+def destination_on_minimap(frame: np.ndarray, reading: GpsReading) -> bool:
+    """Is the destination within the minimap? A place further away has its drop on the minimap's edge."""
+    x0, y0, x1, y1 = reading.roi_px
+    edge = 0.022 * frame.shape[0]
+    return any(edge < x < x1 - x0 - edge and edge < y < y1 - y0 - edge for x, y in _minimap_drops(frame, reading))
+
+
+def _minimap_drops(frame: np.ndarray, reading: GpsReading) -> list[tuple[float, float]]:
+    x0, y0, x1, y1 = reading.roi_px
+    chart = frame[y0:y1, x0:x1]
+    if chart.size == 0:
+        return []
+    lo, hi = ROUTE_COLORS["teal"]
+    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    return [(x, y) for x, y, *_ in _drops(mask, frame.shape[0])]
 
 
 class TurnAround:
@@ -766,6 +778,54 @@ class SteeringController:
         return math.copysign(push, self._steer)
 
 
+def _map_motion(old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]):
+    """How the map turned and moved between two gray minimaps (2x3 matrix); None if that cannot be told."""
+    mask = np.zeros(old.shape, np.uint8)
+    mask[4:-8, 4:-4] = 255  # not the panel's edge ...
+    cv2.circle(mask, (round(arrow[0]), round(arrow[1])), 9, 0, -1)  # ... nor the arrow: they never move
+    points = cv2.goodFeaturesToTrack(old, 60, 0.01, 6, mask=mask)
+    if points is None or len(points) < 8:
+        return None
+    moved, ok, _ = cv2.calcOpticalFlowPyrLK(old, new, points, None, winSize=(21, 21), maxLevel=3)
+    ok = ok.ravel() == 1
+    if ok.sum() < 8:
+        return None
+    fit, inliers = cv2.estimateAffinePartial2D(points[ok], moved[ok], method=cv2.RANSAC,
+                                               ransacReprojThreshold=2.0, maxIters=300)
+    if fit is None or inliers.sum() < 8 or inliers.mean() < 0.35:
+        return None
+    return fit
+
+
+class MapSpeed:
+    """The vehicle's own speed, read from how the minimap slides under the player arrow: below 1 when it
+    stands, 5 to 50 on the road (recorded in GTA VI). ``None`` = not known (no minimap, a sharp turn)."""
+
+    SIZE, LAG_S = (224, 124), 0.3
+
+    def __init__(self) -> None:
+        self._maps: deque[tuple[float, np.ndarray]] = deque()
+
+    def reset(self) -> None:
+        self._maps.clear()
+
+    def update(self, now: float, frame: np.ndarray, roi: tuple[int, int, int, int],
+               arrow: tuple[int, int]) -> float | None:
+        x0, y0, x1, y1 = roi
+        w, h = self.SIZE
+        gray = cv2.resize(cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY), self.SIZE,
+                          interpolation=cv2.INTER_AREA)
+        self._maps.append((now, gray))
+        while len(self._maps) > 1 and now - self._maps[1][0] >= self.LAG_S:
+            self._maps.popleft()
+        then, old = self._maps[0]
+        if now - then < self.LAG_S:
+            return None
+        at = ((arrow[0] - x0) * w / (x1 - x0), (arrow[1] - y0) * h / (y1 - y0))
+        fit = _map_motion(old, gray, at)
+        return None if fit is None else float(np.hypot(*(fit @ np.array([*at, 1.0]) - at))) / (now - then)
+
+
 class StuckDetector:
     """Flags 'stuck' when nothing moves for ``window_s`` while we push throttle.
 
@@ -794,6 +854,12 @@ class StuckDetector:
         self._still: deque[tuple[float, bool]] = deque()  # (time, got nowhere in the last lag_s)
         self._moved = False  # since the gas came on
 
+    @property
+    def moving(self) -> bool:
+        """The gas is on and the vehicle gets somewhere, read from the minimap over the last second."""
+        lately = [still for t, still in self._still if self._still[-1][0] - t <= self.HOLD_S]
+        return len(lately) >= 5 and sum(lately) < 0.2 * len(lately)
+
     def _forget_charts(self) -> None:
         self._charts.clear()
         self._still.clear()
@@ -812,19 +878,8 @@ class StuckDetector:
     @classmethod
     def _stood_still(cls, old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]) -> bool:
         """Did the map only turn around the player arrow, without moving under it?"""
-        mask = np.zeros(old.shape, np.uint8)
-        mask[4:-8, 4:-4] = 255  # not the panel's edge ...
-        cv2.circle(mask, (round(arrow[0]), round(arrow[1])), 9, 0, -1)  # ... nor the arrow: they never move
-        points = cv2.goodFeaturesToTrack(old, 60, 0.01, 6, mask=mask)
-        if points is None or len(points) < 8:
-            return False
-        moved, ok, _ = cv2.calcOpticalFlowPyrLK(old, new, points, None, winSize=(21, 21), maxLevel=3)
-        ok = ok.ravel() == 1
-        if ok.sum() < 8:
-            return False
-        fit, inliers = cv2.estimateAffinePartial2D(points[ok], moved[ok], method=cv2.RANSAC,
-                                                   ransacReprojThreshold=2.0, maxIters=300)
-        if fit is None or inliers.sum() < 8 or inliers.mean() < 0.35:
+        fit = _map_motion(old, new, arrow)
+        if fit is None:
             return False
         if np.hypot(*(fit @ np.array([*arrow, 1.0]) - arrow)) >= cls.STILL_PX:
             return False

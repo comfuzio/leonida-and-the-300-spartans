@@ -171,7 +171,7 @@ class BaseBrain:
         self.effort = effort
         self.rules = rules or system_rules(
             "A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options.", "BACK",
-            "DPAD_DOWN:1.2, START, B:1.2")
+            "DPAD_DOWN:0.7+START, B:1.5")
         self.usage = Usage()
         self._lock = threading.Lock()
 
