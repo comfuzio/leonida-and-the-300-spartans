@@ -68,7 +68,9 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
+| `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
@@ -231,9 +233,19 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 
 **Long trips**: with **Let the game drive long trips** (on by default), Leonida switches to autodrive without asking Claude once it has followed the route to your own destination for about 8 seconds and the destination is not on the minimap yet. The game keeps to the traffic rules; Leonida's own steering does not know stop signs. Mission routes (yellow) are left out. If the cinematic camera ends on the way, the game lets go of the vehicle while it is still rolling: Leonida brakes, using the minimap to tell the speed, and then asks Claude what happened. It does not keep a distance to the vehicle in front while braking.
 
-**Keeping distance**: with **Keep distance to cars and people in front** (on by default), Leonida looks at the road about eight times a second while it steers a vehicle itself. A small recognition model on your PC finds cars, bikes and people, without AI calls. Leonida takes the gas away or brakes before it runs into them and waits behind a standing car. After 12 seconds it asks Claude whether that is a queue or a parked car; after 35 seconds it backs up and tries to get past. Distances are estimates from the size in the picture. Tested on a PS5 in GTA VI in daytime traffic with one pickup: it brakes, follows other cars and stops behind a queue at a red light. It still bumps into something now and then, for example trailers and trucks with an unusual load, which the small model does not always recognise.
+**Keeping distance**: with **Keep distance to cars and people in front** (on by default), Leonida looks at the road about eight times a second while it steers a vehicle itself. A small recognition model on your PC finds cars, bikes and people, without AI calls. Leonida takes the gas away or brakes before it runs into them and waits behind a standing car. After 12 seconds it asks Claude whether that is a queue or a parked car; after 35 seconds it backs up and tries to get past. Distances are estimates from the size in the picture. Tested on a PS5 in GTA VI in daytime traffic with one pickup: it brakes, follows other cars and stops behind a queue at a red light. It still bumps into something now and then, for example trailers and trucks with an unusual load, which the small model does not always recognise. For those, Leonida also watches whether anything straight ahead grows in the picture, which tells how soon it would touch it without knowing what it is (`looming.py`). It needs to stand about as high as a car roof or higher, and it is left out in sharp bends. On a PS5 it braked for a truck and for trees that the pickup was heading for. When Leonida waits behind something that only reaches into the way from one side, such as a motorhome parked at the kerb, it steers round it if nobody is driving past there; this has not come up in the game yet. A car that stands right against the front is hidden behind your own roof: Leonida can then push against it for some seconds before it notices that it is stuck.
 
 In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. Driven on a PS5 with scripted answers, not with the real AI yet.
+
+### Wheelies
+
+GTA VI has a WHEELIE challenge: 0.4 km on the back wheel. Leonida holds the stick back, keeps the front wheel low and corrects the gas many times a second, without AI calls. It sees the height of the wheel from the number plate, which sinks in the picture as the front comes up.
+
+1. Take a motorbike to the drag strip of the Gellhorn raceway and stop in the pink box at the start. That begins a time trial, which kept the strip free of racers.
+2. Stand straight in a lane, with the pink marker right ahead.
+3. Start Leonida with an objective such as `Ride a wheelie down the drag strip`.
+
+On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gellhorn drag strip: about 15 seconds in one go at high speed, on the third try of the evening. An earlier, simpler version did it on a '72 Dinka Enduro. Both rides were started from a test script, not yet by the AI in the app. Other bikes may need other settings: on a Carbon RS the earlier version never managed it, and this one has not been tried there. A tap of the brake catches the bike when it is about to tip over backwards. A ride ends after 22 seconds at the latest. It does not look out for people or cars during the ride, so use an empty road and set the destination well before its end: Leonida brakes when it gets close (new, only tested on made-up pictures). Expect to fall off. F12 stops it at any time.
 
 ### The last metres on foot
 
@@ -392,6 +404,8 @@ If Leonida saves you some grinding and you want to keep the project running, you
 Place data (`assets/gta_vi_places.json`): "GTA VI Landmarks Data" by gtadb.org and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://map.gtadb.org. Leonida ships a shortened copy: names, areas, rounded positions and kinds of place.
 
 Car recognition (`assets/yolox_nano.onnx`): [YOLOX-Nano](https://github.com/Megvii-BaseDetection/YOLOX), copyright © Megvii Inc., unchanged, [Apache License 2.0](assets/yolox_LICENSE.txt).
+
+Wheelies: Leonida's own code, inspired by ["Learning Bicycle Stunts"](https://faculty.cc.gatech.edu/~turk/paper_pages/2014_bicycle_stunts/index.html) (Tan, Gu, Liu, Turk; Georgia Tech, 2014). Thank you for showing the way!
 
 Released under the [MIT License](LICENSE). Copyright © 2026 comfuzio.
 

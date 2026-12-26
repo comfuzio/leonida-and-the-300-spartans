@@ -22,6 +22,7 @@ from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
+from looming import Looming
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
@@ -33,6 +34,7 @@ from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, H
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
 from defence import MASH_S, Danger
 from traffic import ASK_S, Detector, Traffic
+from wheelie import Wheelie
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
@@ -40,7 +42,7 @@ log = logging.getLogger(__name__)
 
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
-NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive"}
+NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie"}
 LOOK_DEAD = 0.4  # GTA VI barely turns the camera below this (measured: 0.4 for 0.4 s moves the view by 7 px)
 
 
@@ -89,6 +91,7 @@ class AgentConfig:
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
     autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
     struggle_button: str = ""  # breaks free when somebody grabs the character; "" = not known for this game
+    wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
     keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
 
@@ -226,8 +229,12 @@ class Agent:
         self._route_t = 0.0
         self.danger = Danger()  # somebody grabs the character, the police
         self._mash_t, self._punches = 0.0, 0
+        self.ride: Wheelie | None = None  # on the back wheel: nothing else is looked at meanwhile
+        self._ride_n = 0
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
+        self._looming = Looming()
+        self._dodging = False
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
         self._braking = False
@@ -280,6 +287,7 @@ class Agent:
     def _cancel_macro(self) -> None:
         self._macro = []
         self._macro_held = []
+        self.ride = None
 
     def set_paused(self, paused: bool) -> None:
         if paused:
@@ -340,9 +348,10 @@ class Agent:
                     self.cb.log(f"Capturing '{cap.source_name}' via {cap.backend}; video area {crop}")
                     window_missing_logged = False
 
-                reading = self.gps.analyze(frame)
-                compass = self.compass.analyze(frame)
-                self._collect_planner()
+                if self.ride is None:  # else every millisecond counts, and the route does not matter
+                    reading = self.gps.analyze(frame)
+                    compass = self.compass.analyze(frame)
+                    self._collect_planner()
                 # A PC game in the background may ignore the pad: do not steer blindly or pay for plans.
                 behind = self.cfg.game_window and not self.pad.dry_run and not getattr(cap, "in_front", True)
                 if behind != in_background:
@@ -386,6 +395,9 @@ class Agent:
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "GAME NOT IN FRONT"
+                elif self.ride is not None:
+                    self._ride_on(frame)
+                    label = "wheelie"
                 else:
                     if self._player_drove:  # control just came back: look again before acting
                         self._player_drove = False
@@ -419,6 +431,11 @@ class Agent:
                 fps_n += 1
                 if t0 - fps_t >= 1.0:
                     fps, fps_n, fps_t = fps_n / (t0 - fps_t), 0, t0
+                if self.ride is not None:
+                    self._ride_n += 1
+                    if self._ride_n % 8:  # the preview can wait
+                        self._stop.wait(0.004)
+                        continue
                 shown = draw_overlay(frame, reading, compass)
                 if self.action == "approach":
                     draw_target(shown, self._approach_track)
@@ -432,7 +449,7 @@ class Agent:
                                "currency": getattr(self.brain, "currency", "$"),
                                "out": u.output_tokens, "cache_read": u.cache_read,
                                "planner_busy": self._pending is not None, "autodriving": self.autodriving})
-                self._stop.wait(max(0.0, period - (time.monotonic() - t0)))
+                self._stop.wait(0.004 if self.ride is not None else max(0.0, period - (time.monotonic() - t0)))
         except Exception as exc:
             log.exception("Reflex loop crashed")
             self.cb.log(f"ERROR in reflex loop: {exc!r} - controls released.")
@@ -546,6 +563,8 @@ class Agent:
                      f"- pad: {self._pad_str()}")
         if self.cfg.struggle_button:
             telemetry += f"\n- police: {self.danger.wanted}"
+        if self.cfg.wheelie:
+            telemetry += "\n- wheelie_available: True"
         if self.pad.dry_run:
             telemetry += ("\n- dry_run: True (no input reaches the game; the screen will not react to your "
                           "actions - that is expected, not a failed press)")
@@ -865,6 +884,13 @@ class Agent:
                 self.cb.log(f"No fight: {why}. Getting away instead.")
                 d.action = "sprint"
             d.hold_seconds = min(d.hold_seconds, 4.0)
+        if d.action == "wheelie":
+            why = ("not known for this game" if not self.cfg.wheelie else "this is a dry run" if self.pad.dry_run
+                   else "not with the police around" if self.danger.wanted
+                   else "somebody or something is in the way" if d.hazards_seen else "")
+            if why:
+                self.cb.log(f"No wheelie: {why}.")
+                d.action = "wait"
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
         self._approach = self._approach_track = self._approach_start = None
@@ -945,6 +971,9 @@ class Agent:
                 if self._autodrive_want is None:
                     self._autodrive_want = time.monotonic()
                     self.cb.log("Autodrive: getting the vehicle rolling first.")
+        elif d.action == "wheelie":
+            self.ride, self._ride_n = Wheelie(time.monotonic()), 0
+            self.cb.log("Wheelie: rolling off, then up on the back wheel. No AI calls until it is over.")
         elif d.action in ONE_SHOT:
             btn = (self.cfg.open_map_button if d.action == "open_map"
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
@@ -1049,8 +1078,18 @@ class Agent:
         if act == "follow_gps":
             gas, brake = self.traffic.limit(out.throttle, out.brake, now)
             if (gas, brake) != (out.throttle, out.brake) and brake > out.brake and not self._braking:
-                self.cb.log(f"Braking: {self.traffic.ahead.box.kind} about {self.traffic.ahead.gap:.0f} m ahead.")
+                near = self.traffic.ahead
+                self.cb.log(f"Braking: {near.box.kind} about {near.gap:.0f} m ahead." if near is not None else
+                            "Braking: something in front comes closer fast.")
             self._braking = brake > out.brake
+            side = self.traffic.dodge(now)
+            if side and brake == 0.0:
+                if not self._dodging:
+                    self.cb.log(f"Steering round the {self.traffic.ahead.box.kind} on the {'left' if side < 0 else 'right'}.")
+                self._dodging = True
+                self.pad.set_axes(lx=0.7 * side, ly=0.0, rx=0.0, ry=0.0, rt=0.35, lt=0.0)
+                return
+            self._dodging = False
             if gas == 0.0 and out.throttle > 0:
                 self._warm_up_stuck()  # it stands on purpose
             self.pad.set_axes(lx=out.steer, ly=0.0, rx=0.0, ry=0.0, rt=gas, lt=brake)
@@ -1077,7 +1116,10 @@ class Agent:
         if self._looking is not None and self._looking.done():
             done, self._looking = self._looking, None
             try:
-                self.traffic.see(done.result(), self.pad.state.lx, self._look_t)
+                boxes, growth = done.result()
+                self.traffic.see(boxes, self.pad.state.lx, self._look_t)
+                # In a bend the house or tree straight ahead grows as well, but the way leads past it.
+                self.traffic.grows(growth if abs(self.pad.state.lx) < 0.6 else 0.0, self._look_t)
             except Exception as exc:
                 self.cfg.keep_distance = False
                 self.traffic.reset()
@@ -1086,7 +1128,8 @@ class Agent:
         if self._looking is None and now - self._look_t >= 0.12:
             self._look_t = now
             self._looking = self._look_pool.submit(self._look_ahead, frame.copy(),
-                                                   reading.roi_px if self.gps.shown else None)
+                                                   reading.roi_px if self.gps.shown else None,
+                                                   self.traffic.own, now)
         what = self.traffic.event(now)
         if what == "ask":
             self._foot_event = (f"standing behind a {self.traffic.ahead.box.kind} for {ASK_S:.0f} s: at a red light or "
@@ -1097,10 +1140,11 @@ class Agent:
             self._unstuck_until = now + 1.5
             self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
 
-    def _look_ahead(self, frame: np.ndarray, hide) -> list:
+    def _look_ahead(self, frame: np.ndarray, hide, own, now: float) -> tuple[list, float]:
         if self._eyes is None:
             self._eyes = Detector()
-        return self._eyes(frame, hide)
+        growth = self._looming.see(frame, own.cx, own.y0, now) if own is not None else 0.0
+        return self._eyes(frame, hide), growth
 
     def _turn_round(self, reading, compass, frame: np.ndarray | None, now: float):
         """Turn the vehicle when the route lies behind it; None = drive as usual."""
@@ -1265,6 +1309,30 @@ class Agent:
         if now - self._mash_t >= MASH_S:
             self._mash_t = now
             self.pad.tap(self.cfg.struggle_button, 0.05)
+
+    # ------------------------------------------------------------- on the back wheel
+    def _ride_on(self, frame: np.ndarray) -> None:
+        """One step of the wheelie; when it is over, the AI looks at what came of it."""
+        ride = self.ride
+        if ride is None:  # the emergency key was pressed just now
+            return
+
+        def destination() -> float | None:
+            pin = self.compass.analyze(frame)
+            return pin.error if pin.found else None
+
+        p = ride.update(frame, time.monotonic(), destination)
+        self.pad.set_axes(lx=p.lx, ly=p.ly, rx=0.0, ry=0.0, rt=p.gas, lt=p.brake)
+        if self.ride is not ride:  # let go of everything again
+            self.pad.release_all()
+        elif ride.done:
+            self.ride = None
+            self.steer.reset()
+            self._warm_up_stuck()
+            self.action, self._action_until = "wait", 0.0
+            self.cb.log(f"Wheelie over after about {ride.seconds:.0f} s: {ride.why}.")
+            self._foot_event = (f"the wheelie is over after about {ride.seconds:.0f} s ({ride.why}). The character may lie "
+                                "beside the bike. Check in the game whether it counted before you report anything")
 
     # ------------------------------------------------------------- autodrive
     @property
