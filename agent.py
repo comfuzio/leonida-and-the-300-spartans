@@ -27,9 +27,10 @@ from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
-from autodrive import (CAMERA_WAIT_S, CHECK_S, GONE_S, LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S,
-                       SETTLE_S, STILL_S, WANT_S, cinematic, combo_text, press_plan, prompt_shown)
-from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MinimapConfig, SteeringController,
+from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
+                       LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
+                       WANT_S, cinematic, combo_text, press_plan, prompt_shown)
+from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
 log = logging.getLogger(__name__)
@@ -192,6 +193,9 @@ class Agent:
         self._bars = False  # the cinematic camera's black bars are on screen ...
         self._cinema = False  # ... because Leonida switched it on
         self._bars_t = 0.0  # when they were last seen
+        self._brake_t: float | None = None  # braking since: nobody drives until the AI has looked
+        self._foot_brake, self._slowed = 0.0, False
+        self._map_speed = MapSpeed()
         self._leave_tries, self._leave_next_t = 0, 0.0
         self._prompt_since: float | None = None
         self._still_since: float | None = None
@@ -928,6 +932,10 @@ class Agent:
         act = self.action
         if act == "unstuck_reverse":  # finished -> resume following
             self.action = act = "follow_gps"
+        if act in NEUTRAL and self._brake_t is not None:  # autodrive ended on the way: stop, along the route
+            lx = self.steer.update(reading.for_vehicle(), 0.5).steer if reading.found else 0.0
+            self.pad.set_axes(lx=lx, ly=0.0, rx=0.0, ry=0.0, lt=self._foot_brake, rt=0.0)
+            return
         if act in NEUTRAL:  # autodrive: hands off, any stick input would cancel it
             self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
@@ -1145,12 +1153,37 @@ class Agent:
         self._bars = self._reads_bars and cinematic(frame)
         if self._bars:
             self._bars_t = now
+        self._watch_brake(frame, reading, now)
         if self._macro or self._macro_held:
             return
         if self._cinema:
             self._watch_camera(frame, now)
         elif not self.autodriving:
             self._consider_autodrive(frame, reading, compass, now)
+
+    def _watch_brake(self, frame: np.ndarray, reading, now: float) -> None:
+        """When the cinematic camera ends on the way, the game lets go of a vehicle that is still rolling."""
+        if self._brake_t is None:
+            if (self._cinema and self.autodriving and not self._bars and now - self._bars_t > BRAKE_AFTER_S
+                    and not self._macro and not self._macro_held):
+                self._brake_t, self._foot_brake, self._slowed = now, 0.0, False
+                self._map_speed.reset()
+                self.steer.reset()
+                self.cb.log("Autodrive: the normal camera is back on the way - braking.")
+        elif self._bars or self._macro or now - self._brake_t > BRAKE_S or not (
+                self.autodriving or self.action == "wait"):
+            self._brake_t = None
+            self.pad.release(HANDBRAKE)
+        elif reading.found or self.gps.shown:  # not in the map or a menu
+            speed = self._map_speed.update(now, frame, reading.roi_px, reading.center_px)
+            if speed is not None and speed <= SLOW:
+                self._slowed = True
+            if not self._slowed and (self._foot_brake or speed is not None):
+                self._foot_brake = 0.8
+                self.pad.release(HANDBRAKE)
+            else:
+                self._foot_brake = 0.0
+                self.pad.hold(HANDBRAKE)
 
     def _watch_camera(self, frame: np.ndarray, now: float) -> None:
         if now - self._bars_t > GONE_S:  # the normal camera is back

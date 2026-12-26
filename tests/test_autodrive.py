@@ -13,7 +13,7 @@ from autodrive import GTA_VI_COMBO, OLD_COMBO, cinematic, combo_text, press_plan
 from claude_brain import BrainResult
 from profiles import GAME_PROFILES, parse_combo
 from test_agent_targets import FakePad, decision
-from vision_gps import GpsReading
+from vision_gps import GpsReading, MapSpeed
 
 
 @lru_cache(maxsize=64)
@@ -226,6 +226,62 @@ def test_a_vehicle_that_stands_during_autodrive_is_reported(monkeypatch):
     n = len(w.calls)
     w.run(700)
     assert 1 <= len(w.calls) - n <= 3 and "still autodriving?" in w.calls[-1][1]
+
+
+def test_brakes_when_the_camera_ends_on_the_way(monkeypatch):
+    w = World(monkeypatch, answer=lambda w: decision(action="wait" if w.a._brake_t else "follow_gps", speed=0.8))
+    w.a.gps = NS(shown=True)
+    speed = [30.0]
+    w.a._map_speed = NS(reset=lambda: None, update=lambda *_: speed[0])
+    w.run(60, until=lambda: w.a._autodrive_engaged)
+    w.run(5)
+    assert "RB" not in w.pad.state.buttons
+    w.bars = w.driving = False
+    w.run(1.5)
+    assert w.pad.state.lt > 0.5 and w.pad.state.rt == 0 and "RB" not in w.pad.state.buttons
+    speed[0] = 3.0
+    w.run(0.3)
+    assert "RB" in w.pad.state.buttons and w.pad.state.lt == 0  # L2 would reverse
+    w.run(1.8)
+    assert "RB" in w.pad.state.buttons and any("look why" in c[1] for c in w.calls)
+    w.run(1.5)
+    assert "RB" not in w.pad.state.buttons
+    w.answer = lambda _w: decision(action="follow_gps", speed=0.8)
+    w.run(300, until=lambda: w.left <= 5)
+    assert w.text().count("braking") == 1  # not on a normal arrival
+
+
+def test_no_foot_brake_when_the_vehicle_stands_or_the_speed_is_unknown(monkeypatch):
+    for speed in (0.2, None):
+        w = World(monkeypatch, answer=lambda w: decision(action="wait" if w.a._brake_t else "follow_gps", speed=0.8))
+        w.a.gps = NS(shown=True)
+        w.a._map_speed = NS(reset=lambda: None, update=lambda *_, v=speed: v)
+        w.run(60, until=lambda: w.a._autodrive_engaged)
+        w.bars = w.driving = False
+        for _ in range(30):
+            w.run(0.1)
+            assert w.pad.state.lt == 0  # it would reverse into the car behind
+        assert "RB" in w.pad.state.buttons
+
+
+def test_the_speed_is_read_from_the_minimap():
+    chart = np.random.default_rng(3).integers(60, 200, (40, 40, 3), np.uint8).repeat(12, 0).repeat(12, 1)
+    for per_second in (0, 40):
+        m, got = MapSpeed(), None
+        for k in range(8):
+            y = 100 - round(per_second * k * 0.1)
+            got = m.update(k * 0.1, chart[y:y + 124, 100:324], (0, 0, 224, 124), (112, 93))
+        assert got == pytest.approx(per_second, abs=4)
+
+
+def test_drives_on_as_soon_as_the_ai_has_looked(monkeypatch):
+    w = World(monkeypatch)
+    w.a.gps = NS(shown=True)
+    w.a._map_speed = NS(reset=lambda: None, update=lambda *_: 20.0)
+    w.run(60, until=lambda: w.a._autodrive_engaged)
+    w.bars = w.driving = False
+    w.run(3)
+    assert "braking" in w.text() and "RB" not in w.pad.state.buttons and w.pad.state.rt > 0.2
 
 
 def test_pausing_lets_go_of_the_buttons(monkeypatch):

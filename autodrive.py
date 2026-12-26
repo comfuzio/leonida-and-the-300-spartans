@@ -24,6 +24,11 @@ ROUTE_S = 8.0  # route followed without a break before a long trip is handed to 
 PROMPT_S = 3.0  # prompt on screen this long = the game is not driving ...
 SETTLE_S = 10.0  # ... but it is also shown for a few seconds after the start
 GONE_S = 1.5  # bars away this long = the normal camera is back
+# Bars away this long while the game drives: it has let go of the vehicle, which rolls on, perhaps in a bend.
+BRAKE_AFTER_S = 0.25
+HANDBRAKE = "RB"
+SLOW = 6.0  # MapSpeed below this: no foot brake. It would reverse, even with the handbrake on (tried in the game)
+BRAKE_S = 4.0
 STILL_S = 60.0  # nothing moves in the picture: more than a red light
 CHECK_S = 300.0  # the AI looks at least this often while the game drives
 RETRY_S = 30.0

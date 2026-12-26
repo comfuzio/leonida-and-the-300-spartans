@@ -4,7 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
-- **Long trips with the game's own autodrive** (GTA VI). Leonida hands a long route to the game, which stops at junctions and keeps its lane, and takes over again on arrival, without AI calls on the way. Switch it off with **Let the game drive long trips** in the Controls tab. Not driven in the game yet.
+- **Long trips with the game's own autodrive** (GTA VI). Leonida hands a long route to the game, which stops at junctions and keeps its lane, and takes over again on arrival, without AI calls on the way. Switch it off with **Let the game drive long trips** in the Controls tab. Driven on a PS5: 1.4 km through town traffic, from the first metre to the arrival. When the cinematic camera ends on the way, the game lets go of the rolling vehicle; Leonida then brakes and looks what happened.
 - Fixed: **autodrive never started** in GTA VI. The vehicle has to be moving, and Options is pressed while D-pad down is held. Button sequences can now say that with a `+`: `DPAD_DOWN:0.7+START, B:1.5`. The old default is replaced in your settings; a sequence you changed yourself stays.
 - **First start**: the objective is empty instead of a guide item you did not choose, labels and hints are no longer cut off, and the README has a short list of first steps.
 - VIIPER 0.10.3 also checked on a PS5 (DualSense).
