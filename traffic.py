@@ -165,6 +165,7 @@ NEW_M = 15.0  # metres: something this near that has only just appeared is taken
 EASE_S, BRAKE_S = 5.0, 3.0  # seconds until they would touch: gas off, brake
 OWN_KEEP_S = 8.0  # its own place in the picture hardly changes
 KEEP_S = 0.7  # the model misses a car now and then
+GROW_EASE_S, GROW_BRAKE_S = 2.0, 1.3  # the same for something the model does not know
 KEEP_NEAR_S = 2.0
 ASK_S = 12.0  # standing behind the same thing: the AI looks
 WAIT_S = 35.0  # longer than a red light
@@ -183,6 +184,7 @@ class Traffic:
     def reset(self) -> None:
         self.ahead: Ahead | None = None
         self._seen: deque[tuple[float, float]] = deque()  # (time, gap)
+        self._growth = (float("-inf"), 0.0)  # when, how fast something in front grows (looming.py)
         self._waiting: float | None = None
         self._asked = False
         self._ignore_until = float("-inf")
@@ -228,6 +230,17 @@ class Traffic:
         """How long something counts that is no longer seen: longer while standing right behind it."""
         return KEEP_NEAR_S if self._waiting is not None else KEEP_S
 
+    def grows(self, rate: float, now: float) -> None:
+        """What looming.py measured: 1 / rate is the time until the camera reaches the thing in front."""
+        self._growth = (now, rate)
+
+    def touch_in(self, now: float) -> float:
+        """Seconds until the vehicle runs into whatever grows in front of it; infinite if nothing does."""
+        t, rate = self._growth
+        if now - t > KEEP_S or rate <= 0.0:
+            return math.inf
+        return max(0.0, 1.0 / rate - OWN_FRONT_M / max(self._speed, 6.0))
+
     def closing(self) -> float:
         """Metres per second it comes nearer (below 0: it drives away)."""
         if len(self._seen) < 4 or self._seen[-1][0] - self._seen[0][0] < 0.35:  # it has only just appeared
@@ -238,6 +251,11 @@ class Traffic:
     def limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
         """Gas and brake with regard to the traffic."""
         gas, stop = self._limit(throttle, brake, now)
+        soon = self.touch_in(now)
+        if now >= self._ignore_until and soon < GROW_EASE_S:
+            gas = 0.0
+            if soon < GROW_BRAKE_S:
+                stop = max(stop, 0.8)
         if self._limit_t is not None:
             dt = min(0.3, max(0.0, now - self._limit_t))
             self._speed = max(0.0, self._speed + dt * (5.0 * gas - 8.0 * stop - 0.2 * self._speed))

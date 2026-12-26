@@ -21,6 +21,7 @@ from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
+from looming import Looming
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
@@ -211,6 +212,7 @@ class Agent:
         self._mash_t, self._punches = 0.0, 0
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
+        self._looming = Looming()
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
         self._braking = False
@@ -1022,7 +1024,9 @@ class Agent:
         if act == "follow_gps":
             gas, brake = self.traffic.limit(out.throttle, out.brake, now)
             if (gas, brake) != (out.throttle, out.brake) and brake > out.brake and not self._braking:
-                self.cb.log(f"Braking: {self.traffic.ahead.box.kind} about {self.traffic.ahead.gap:.0f} m ahead.")
+                near = self.traffic.ahead
+                self.cb.log(f"Braking: {near.box.kind} about {near.gap:.0f} m ahead." if near is not None else
+                            "Braking: something in front comes closer fast.")
             self._braking = brake > out.brake
             if gas == 0.0 and out.throttle > 0:
                 self._warm_up_stuck()  # it stands on purpose
@@ -1044,7 +1048,10 @@ class Agent:
         if self._looking is not None and self._looking.done():
             done, self._looking = self._looking, None
             try:
-                self.traffic.see(done.result(), self.pad.state.lx, self._look_t)
+                boxes, growth = done.result()
+                self.traffic.see(boxes, self.pad.state.lx, self._look_t)
+                # In a bend the house or tree straight ahead grows as well, but the way leads past it.
+                self.traffic.grows(growth if abs(self.pad.state.lx) < 0.4 else 0.0, self._look_t)
             except Exception as exc:
                 self.cfg.keep_distance = False
                 self.traffic.reset()
@@ -1053,7 +1060,8 @@ class Agent:
         if self._looking is None and now - self._look_t >= 0.12:
             self._look_t = now
             self._looking = self._look_pool.submit(self._look_ahead, frame.copy(),
-                                                   reading.roi_px if self.gps.shown else None)
+                                                   reading.roi_px if self.gps.shown else None,
+                                                   self.traffic.own, now)
         what = self.traffic.event(now)
         if what == "ask":
             self._foot_event = (f"standing behind a {self.traffic.ahead.box.kind} for {ASK_S:.0f} s: at a red light or "
@@ -1064,10 +1072,11 @@ class Agent:
             self._unstuck_until = now + 1.5
             self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
 
-    def _look_ahead(self, frame: np.ndarray, hide) -> list:
+    def _look_ahead(self, frame: np.ndarray, hide, own, now: float) -> tuple[list, float]:
         if self._eyes is None:
             self._eyes = Detector()
-        return self._eyes(frame, hide)
+        growth = self._looming.see(frame, own.cx, own.y0, now) if own is not None else 0.0
+        return self._eyes(frame, hide), growth
 
     def _turn_round(self, reading, compass, frame: np.ndarray | None, now: float):
         """Turn the vehicle when the route lies behind it; None = drive as usual."""

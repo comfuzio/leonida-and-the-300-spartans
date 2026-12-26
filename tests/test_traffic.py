@@ -134,7 +134,7 @@ class Pad(FakePad):
             setattr(self.state, k, v)
 
 
-def make(monkeypatch, boxes, **cfg):
+def make(monkeypatch, boxes, growth=0.0, **cfg):
     clock, logs = NS(now=100.0), []
     monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
     monkeypatch.setattr("vision_gps.time", NS(monotonic=lambda: clock.now))
@@ -146,7 +146,7 @@ def make(monkeypatch, boxes, **cfg):
         if isinstance(boxes, Exception):
             f.set_exception(boxes)
         else:
-            f.set_result(boxes)
+            f.set_result((boxes, growth))
         return f
     a._look_pool = NS(submit=submit)
     a.action, a.decision = "follow_gps", decision(action="follow_gps", speed=0.9)
@@ -159,6 +159,13 @@ def make(monkeypatch, boxes, **cfg):
             clock.now += 0.05
             a._apply(reading, NS(found=False, error=0.0, distance=None), False, frame)
     return a, run, logs
+
+
+def test_the_agent_brakes_for_something_unknown(monkeypatch):
+    a, run, logs = make(monkeypatch, [OWN], growth=0.9)
+    run(1)
+    assert a.pad.state.rt == 0.0 and a.pad.state.lt > 0.5
+    assert any("comes closer fast" in line for line in logs)
 
 
 def test_the_agent_waits_behind_a_car(monkeypatch):
