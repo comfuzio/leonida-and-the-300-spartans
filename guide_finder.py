@@ -17,6 +17,7 @@ import anthropic
 
 from guide_sources import all_domains, source_for, source_name
 from ign_scraper import Guide, GuideError, fetch_guide
+from leonida_guides import Match, find_for
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,12 @@ class SearchResult:
     note: str = ""
 
 
+def find_leonida_guide(query: str, games: tuple[str, ...]) -> Match | None:
+    """The free first step of every guide search: E-Arena's list of guides written for this app.
+    Never raises; None means nothing there covers the request. No Claude client is passed on purpose."""
+    return find_for(query, games, lambda url: fetch_guide(url, timeout=10.0))
+
+
 def _web_search_tool(max_uses: int, restrict: bool = True) -> dict:
     tool = {"type": WEB_SEARCH_TOOL, "name": "web_search", "max_uses": max_uses}
     if restrict:
@@ -57,7 +64,7 @@ def _domain_policy_error(exc: Exception) -> bool:
 
 
 def find_guides(client: anthropic.Anthropic, query: str, game: str = "GTA VI",
-                model: str = "claude-sonnet-5-5", max_hits: int = 5, max_searches: int = 4,
+                model: str = "claude-sonnet-5-6", max_hits: int = 5, max_searches: int = 4,
                 pricing: Callable[[str, object], float] | None = None) -> SearchResult:
     """Search the guide sites for ``query`` (an objective or an achievement/trophy name)."""
     try:

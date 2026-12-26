@@ -70,6 +70,42 @@ def focus_window(hwnd: int) -> bool:
     return bool(user32.SetForegroundWindow(hwnd))
 
 
+def window_process(hwnd: int) -> tuple[int, str]:
+    """(process id, program name without .exe, lower case) of a window; the name is "" if unknown."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return pid.value, ""
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        ok = kernel32.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, buf, ctypes.byref(size))
+        name = buf.value.rsplit("\\", 1)[-1].lower() if ok else ""
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+    return pid.value, name.removesuffix(".exe")
+
+
+def foreground_window() -> int | None:
+    """The window that gets keyboard and controller input now (None: unknown)."""
+    return user32.GetForegroundWindow() or None
+
+
+def client_crop(hwnd: int) -> tuple[float, float, float, float] | None:
+    """The client area as fractions of the captured window, which includes the title bar and border."""
+    client = client_rect_on_screen(hwnd)
+    rc = wintypes.RECT()
+    if client is None or ctypes.windll.dwmapi.DwmGetWindowAttribute(  # 9: DWMWA_EXTENDED_FRAME_BOUNDS
+            wintypes.HWND(hwnd), 9, ctypes.byref(rc), ctypes.sizeof(rc)) != 0:
+        return None
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    if w <= 0 or h <= 0:
+        return None
+    left, top, cw, ch = client
+    x0, y0 = max(0.0, (left - rc.left) / w), max(0.0, (top - rc.top) / h)
+    return x0, y0, min(1.0, (left - rc.left + cw) / w), min(1.0, (top - rc.top + ch) / h)
+
+
 def window_alive(hwnd: int) -> bool:
     return bool(user32.IsWindow(hwnd))
 

@@ -57,6 +57,10 @@ class MinimapConfig:
     # Steer toward the point this far along the route (fractions of the minimap half-size). Further
     # ahead cuts across bends, over the pavement.
     look_ahead: float = 0.6
+    # ... but never so far that the straight way there leaves the route by more than this (same unit;
+    # 0.05 is about 2 m on GTA VI's big minimap): in a bend, and beside the line, the aim comes closer.
+    aim_off: float = 0.05
+    aim_nearest: float = 0.3
     # A route is a line: pieces shorter than this (fraction of the frame height) are map icons, the
     # ring around the destination, or scenery. GTA VI's icons are ~0.025-0.035.
     min_length: float = 0.045
@@ -80,6 +84,10 @@ class GpsReading:
     # Where the vehicle points on the minimap (same scale as ``angle``). The map turns with the
     # camera, which lags behind the vehicle in turns. None = the game's arrow could not be read.
     heading: float | None = None
+    # The next sharp turn on the visible route: how sharp (radians, + = right; 0 = none in sight) and how
+    # far along the route (fractions of the minimap half-size; about 40 m each on GTA VI's big minimap).
+    turn: float = 0.0
+    turn_at: float = math.inf
 
     def for_vehicle(self) -> "GpsReading":
         """The same route with the error measured from the vehicle's nose instead of the camera."""
@@ -89,6 +97,38 @@ class GpsReading:
         return replace(self, error=max(-1.0, min(1.0, turn / (math.pi / 2))))
 
 
+TURN_STEP, TURN_REACH = 0.15, 1.65  # the route is measured every step up to there (minimap half-sizes)
+SHARP_TURN = math.radians(45)  # gentler bends need no braking
+
+
+def next_turn(points: list[tuple[float, float]], first: float = 0.3, step: float = TURN_STEP) -> tuple[float, float]:
+    """(turn, distance) of the first sharp turn on a route given as points ``step`` apart, the first one
+    ``first`` ahead of the player; (0, inf) when there is none."""
+    if len(points) < 3 or points[0] == points[2]:  # the line starts far from the player: parked beside the road
+        return 0.0, math.inf
+    # Directions over two steps: over one, a bump in the line's edge looks like a bend.
+    way = [(first + (i + 1) * step, math.atan2(b[0] - a[0], a[1] - b[1]))
+           for i, (a, b) in enumerate(zip(points, points[2:])) if math.dist(a, b) > 2]
+    for i, (at, _) in enumerate(way):
+        bends = [math.remainder(w - way[0][1], math.tau) for _, w in way[i:i + 3]]
+        if abs(bends[0]) >= SHARP_TURN:
+            return max(bends, key=abs), at
+    return 0.0, math.inf
+
+
+def aim_point(way: list[tuple[float, float]], player: tuple[float, float], off: float) -> tuple[float, float]:
+    """The furthest of these route points (nearest first) that can be reached in a straight line without
+    leaving the route by more than ``off``. A point past a bend would lead across the pavement."""
+    best = way[0]
+    for i in range(1, len(way)):
+        dx, dy = way[i][0] - player[0], way[i][1] - player[1]
+        length = math.hypot(dx, dy)
+        if length < 1 or any(abs((x - player[0]) * dy - (y - player[1]) * dx) > off * length for x, y in way[:i]):
+            break
+        best = way[i]
+    return best
+
+
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
 
 
@@ -96,9 +136,9 @@ def _arrow_score(gray: np.ndarray, lay: MinimapLayout) -> int:
     """``_disc_score`` at the spot this layout puts the player arrow."""
     h, w = gray.shape[:2]
     x0, y0, x1, y1 = lay.roi
-    # radius: inside the disc, outside the arrow
+    # radius: inside the disc, outside the arrow: it must not reach the street around the disc
     return _disc_score(gray, (x0 + lay.center[0] * (x1 - x0)) * w, (y0 + lay.center[1] * (y1 - y0)) * h,
-                       0.04 * (y1 - y0) * h)
+                       0.033 * (y1 - y0) * h)
 
 
 def _disc_score(gray: np.ndarray, cx: float, cy: float, radius: float) -> int:
@@ -266,27 +306,34 @@ class GpsTracker:
         keep[0] = False
         return np.where(keep[labels], mask, 0).astype(np.uint8) if n > 1 else mask
 
-    def _point_ahead(self, mask: np.ndarray, cx: int, cy: int, reach: float) -> tuple[float, float] | None:
-        """The point ``reach`` pixels along the route, walking along the line from the player. Averaging
-        the whole visible route instead would cut across bends and react to turns that come later."""
+    def _points_ahead(self, mask: np.ndarray, cx: int, cy: int, reaches: list[float]) -> list[tuple[float, float]]:
+        """The points this many pixels (ascending) along the route, walking along the line from the player.
+        Averaging the whole visible route instead would cut across bends and react to turns that come
+        later. The route's end is the last point, however far it was meant to be."""
         road = cv2.dilate(mask, self._kernel)  # bridges one-pixel breaks
         ys, xs = np.nonzero(road)
         if xs.size == 0:
-            return None
+            return []
         d = np.hypot(xs - cx, ys - cy)
         i = int(np.argmin(d))
-        left = reach - float(d[i])  # the line starts a little ahead of the arrow
+        gap = float(d[i])  # the line starts a little ahead of the arrow
         front = np.zeros_like(road)
         front[ys[i], xs[i]] = 255
         seen, edge = front, front
-        steps = 0.0
-        while steps < left:
-            grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
-            new = cv2.subtract(grown, seen)
-            if not new.any():
-                break  # the visible route ends here: aim at its end
-            seen, edge = grown, new
-            steps += 1.0
+        steps, points = 0.0, []
+        for reach in reaches:
+            while steps < reach - gap:
+                grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
+                new = cv2.subtract(grown, seen)
+                if not new.any():  # the visible route ends here: aim at its end
+                    return [*points, self._middle(edge)]
+                seen, edge = grown, new
+                steps += 1.0
+            points.append(self._middle(edge))
+        return points
+
+    @staticmethod
+    def _middle(edge: np.ndarray) -> tuple[float, float]:
         ey, ex = np.nonzero(edge)
         # Near a fork or with the player mid-line the front has two ends: take the one further ahead.
         n, labels = cv2.connectedComponents(edge, connectivity=8)
@@ -342,11 +389,21 @@ class GpsTracker:
             return GpsReading(False, 0.0, 0.0, n, empty.roi_px, center_px, None, mask)
 
         route = np.where(weights > 0, mask, 0).astype(np.uint8)
-        px, py = self._point_ahead(route, cx, cy, self.cfg.look_ahead * 0.5 * min(h, w)) or (cx, cy - 1)
+        half = 0.5 * min(h, w)
+        near, far = min(self.cfg.aim_nearest, self.cfg.look_ahead), self.cfg.look_ahead
+        steps = max(1, round((far - near) / 0.05))
+        way = self._points_ahead(route, cx, cy, [half * (near + (far - near) * i / steps) for i in range(steps + 1)])
+        px, py = aim_point(way, (cx, cy), max(3.0, self.cfg.aim_off * half)) if way else (cx, cy - 1)
+        reaches = [half * (0.3 + TURN_STEP * i) for i in range(round((TURN_REACH - 0.3) / TURN_STEP) + 1)]
+        k = 2 if h >= 150 else 1  # half the size is plenty for this, and about 8 times faster
+        small = mask if k == 1 else np.where(cv2.resize(mask, (w // k, h // k), interpolation=cv2.INTER_AREA) > 90,
+                                             np.uint8(255), np.uint8(0))
+        turn, turn_at = next_turn(self._points_ahead(small, cx // k, cy // k, [v / k for v in reaches]))
         mx, my = px - cx, py - cy
         angle = math.atan2(mx, -my)  # 0 = up, +right
         error = max(-1.0, min(1.0, angle / (math.pi / 2)))
-        return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading)
+        return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading,
+                          turn, turn_at)
 
 
 @dataclass
@@ -363,6 +420,10 @@ class CompassConfig:
     heading: tuple[float, float] = (0.5, 0.034)  # the arrow in the middle of the bar, frame fractions
     hide_after: int = 10  # frames without that arrow before the bar counts as hidden
     ring: float = 0.055  # width (fraction of the frame height) of the selected pin with its ring
+    # GTA VI: the destination is a drop with a hole (or any icon inside a ring). Other teal icons are the
+    # player's own car and home. Close by, the drop leaves the bar and stands in the picture itself.
+    drop_pin: bool = True
+    focal: float = 0.584  # of the picture's width: about 81 degrees, measured on a PS5
 
 
 @dataclass
@@ -373,6 +434,49 @@ class CompassReading:
     roi_px: tuple[int, int, int, int]
     center_x_px: int
     color: str | None = None
+
+
+def _drop_shape() -> np.ndarray:
+    m = np.zeros((40, 36), np.uint8)
+    cv2.circle(m, (18, 17), 17, 255, -1)
+    cv2.fillPoly(m, [np.array([(4, 26), (32, 26), (18, 39)], np.int32)], 255)
+    cv2.circle(m, (18, 17), 7, 0, -1)
+    return m > 0
+
+
+_DROP = _drop_shape()
+_DROP_LIKE = 0.62  # overlap with that shape: real pins 0.65-0.86, car and home icons at most 0.53
+
+
+def _drops(mask: np.ndarray, frame_h: int) -> list[tuple[float, float, float, float]]:
+    """(x, y, area, likeness) of every destination drop in a teal mask."""
+    out = []
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    lo, hi = 0.012 * frame_h, 0.03 * frame_h  # the drop is 0.016 wide and 0.018 high
+    for i in np.flatnonzero((stats[:, 2] > lo) & (stats[:, 2] < hi) & (stats[:, 3] > 1.2 * lo) & (stats[:, 3] < hi)):
+        if i == 0:
+            continue
+        x, y, w, h, area = stats[i].tolist()
+        blob = (labels[y:y + h, x:x + w] == i).astype(np.uint8) * 255
+        blob = cv2.resize(blob, _DROP.shape[::-1], interpolation=cv2.INTER_LINEAR) > 127
+        like = float((blob & _DROP).sum() / (blob | _DROP).sum())
+        if like >= _DROP_LIKE and blob[14:20, 15:21].mean() < 0.4:  # the hole
+            out.append((x + w / 2, y + h / 2, float(area), like))
+    return out
+
+
+def _is_ring(mask: np.ndarray, x: float, y: float, frame_h: int) -> bool:
+    """Is there a ring of arcs around this point, with a gap between it and the icon inside?"""
+    r = 0.03 * frame_h
+    x0, y0 = max(0, int(x - r)), max(0, int(y - r))
+    ys, xs = np.nonzero(mask[y0:int(y + r) + 1, x0:int(x + r) + 1])
+    if xs.size < 8:
+        return False
+    dx, dy = xs + x0 + 0.5 - x, ys + y0 + 0.5 - y
+    dist = np.hypot(dx, dy) / frame_h
+    arcs = (dist > 0.016) & (dist < 0.028)
+    sides = [((dx * a > 0) & (dy * b > 0) & arcs).sum() for a in (-1, 1) for b in (-1, 1)]
+    return min(sides) >= 2 and arcs.mean() > 0.4
 
 
 class CompassTracker:
@@ -414,16 +518,53 @@ class CompassTracker:
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
             m = cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
             n, _, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
-            for x, y, area in self._pins(stats[1:n], self.cfg.ring * fh):
+            pins = self._pins(stats[1:n], self.cfg.ring * fh)
+            if self.cfg.drop_pin and name == "teal":
+                pins = [p for p in pins if _is_ring(m, p[0], p[1], fh)] + [d[:3] for d in _drops(m, fh)]
+            for x, y, area in pins:
                 if (area >= min_area and self.cfg.pin_y[0] <= (ry0 + y) / fh <= self.cfg.pin_y[1]
                         and (best is None or area > best[0])):
                     best = (area, x, y, name)
+        if self.cfg.drop_pin and (best is None or best[3] != "teal"):
+            near = self._in_picture(frame, empty)
+            if near is not None:
+                return near
         if best is None:
             return empty
         _, mx, my, color = best
         mx_px, my_px = int(rx0 + mx), int(ry0 + my)
         err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * fw)))
         return CompassReading(True, err, (mx_px, my_px), empty.roi_px, cx, color)
+
+    def _in_picture(self, frame: np.ndarray, empty: CompassReading) -> CompassReading | None:
+        """The destination's drop in the picture, with the distance below it. When the destination is out
+        of view, the drop waits at the left or right edge."""
+        if "teal" not in self.cfg.hsv_ranges or not self._presence.seen:
+            return None
+        fh, fw = frame.shape[:2]
+        scale = min(1.0, 1280 / fw)
+        img = frame if scale == 1.0 else cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        h, w = img.shape[:2]
+        top = int(0.10 * h)  # below the bar, above the minimap
+        view = img[top:int(0.75 * h)]
+        lo, hi = self.cfg.hsv_ranges["teal"]
+        hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+        found = None
+        for x, y, _, like in _drops(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)), h):
+            at_edge = min(x, w - x) < 0.03 * w
+            if not at_edge:
+                text = hsv[int(y + 0.017 * h):int(y + 0.042 * h), max(0, int(x - 0.02 * h)):int(x + 0.02 * h)]
+                if ((text[..., 1] < 70) & (text[..., 2] > 150)).sum() < 6e-5 * h * h:
+                    continue
+            if found is None or like > found[2]:
+                found = (x, y, like, at_edge)
+        if found is None:
+            return None
+        x, y, _, at_edge = found
+        side = x / w - self.cfg.center_x
+        # The bar shows about 83 degrees to each side; bring the angle in the picture to that scale.
+        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side / self.cfg.focal)) / 83
+        return CompassReading(True, err, (int(x / scale), int((y + top) / scale)), empty.roi_px, empty.center_x_px, "teal")
 
 
 def steering_source(route: GpsReading, compass: CompassReading, prefer_compass: bool = False):
@@ -444,17 +585,104 @@ class ReflexOutput:
     brake: float
 
 
+def destination_close(frame: np.ndarray, reading: GpsReading) -> bool:
+    """Is the destination's drop right beside the player on the minimap (about 35 m or less in a car)?"""
+    x0, y0, _, _ = reading.roi_px
+    cx, cy = reading.center_px
+    tip = 0.01 * frame.shape[0]  # the place is where the drop points, below its middle
+    return any(math.hypot(x0 + x - cx, y0 + y + tip - cy) < 0.065 * frame.shape[0]
+               for x, y in _minimap_drops(frame, reading))
+
+
+def destination_on_minimap(frame: np.ndarray, reading: GpsReading) -> bool:
+    """Is the destination within the minimap? A place further away has its drop on the minimap's edge."""
+    x0, y0, x1, y1 = reading.roi_px
+    edge = 0.022 * frame.shape[0]
+    return any(edge < x < x1 - x0 - edge and edge < y < y1 - y0 - edge for x, y in _minimap_drops(frame, reading))
+
+
+def _minimap_drops(frame: np.ndarray, reading: GpsReading) -> list[tuple[float, float]]:
+    x0, y0, x1, y1 = reading.roi_px
+    chart = frame[y0:y1, x0:x1]
+    if chart.size == 0:
+        return []
+    lo, hi = ROUTE_COLORS["teal"]
+    mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
+    return [(x, y) for x, y, *_ in _drops(mask, frame.shape[0])]
+
+
+class TurnAround:
+    """Turns a vehicle whose route starts behind it. The minimap shows next to nothing below the player's arrow,
+    so there is no line to follow; the destination's marker tells the side. The vehicle turns to one side until
+    the route is back or the marker is ahead, although the marker can jump to the other edge on the way."""
+
+    WAIT = 0.7  # the route line can be misread for a moment
+    AHEAD = 0.35  # marker this close to the middle: done (the edge of the picture is about 0.5)
+    BEHIND = 0.6
+    ON_ROUTE = 0.7  # the line is back, but at the side (1 = 90 degrees) it is soon lost again: turn on
+    LIMIT = 25.0
+    REST = 20.0  # after giving up
+    REVERSES = 4  # against kerbs and fences, without asking the AI
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.side = 0.0  # 0 = not turning
+        self.gave_up = False
+        self.reverses = 0
+        self._no_route: float | None = None
+        self._since = 0.0
+        self._rest_until = float("-inf")
+
+    @property
+    def active(self) -> bool:
+        return self.side != 0.0
+
+    def update(self, route: float | None, compass: CompassReading, now: float) -> ReflexOutput | None:
+        """What to press while turning; None = nothing to turn for, drive as usual. ``route``: the steering
+        error of the route line, None without a line. ``gave_up`` is True once when it took too long."""
+        self.gave_up = False
+        if route is not None and (not self.active or abs(route) < self.ON_ROUTE):
+            self._no_route, self.side, self.reverses = None, 0.0, 0
+            return None
+        if self._no_route is None:
+            self._no_route = now
+        if not self.active:
+            if (now - self._no_route < self.WAIT or now < self._rest_until or not compass.found
+                    or abs(compass.error) < self.BEHIND):
+                return None
+            self.side, self._since, self.reverses = math.copysign(1.0, compass.error), now, 0
+        elif route is None and compass.found and abs(compass.error) < self.AHEAD:
+            self.side = 0.0
+            return None
+        elif now - self._since > self.LIMIT:
+            self.side, self.gave_up, self._rest_until = 0.0, True, now + self.REST
+            return None
+        t = now - self._since
+        if t < 0.6:
+            return ReflexOutput(self.side, 0.0, 0.35)  # slow down first
+        # One firm press starts the engine of a parked car, 0.35 keeps it rolling.
+        return ReflexOutput(self.side, 0.7 if t < 1.1 else 0.35, 0.0)
+
+
 class SteeringController:
     """PD steering with EMA smoothing; throttle backs off in sharp turns. ``dead_zone``: games ignore
     the first part of the stick's travel, so small corrections start just past it."""
 
     def __init__(self, kp: float = 1.4, kd: float = 5.0, smooth: float = 0.35,
                  cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2,
-                 brake_s: float = 1.2, dead_zone: float = 0.15) -> None:
+                 brake_s: float = 1.2, dead_zone: float = 0.15, turn_from: float = 1.2) -> None:
         self.kp, self.kd, self.smooth = kp, kd, smooth
         self.cruise, self.min_throttle, self.search_throttle = cruise, min_throttle, search_throttle
         self.dead_zone = dead_zone
         self.brake_s = brake_s  # longest braking for one sharp turn
+        self.turn_from = turn_from  # ease off the gas when a sharp turn is this close (see GpsReading.turn_at)
+        self._turns: deque[tuple[float, float]] = deque()  # (time, distance of the turn), the last second
+        self._turn_brake_until = 0.0
+        self._seen: deque[tuple[float, float, float, float]] = deque()  # (time, turn_at, turn, error), the last second
+        self._start_t = float("-inf")  # last firm press that starts the engine of a parked vehicle
+        self._push = 0.0  # a little more gas after it, until the vehicle rolls
         self._brake_since: float | None = None
         self._prev_err: float | None = None  # None: no reading just before, so no rate of change yet
         self._prev_t = time.monotonic()
@@ -463,6 +691,11 @@ class SteeringController:
     def reset(self) -> None:
         self._prev_err, self._steer = None, 0.0
         self._brake_since = None
+        self._turns.clear()
+        self._turn_brake_until = 0.0
+        self._seen.clear()
+        self._start_t = float("-inf")
+        self._push = 0.0
         self._prev_t = time.monotonic()
 
     def update(self, reading: GpsReading, speed_scale: float = 1.0) -> ReflexOutput:
@@ -473,6 +706,7 @@ class SteeringController:
             # Lost the line: straighten out and coast slowly so the planner can re-assess.
             self._steer *= 0.8
             self._prev_err = None
+            self._seen.clear()
             return ReflexOutput(self._stick(), self.search_throttle * speed_scale, 0.0)
         err = reading.error
         d = 0.0 if self._prev_err is None else (err - self._prev_err) / dt
@@ -490,7 +724,52 @@ class SteeringController:
         elif self._brake_since is None:
             self._brake_since = now
         brake = 0.35 if self._brake_since is not None and now - self._brake_since < self.brake_s else 0.0
+        slow, turn_brake = self._before_turn(getattr(reading, "turn", 0.0), getattr(reading, "turn_at", math.inf), now)
+        if speed_scale > 0:
+            throttle = max(self.min_throttle, throttle * slow)
+            if not brake and not turn_brake:
+                throttle = self._start_engine(reading, throttle, now)
+        if turn_brake:
+            throttle, brake = 0.0, max(brake, turn_brake)
         return ReflexOutput(self._stick(), min(1.0, throttle), brake)
+
+    def _start_engine(self, reading: GpsReading, throttle: float, now: float) -> float:
+        """The gas, with one firm press for a vehicle that stands. The engine of a parked car in GTA VI is off
+        and starts only from about 0.6; gentle gas (a turn ahead, a low speed) leaves it standing. After that
+        0.3 is enough. A vehicle stands while nothing about the route changes. On a straight road that is also
+        true while it drives, so there it gets the press only once."""
+        at = min(getattr(reading, "turn_at", math.inf), 9.0)
+        self._seen.append((now, at, getattr(reading, "turn", 0.0), reading.error))
+        while now - self._seen[0][0] > 1.0:
+            self._seen.popleft()
+        changes = [max(v) - min(v) for v in list(zip(*self._seen))[1:]]
+        if changes[0] > 0.2:
+            self._push = 0.0  # it rolls
+        still = now - self._seen[0][0] > 0.8 and all(c < most for c, most in zip(changes, (0.05, 0.06, 0.03)))
+        first = self._start_t == float("-inf")
+        if still and throttle < 0.6 and (first or at <= self.turn_from and now - self._start_t > 4.0):
+            self._start_t, self._push = now, 0.06
+        if now - self._start_t < 0.5:
+            return max(throttle, 0.7)
+        return throttle + self._push if at <= self.turn_from else throttle
+
+    def _before_turn(self, turn: float, at: float, now: float) -> tuple[float, float]:
+        """(factor for the gas, brake) for a sharp turn ``at`` ahead. The gas never goes below the least
+        that moves a parked vehicle, and the brake needs a turn that comes closer quickly: a vehicle that
+        stands or crawls in front of a turn is not held there."""
+        if at > self.turn_from:
+            self._turns.clear()
+            return 1.0, 0.0
+        if self._turns and abs(at - self._turns[-1][1]) > 0.5:
+            self._turns.clear()  # another turn, or a misread line
+        self._turns.append((now, at))
+        while now - self._turns[0][0] > 1.0:
+            self._turns.popleft()
+        was = self._turns[0][1]
+        if was - at >= 0.29 and at > 0.3 and now > self._turn_brake_until + 1.5:
+            self._turn_brake_until = now + 0.5
+        sharp = min(1.0, abs(turn) / (math.pi / 2))
+        return 1.0 - 0.6 * sharp, 0.3 * sharp if now < self._turn_brake_until else 0.0
 
     def _stick(self) -> float:
         a = abs(self._steer)
@@ -499,12 +778,70 @@ class SteeringController:
         return math.copysign(push, self._steer)
 
 
+def _map_motion(old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]):
+    """How the map turned and moved between two gray minimaps (2x3 matrix); None if that cannot be told."""
+    mask = np.zeros(old.shape, np.uint8)
+    mask[4:-8, 4:-4] = 255  # not the panel's edge ...
+    cv2.circle(mask, (round(arrow[0]), round(arrow[1])), 9, 0, -1)  # ... nor the arrow: they never move
+    points = cv2.goodFeaturesToTrack(old, 60, 0.01, 6, mask=mask)
+    if points is None or len(points) < 8:
+        return None
+    moved, ok, _ = cv2.calcOpticalFlowPyrLK(old, new, points, None, winSize=(21, 21), maxLevel=3)
+    ok = ok.ravel() == 1
+    if ok.sum() < 8:
+        return None
+    fit, inliers = cv2.estimateAffinePartial2D(points[ok], moved[ok], method=cv2.RANSAC,
+                                               ransacReprojThreshold=2.0, maxIters=300)
+    if fit is None or inliers.sum() < 8 or inliers.mean() < 0.35:
+        return None
+    return fit
+
+
+class MapSpeed:
+    """The vehicle's own speed, read from how the minimap slides under the player arrow: below 1 when it
+    stands, 5 to 50 on the road (recorded in GTA VI). ``None`` = not known (no minimap, a sharp turn)."""
+
+    SIZE, LAG_S = (224, 124), 0.3
+
+    def __init__(self) -> None:
+        self._maps: deque[tuple[float, np.ndarray]] = deque()
+
+    def reset(self) -> None:
+        self._maps.clear()
+
+    def update(self, now: float, frame: np.ndarray, roi: tuple[int, int, int, int],
+               arrow: tuple[int, int]) -> float | None:
+        x0, y0, x1, y1 = roi
+        w, h = self.SIZE
+        gray = cv2.resize(cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY), self.SIZE,
+                          interpolation=cv2.INTER_AREA)
+        self._maps.append((now, gray))
+        while len(self._maps) > 1 and now - self._maps[1][0] >= self.LAG_S:
+            self._maps.popleft()
+        then, old = self._maps[0]
+        if now - then < self.LAG_S:
+            return None
+        at = ((arrow[0] - x0) * w / (x1 - x0), (arrow[1] - y0) * h / (y1 - y0))
+        fit = _map_motion(old, gray, at)
+        return None if fit is None else float(np.hypot(*(fit @ np.array([*at, 1.0]) - at))) / (now - then)
+
+
 class StuckDetector:
     """Flags 'stuck' when nothing moves for ``window_s`` while we push throttle.
 
     Pictures are compared over ``lag_s``, not with the one just before: at 24 fps, slow driving on a dark
     road changes less between two frames than noise does. A minimap that stands still is enough on its own,
-    because the scene sways while the wheels spin against a wall."""
+    because the scene sways while the wheels spin against a wall.
+
+    A motorbike that pushes against a fence rocks, and its minimap turns with it, by as much as slow driving
+    changes it. So the turning is taken out: ``_stood_still`` looks at how far the vehicle itself got."""
+
+    # Recorded in GTA VI: against a fence or garage door the shift stays below 1 px in a second, and the old
+    # minimap, turned the same way, matches the new one (2 grey levels; 4 and more while driving, where a
+    # straight road offers little to track). Most readings of the last HOLD_S must say so. A vehicle that has
+    # not moved since the gas came on gets START_S: a parked one has to start its engine first.
+    STILL_PX, STILL_MATCH, HOLD_S, START_S = 1.0, 3.5, 1.0, 2.5
+    _CHART = (224, 124)  # size the minimap is tracked at
 
     def __init__(self, threshold: float = 2.2, window_s: float = 2.5, lag_s: float = 1.0,
                  map_threshold: float = 1.0) -> None:
@@ -513,8 +850,23 @@ class StuckDetector:
         self._past: deque[tuple[float, np.ndarray, np.ndarray | None]] = deque()  # small pictures, last lag_s
         self._hist: deque[tuple[float, float]] = deque()  # (time, change / threshold); below 1 = still
         self.last_diff = 0.0  # scene change over lag_s
+        self._charts: deque[tuple[float, np.ndarray]] = deque()  # minimaps while pushing, ~10 per second
+        self._still: deque[tuple[float, bool]] = deque()  # (time, got nowhere in the last lag_s)
+        self._moved = False  # since the gas came on
+
+    @property
+    def moving(self) -> bool:
+        """The gas is on and the vehicle gets somewhere, read from the minimap over the last second."""
+        lately = [still for t, still in self._still if self._still[-1][0] - t <= self.HOLD_S]
+        return len(lately) >= 5 and sum(lately) < 0.2 * len(lately)
+
+    def _forget_charts(self) -> None:
+        self._charts.clear()
+        self._still.clear()
+        self._moved = False
 
     def reset(self) -> None:
+        self._forget_charts()
         self._past.clear()
         self._hist.clear()
 
@@ -523,9 +875,50 @@ class StuckDetector:
         gray = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
         return cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
 
-    def update(self, frame: np.ndarray, pushing: bool,
-               minimap: tuple[int, int, int, int] | None = None) -> bool:
-        """``minimap``: its box in pixels while it is visible."""
+    @classmethod
+    def _stood_still(cls, old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]) -> bool:
+        """Did the map only turn around the player arrow, without moving under it?"""
+        fit = _map_motion(old, new, arrow)
+        if fit is None:
+            return False
+        if np.hypot(*(fit @ np.array([*arrow, 1.0]) - arrow)) >= cls.STILL_PX:
+            return False
+        turned = cv2.warpAffine(old, fit, old.shape[::-1], borderMode=cv2.BORDER_REPLICATE)
+        a, b = (cv2.GaussianBlur(p, (5, 5), 0)[8:-10, 8:-8].astype(np.float32) for p in (turned, new))
+        return float(np.mean(np.abs((a - a.mean()) - (b - b.mean())))) < cls.STILL_MATCH
+
+    def _going_nowhere(self, now: float, frame: np.ndarray, pushing: bool,
+                       minimap: tuple[int, int, int, int] | None, arrow: tuple[int, int] | None) -> bool:
+        """The gas is on, but the vehicle does not get anywhere."""
+        if not pushing or minimap is None or arrow is None:
+            self._forget_charts()
+            return False
+        if not self._charts or now - self._charts[-1][0] >= 0.09:
+            x0, y0, x1, y1 = minimap
+            w, h = self._CHART
+            chart = cv2.resize(cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY), (w, h),
+                               interpolation=cv2.INTER_AREA)
+            self._charts.append((now, chart))
+            while len(self._charts) > 1 and now - self._charts[1][0] >= self.lag_s:
+                self._charts.popleft()
+            then, old = self._charts[0]
+            if now - then >= self.lag_s:
+                at = ((arrow[0] - x0) * w / (x1 - x0), (arrow[1] - y0) * h / (y1 - y0))
+                self._still.append((now, self._stood_still(old, chart, at)))
+                while now - self._still[0][0] > max(self.HOLD_S, self.START_S) + 0.1:
+                    self._still.popleft()
+        if not self._still:
+            return False
+        lately = [still for t, still in self._still if now - t <= self.HOLD_S]
+        if now - self._still[0][0] >= self.HOLD_S and sum(lately) < 0.2 * len(lately):
+            self._moved = True
+        hold = self.HOLD_S if self._moved else self.START_S
+        window = [still for t, still in self._still if now - t <= hold]
+        return now - self._still[0][0] >= hold and sum(window) >= 0.8 * len(window) > 0
+
+    def update(self, frame: np.ndarray, pushing: bool, minimap: tuple[int, int, int, int] | None = None,
+               arrow: tuple[int, int] | None = None) -> bool:
+        """``minimap``: its box in pixels while it is visible; ``arrow``: the player's place in the frame."""
         fh, fw = frame.shape[:2]
         # Centre band only: ignores HUD animation and the sky.
         scene = self._small(frame[int(fh * 0.2): int(fh * 0.75), int(fw * 0.2): int(fw * 0.8)], (64, 36))
@@ -534,12 +927,13 @@ class StuckDetector:
             x0, y0, x1, y1 = minimap
             chart = self._small(frame[y0:y1, x0:x1], (54, 30))
         now = time.monotonic()
+        nowhere = self._going_nowhere(now, frame, pushing, minimap, arrow)
         self._past.append((now, scene, chart))
         while len(self._past) > 1 and now - self._past[1][0] >= self.lag_s:
             self._past.popleft()
         then, old_scene, old_chart = self._past[0]
         if now - then < self.lag_s:
-            return False
+            return nowhere
         self.last_diff = float(np.mean(np.abs(scene - old_scene)))
         change = self.last_diff / self.threshold
         if chart is not None and old_chart is not None:
@@ -548,8 +942,8 @@ class StuckDetector:
         while self._hist and now - self._hist[0][0] > self.window_s:
             self._hist.popleft()
         if not self._hist or now - self._hist[0][0] < self.window_s * 0.8:
-            return False
-        return max(d for _, d in self._hist) < 1.0
+            return nowhere
+        return nowhere or max(d for _, d in self._hist) < 1.0
 
 
 def draw_overlay(frame: np.ndarray, reading: GpsReading, compass: CompassReading | None = None) -> np.ndarray:

@@ -2,7 +2,25 @@
 
 **An AI autopilot for open-world driving games, built for GTA VI's state of Leonida.** It watches the screen, plays with a virtual controller, and uses Claude as its brain.
 
+> **This is not a PC port of GTA VI.** Leonida contains no game files or game code and cannot run the game. You need your own legal copy, running on your own console or PC; Leonida only looks at the picture and presses controller buttons. It has nothing to do with other projects that have "Leonida" in their name.
+
 > ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
+
+[![Build packages](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml/badge.svg)](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/comfuzio/leonida-and-the-300-spartans?include_prereleases&label=latest%20build)](https://github.com/comfuzio/leonida-and-the-300-spartans/releases)
+
+## Where it stands (December 2026)
+
+| | Status |
+|---|---|
+| Following the GPS route on a motorbike | **Works.** 800 m through traffic on a PS5, with a right turn, without crashing |
+| Reading the minimap, always visible or dynamic | **Works** on recorded footage; driven so far only with the always-visible one |
+| Virtual controllers | **Work.** DualSense on a PS5 through Asobi; DualShock 4 and Xbox 360 checked on Windows |
+| Guides and target queue, with E-Arena guides | **Works** without an AI call for E-Arena guides |
+| The AI travelling on its own | **In progress.** It sets a destination and calls a cab by itself, but has not finished a trip yet ([#42](https://github.com/comfuzio/leonida-and-the-300-spartans/pull/42)) |
+| Cars, GTA VI's autodrive, other games | **Not tested enough.** Reports are very welcome |
+
+**Next:** trying the new slowing down before sharp turns on the road, walking to the cab icon without asking the AI at every step, and driving a car.
 
 ## Screenshots
 
@@ -36,7 +54,7 @@ viewer / game window ─(WGC)──┴► frame (≤1024 px)
                               ▼
                    controller.py (ViGEm) ─ DualShock 4 ─► PS Remote Play app ──► PS5/PS4
                               ▲               └─ Xbox 360 ──► PC game
-JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-level action
+JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-level action
                               ▲
                     ign_scraper: relevant guide excerpt
 ```
@@ -49,13 +67,17 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
+| `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
+| `learned.py`, `notes_dialog.py` | Menu and map steps that worked before, repeated without an AI call, and notes about earlier goals (SQLite, on this PC only) |
 | `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
 | `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
 | `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
 | `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
-| `guide_sources.py` | The guide sites Leonida reads (IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
+| `leonida_guides.py` | Reads and checks E-Arena's Leonida guides (JSON target lists), finds them in the site's index, and picks the targets a request covers. No AI calls |
+| `places.py` | GTA VI places by name, kind and area, from a built-in list (no guide search, no AI call); `tools/update_places.py` refreshes it, and a weekly GitHub job opens a pull request when there is new data |
+| `guide_sources.py` | The guide sites Leonida reads (E-Arena, IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
 | `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
 | `achievement_planner.py` | "Get me this achievement": finds guides, reads them, returns an ordered step list for the queue |
 | `missions.py` | The target queue the agent works through |
@@ -68,6 +90,18 @@ JPEG every few s ──► claude_brain (Sonnet 5.5, structured JSON) ─ high-l
 | `about.py`, `version.py` | About box, version number and project links |
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 | `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
+
+## First steps (Windows and a PS5)
+
+1. **Download** the app and unzip it (next section), then open `Leonida.exe`.
+2. **Install the controller driver**: `winget install --id ViGEm.ViGEmBus`. For a virtual DualSense, install [VIIPER](#video-source-capture-tab) instead.
+3. **Connect to the PS5** with a Remote Play app (PS Remote Play, Asobi, chiaki-ng) and start the game. Turn your own controller off, so that Leonida's becomes player 1.
+4. **Check the picture**: Leonida finds the Remote Play window by itself and shows it. The red corners should sit around the minimap. For a capture card, pick it in the **Capture** tab.
+5. **Check the controller**: untick **Dry run**, open the **Controls** tab and press **Test input → START → Press once**. The game's pause menu should open. This costs nothing.
+6. **Choose the AI**: in the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
+7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
+
+**F12** or the red button lets go of all controls at once.
 
 ## Download (Windows)
 
@@ -150,6 +184,8 @@ Leonida also plays games that run on this PC. Pick **Platform: PC (native game w
 | **GTA V** (Enhanced or Legacy) | `Grand Theft Auto V` | radar bottom-left; purple = your waypoint, yellow = mission | START (pause menu opens on the map) | no |
 | **Cyberpunk 2077** | `Cyberpunk 2077` | round minimap top-right; yellow = tracked quest, teal = gig | BACK (check your bindings) | no |
 
+- **The right window**: Leonida looks for the game itself and skips browsers, chats and folders that only mention it in their title. The whole picture is used, also at 16:10 or ultrawide.
+- **Keep the game in front**: many games ignore a controller while they are in the background. If you switch to another window, Leonida lets go of the controls and makes no AI calls until the game is in front again.
 - **Run the game borderless or windowed**: exclusive fullscreen may not be capturable. GTA V supports `-borderless` in its launch options.
 - **All GTA VI settings** (PS5) are listed in [docs/gta-vi-settings.md](docs/gta-vi-settings.md): what each one does, and which ones matter for Leonida.
 - **GTA VI's minimap setting** can be always visible or dynamic: Leonida recognises both sizes by itself. Always visible is the better choice for long drives, because there is no route to read while the dynamic map is hidden (Leonida then steers by the compass pin).
@@ -189,7 +225,11 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 2. Move the cursor to the target with **map_cursor** (stick + triggers to zoom).
 3. Set the destination with **interact**, then close the map.
 4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected. Without a vehicle of its own, in GTA VI it can call a **RydeMe** cab from the phone instead of taking someone's car.
-5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+5. On arrival the app switches back to the normal camera and Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+
+**Long trips**: with **Let the game drive long trips** (on by default), Leonida switches to autodrive without asking Claude once it has followed the route to your own destination for about 8 seconds and the destination is not on the minimap yet. The game keeps to the traffic rules; Leonida's own steering does not know stop signs. Mission routes (yellow) are left out. If the cinematic camera ends on the way, the game lets go of the vehicle while it is still rolling: Leonida brakes, using the minimap to tell the speed, and then asks Claude what happened. It does not keep a distance to the vehicle in front while braking.
+
+In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. Driven on a PS5 with scripted answers, not with the real AI yet.
 
 ### The last metres on foot
 
@@ -202,7 +242,7 @@ Sprinting gets the character close but overshoots small targets, so near the tar
 
 On foot, a stuck character makes the AI re-plan instead of triggering the vehicle's automatic reverse.
 
-The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names. The default `DPAD_DOWN:1.2, START, B:1.2` means: hold D-pad down, tap Options, hold Circle. **Adjust these to what your game version actually needs.**
+The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names; `+` presses the next button while the one before is held. The default `DPAD_DOWN:0.7+START, B:1.5` means: hold D-pad down, tap Options while holding it, then hold Circle. **Adjust these to what your game version actually needs.**
 
 ## Using it
 
@@ -218,9 +258,9 @@ Claude is the default and the most tested brain. You can switch to another provi
 
 | Provider | Key | Models in the list (cheapest → strongest) | Notes |
 |---|---|---|---|
-| **Claude** (default) | `sk-ant-…` / `ANTHROPIC_API_KEY` | Haiku 5.5, Sonnet 5.5 (recommended), Opus 5.5, Fable 5.2 | Guide search and fetching blocked pages use Claude |
-| **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.2-astra, plus older 6.x/5.x | Can also search for guides |
-| **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
+| **Claude** (default) | `sk-ant-…` / `ANTHROPIC_API_KEY` | Haiku 5.5, Sonnet 5.6 (recommended), Opus 5.6, Fable 5.2, plus Sonnet 5.5 and Opus 5.5 | Guide search and fetching blocked pages use Claude |
+| **OpenAI** | `sk-…` / `OPENAI_API_KEY` | gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol (recommended), gpt-6.3-astra, plus older 6.x/5.x | Can also search for guides |
+| **Google Gemini** | `AIza…` / `GEMINI_API_KEY` | 2.5/3.1/3.5 Flash-Lite, 3.6/3.8 Flash, Helium, Gemini 4 Hydrogen/Neon/Carbon, previews | 3.6/3.8 Flash double in price on 2027-01-01 |
 | **Hetzner Inference** (EU, prices in €) | Inference Token from Hetzner Console / `HETZNER_INFERENCE_TOKEN` | GLM 5.3 Flash (only one with vision), GLM 5.3, Kolibri 1 | The text-only models can plan achievements but cannot drive |
 | **Local model: Ollama** | none | the vision models you pulled (**Refresh** lists them) | Runs on this computer: no fees, nothing leaves the PC. Ollama's native API with structured outputs, at `http://localhost:11434` |
 | **Local model: LM Studio** | none | the models loaded in LM Studio | Same, through LM Studio's server at `http://localhost:1234/v1` |
@@ -229,7 +269,7 @@ Claude is the default and the most tested brain. You can switch to another provi
 - Each model in the dropdown shows its price per 1M tokens (input / output) and a tier label, so you can trade cost for quality. Prices are from each provider's pricing page as of December 2026; the log and the Spend tile use them for estimates.
 - **Refresh** lists every model your key can use; models not in Leonida's price list show "price unknown".
 - **Effort** maps to each provider's own setting: OpenAI `reasoning.effort`, Gemini `thinking_level`, Hetzner `reasoning_effort`.
-- Finding guides needs a Claude or OpenAI key. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
+- Finding guides needs a Claude or OpenAI key, except Leonida guides on E-Arena, which need none. With only a Gemini/Hetzner key, paste a guide URL, press **Fetch**, then **Plan it**: the plan is built from that guide.
 - **Local models**: start Ollama or LM Studio, load a *vision* model (e.g. a Qwen-VL, Gemma or Llama vision variant), pick it after **Refresh**, and press **Vision check**. Leonida sends a small random test image (shape, colour, background) and only passes the model if it reads it correctly and answers in Leonida's JSON format, so a model that cannot see is caught before it drives. Local servers are accepted only on this computer (localhost / 127.0.0.1); use *Other OpenAI-compatible API* for a server elsewhere. Small local models are slower and less accurate than the cloud ones: compare them in the [footage lab](#footage-lab-lab-tab-test-and-compare-models-without-the-console) first.
 - Cheaper models misread the screen more often. Try a new model with Dry run on first.
 
@@ -245,7 +285,13 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 ## Achievements, the queue and reports (Mission tab)
 
 - **Get me this achievement**: type a trophy name or a goal ("all Letter Scraps") and press **Plan it**. Leonida searches the guide sites, reads the best two or three guides, and fills the **Queue** with one step per item, in travel order, with location hints. Missable warnings and parts that need you to play are shown in the log. Planning costs one search call plus one planning call (a few cents with Sonnet).
+- **Places need no guide (GTA VI)**: Leonida knows about 3,300 places: gyms, gas stations, gun shops, barbers, banks, hotels, areas and more. Type `go to the nearest gym`, `gas station in Waning Sands` or a place's name in **Plan it** or as the Objective. **Plan it** then makes the target without a search or an AI call, and the AI gets the matching places with every objective that mentions one. Collectibles and missions are not in the list; they still come from guides. The data is made by volunteers and some places are missing.
 - **Find guides** searches the same sites for the current Objective and loads the best matches. **Fetch** still takes any URL you paste.
+- **Leonida guides from [E-Arena](https://e-arena.eu/leonida)** are target lists written for this app, so they become the queue directly: in the guide's order, with locations and completion signals, and without an AI call or an API key.
+  - **Fetch** with a guide's page address, or the same address plus `/leonida.json`, queues the whole guide. Any site that serves the format works.
+  - **Plan it** and **Find guides** look on E-Arena for the selected game first. The paid web search only runs when no guide there covers the request.
+  - **Plan it** can queue part of a guide: an item's name, numbers (`Letter Scrap #12`, `Letter Scraps 5-12`, `first 10 Letter Scraps`), a kind (`all missions`) or a place (`Letter Scraps downtown`). Leave the Achievement box empty to queue the whole loaded guide.
+  - Progress is remembered by the guide's address and the target's id, so it survives renamed or reordered targets.
 - **Queue**: Start works through it target by target. With an empty queue, Start runs the single Objective as before. **+ Add** queues the Objective, **Have it** marks targets you already own, **Retry** sets them back to pending.
 - **Items you already have are skipped.** Before each target, Leonida checks your records. At the spot, if the game shows the item was taken before (no item where the guide puts it, a ticked map icon, a counter that already includes it), Claude reports `already_collected` and the agent moves on. If it sees nothing and no sign of collection twice in a row, the target is marked *not found* and skipped.
 - **Picked up by chance**: every pickup or trophy notification Claude reads on screen is recorded, even when it is not the current target. If that item is queued, it is ticked off and skipped later.
@@ -278,7 +324,9 @@ The same works from the command line, with the keys saved in the app:
 ## Tuning
 
 - **Minimap box** is given as frame fractions `x0, y0, x1, y1`. HSV ranges, the steering annulus and the player-arrow centre are in `MinimapConfig`. The compass strip is in `CompassConfig`. PD gains are in `SteeringController`.
-- **Model**: `claude-sonnet-5-5` at effort `low` is the default. Opus 5.5 reasons better but is slower and costs about 2×. Haiku 5.5 is the cheapest. The log shows each call's tokens, latency and estimated cost.
+- **Fewer AI calls** (AI tab, both on by default): **Ask the AI only when needed** lets Leonida follow the route by itself while it goes well; it asks when it is stuck twice, the route ends or something changes, and otherwise looks every 30 s. **Repeat what worked** keeps the menu and map steps that led to a finished objective and repeats them without the AI when the same screen comes back for the same objective. They stay on your PC (`learned.db` in the data folder); **Forget** deletes them. Dry runs always ask the AI.
+- **Notes…** (AI tab): your own tips, such as `rydeme` → "hold L2 in the cab for the options". The AI reads a note when the goal contains its words. When Leonida finishes a goal or cannot find something, it writes a note itself, so the next try starts with what it already knows.
+- **Model**: `claude-sonnet-5-6` at effort `low` is the default. Opus 5.6 reasons better but is slower and costs about 2×. Haiku 5.5 is the cheapest. Opus 5.6 and Fable 5.2 need an Anthropic account that allows 30-day data retention (the normal setting). The log shows each call's tokens, latency and estimated cost.
 
 ## Caveats
 
@@ -294,7 +342,7 @@ The same works from the command line, with the keys saved in the app:
 
 ## Contributing
 
-Every Spartan counts. You can contribute in any of these ways:
+Every Spartan counts. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and a map of the code. You can contribute in any of these ways:
 
 - **Open a pull request.** Fixes, HUD calibrations, new profiles and better prompts are all welcome. Use your own Claude tokens to test your changes (and to write them with Claude Code if you like).
 - **Open an issue** with a short clip, screenshot or, best of all, a Lab recording folder when the agent gets confused. Real footage is the most valuable thing for tuning.
@@ -335,6 +383,8 @@ If Leonida saves you some grinding and you want to keep the project running, you
 
 ## License and disclaimer
 
+Place data (`assets/gta_vi_places.json`): "GTA VI Landmarks Data" by gtadb.org and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://map.gtadb.org. Leonida ships a shortened copy: names, areas, rounded positions and kinds of place.
+
 Released under the [MIT License](LICENSE). Copyright © 2026 comfuzio.
 
-This is an independent fan project. It is **not affiliated with, endorsed by or sponsored by** Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, Microsoft, Elgato/Corsair or Anthropic. All trademarks belong to their owners. Game names are used only to describe compatibility. No game assets are included. Use it at your own risk and within the terms of the games and services you use.
+This is an independent fan project. It is **not affiliated with, endorsed by or sponsored by** Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, Microsoft, Elgato/Corsair or Anthropic. All trademarks belong to their owners. Game names are used only to describe compatibility. Leonida contains no game files and changes none; the screenshots here show the game, whose pictures belong to Rockstar Games. Use it at your own risk and within the terms of the games and services you use.

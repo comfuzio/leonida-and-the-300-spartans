@@ -3,6 +3,7 @@ are not a route, and the ringed compass pin. Frames are drawn here; the sizes an
 
 import math
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -62,7 +63,7 @@ def _tracker():
 def test_route_is_read_in_both_minimap_sizes(layout, inverted):
     for side in (-1, 1):
         img = _scene()
-        cx, cy = _minimap(img, layout, [(0, -12), (side * 5, -25), (side * 35, -35)], inverted)
+        cx, cy = _minimap(img, layout, [(0, -8), (side * 5, -14), (side * 35, -24)], inverted)
         r = _tracker().analyze(img)
         assert r.found and r.color == "teal" and r.error * side > 0.1
         assert abs(r.center_px[0] - cx) <= 1 and abs(r.center_px[1] - cy) <= 1
@@ -86,6 +87,24 @@ def test_hidden_minimap_gives_no_route_until_it_returns():
     found = [gps.analyze(fence).found for _ in range(gps.cfg.hide_after + 5)]
     assert gps.hidden and not any(found[gps.cfg.hide_after - 1:])
     assert gps.analyze(shown).found and not gps.hidden
+
+
+@pytest.mark.parametrize("layout", [BIG, SMALL], ids=["always visible", "dynamic"])
+def test_minimap_is_seen_on_pale_streets(layout):
+    """Real pictures: the disc is only a little wider than the arrow, and pale sand or concrete around it
+    must not be mistaken for a hidden minimap."""
+    gps = _tracker()
+    img = np.full((H, W, 3), (200, 210, 220), np.uint8)
+    cx, cy = _minimap(img, layout, [(0, -12), (0, -50)])
+    # the pale street right up to the edge of the disc
+    mask = np.zeros((H, W), np.uint8)
+    cv2.circle(mask, (cx, cy), 11, 255, -1)
+    cv2.circle(mask, (cx, cy), 5 if layout is BIG else 4, 0, -1)
+    img[mask > 0] = (200, 210, 220)
+    cv2.line(img, (cx, cy - 12), (cx, cy - 50), TEAL, 5)
+    for _ in range(gps.cfg.hide_after + 5):
+        r = gps.analyze(img)
+    assert gps.shown and r.found
 
 
 def test_an_icon_over_the_arrow_for_a_moment_changes_nothing():
@@ -123,6 +142,63 @@ def test_compass_ignores_scenery_while_the_hud_is_hidden():
     cv2.circle(leaf, (450, 33), 6, (40, 220, 240), -1)
     found = [compass.analyze(leaf).found for _ in range(compass.cfg.hide_after + 3)]
     assert not any(found[compass.cfg.hide_after - 1:])
+
+
+def _real(bar, near=None, at=(0, 0)):
+    """A dark picture with a real compass bar (0, 1: home and a contact, no destination; 2: a destination
+    187 m away) and, if wanted, a real marker with its distance (0-2) around ``at``."""
+    strip = cv2.imread(str(Path(__file__).parent / "fixtures" / "gta_vi_destination.png"))
+    img = np.full((H, W, 3), 12, np.uint8)
+    img[8:52, 340:684] = strip[bar * 44:bar * 44 + 44]
+    if near is not None:
+        img[at[1] - 20:at[1] + 40, at[0] - 50:at[0] + 50] = strip[132:192, near * 100:near * 100 + 100]
+    return img
+
+
+def _read(img, size=(W, H)):
+    return CompassTracker(GAME.vision()[1]).analyze(cv2.resize(img, size, interpolation=cv2.INTER_CUBIC))
+
+
+SIZES = [(1024, 576), (1280, 720), (1920, 1080), (2560, 1440)]
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_own_home_on_the_compass_is_not_the_destination(size):
+    assert not _read(_real(0), size).found and not _read(_real(1), size).found
+    r = _read(_real(2), size)
+    assert r.found and r.error == pytest.approx(-0.96, abs=0.03)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_destination_close_by_is_read_from_the_picture(size):
+    for near in range(3):
+        for x, err in ((200, -0.33), (512, 0.0), (770, 0.28)):
+            r = _read(_real(0, near, (x, 224)), size)
+            assert r.found and r.error == pytest.approx(err, abs=0.05)
+            assert abs(r.marker_px[0] / size[0] - x / W) < 0.005
+
+
+def test_a_destination_out_of_view_waits_at_the_edge():
+    marker = _real(0, 0, (512, 224))[204:236, 500:524]
+    for x, err in ((6, -1.0), (994, 1.0)):
+        img = _real(0)
+        img[204:236, x:x + 24] = marker
+        assert _read(img).error == err
+
+
+def test_teal_things_in_the_picture_are_not_the_destination():
+    img = _real(0)
+    cv2.circle(img, (300, 200), 6, TEAL, -1)  # no hole
+    cv2.rectangle(img, (600, 200), (611, 212), TEAL, -1)
+    img[215:225, 290:310] = 255
+    assert not _read(img).found
+    hidden = _real(0, 0, (512, 224))
+    hidden[:60] = 12  # no compass: a menu, the map or a film
+    assert not _read(hidden).found  # never seen yet
+    compass = CompassTracker(GAME.vision()[1])
+    assert compass.analyze(_real(0, 0, (512, 224))).found
+    found = [compass.analyze(hidden).found for _ in range(compass.cfg.hide_after + 2)]
+    assert not found[-1]
 
 
 def test_boxes_saved_by_older_versions_still_get_both_sizes_but_custom_ones_do_not():
@@ -283,3 +359,63 @@ def test_spinning_against_a_wall_is_stuck_although_the_camera_sways(monkeypatch)
     at = _watch(monkeypatch, sway, still)
     assert at is not None and at < 4.5
     assert _watch(monkeypatch, sway, still, minimap=False) is None  # the scene alone cannot tell
+
+
+def _streets():
+    """A made-up town map, larger than the minimap."""
+    rng = np.random.default_rng(7)
+    town = np.full((900, 900), 200, np.uint8)
+    for x, y, w, h in zip(rng.integers(0, 880, 500), rng.integers(0, 880, 500), rng.integers(8, 40, 500),
+                          rng.integers(8, 40, 500)):
+        cv2.rectangle(town, (int(x), int(y)), (int(x + w), int(y + h)), int(rng.integers(120, 235)), -1)
+    return cv2.GaussianBlur(town, (3, 3), 0)
+
+
+_TOWN, _BOX, _ARROW = _streets(), (20, 440, 240, 560), (130, 530)
+
+
+def _first_stuck(monkeypatch, way, turn, seconds, gas=lambda t: True):
+    """Drive over the town map: ``way(t)`` px forward, turned by ``turn(t)`` degrees, in front of a scene
+    that never keeps still. Returns when the detector first says stuck."""
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stuck, (x0, y0, x1, y1) = StuckDetector(), _BOX
+    for i in range(int(seconds * 20)):
+        t = i / 20
+        now[0] = 100.0 + t
+        img = np.zeros((H, W, 3), np.uint8)
+        img[:] = _WIDE[:, 300 + int(60 * math.sin(5 * t)):][:, :W, None]
+        turned = cv2.getRotationMatrix2D((450, 600 - way(t)), turn(t), 1.0)
+        turned[:, 2] += _ARROW[0] - x0 - 450, _ARROW[1] - y0 - 600 + way(t)
+        img[y0:y1, x0:x1] = cv2.warpAffine(_TOWN, turned, (x1 - x0, y1 - y0))[..., None]
+        cv2.circle(img, _ARROW, 6, (15, 15, 15), -1)
+        if stuck.update(img, gas(t), _BOX, _ARROW):
+            return t
+    return None
+
+
+def test_rocking_against_a_fence_is_noticed_within_seconds(monkeypatch):
+    """Real ride: half a minute of spinning wheels, because the minimap turned with the rocking bike."""
+    rock = lambda t: 6 * math.sin(3 * t)  # noqa: E731
+    drive_4s = lambda t: 12 * min(t, 4.0)  # noqa: E731
+    at = _first_stuck(monkeypatch, drive_4s, rock, 12)
+    assert at is not None and 5 < at < 6.8
+    assert _first_stuck(monkeypatch, lambda t: 4 * t, rock, 20) is None  # slow, but it gets somewhere
+    assert _first_stuck(monkeypatch, lambda t: 12 * t, rock, 20) is None
+
+
+def test_a_parked_bike_has_time_to_start(monkeypatch):
+    start = lambda t: 10 * max(0.0, t - 2.5)  # noqa: E731
+    assert _first_stuck(monkeypatch, start, lambda t: 0, 12) is None
+    at = _first_stuck(monkeypatch, lambda t: 0, lambda t: 0, 12)  # it never starts
+    assert at is not None and at < 4
+    assert _first_stuck(monkeypatch, lambda t: 0, lambda t: 0, 12, gas=lambda t: False) is None
+
+
+def test_letting_go_of_the_gas_starts_the_watch_again(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stuck, img = StuckDetector(), np.full((H, W, 3), 90, np.uint8)
+    for i in range(20 * 20):  # waiting behind a car: short pushes only
+        now[0] += 0.05
+        assert not stuck.update(img, i % 40 < 30, _BOX, _ARROW)

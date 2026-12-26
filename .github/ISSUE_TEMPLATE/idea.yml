@@ -1,0 +1,11 @@
+name: Idea or working setup
+description: Suggest a feature, or share settings that work for your game, capture card or language
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea or setup
+      description: For a setup, please include the game, platform, video source and the values you changed.
+    validations:
+      required: true

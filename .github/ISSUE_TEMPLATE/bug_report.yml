@@ -1,0 +1,58 @@
+name: Something went wrong
+description: A crash, wrong driving, a confused AI, or a controller that does not react
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Please remove API keys, PSN names and other people's names from screenshots and logs first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Leonida version
+      description: Shown when you press About
+      placeholder: 0.6.2-beta.8
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and platform
+      placeholder: GTA VI on PS5
+    validations:
+      required: true
+  - type: dropdown
+    id: video
+    attributes:
+      label: Video source
+      options:
+        - Capture card
+        - Asobi window
+        - Other Remote Play window
+        - PC game on this computer
+        - Other
+  - type: dropdown
+    id: pad
+    attributes:
+      label: Virtual controller
+      options:
+        - DualSense (VIIPER)
+        - DualShock 4 (VIIPER)
+        - Xbox 360 (VIIPER)
+        - DualShock 4 (ViGEmBus)
+        - Xbox 360 (ViGEmBus)
+        - Linux uinput
+        - Not sure
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines and pictures
+      description: >-
+        Capture tab, "Open log folder". For a crash or freeze, attach crash.log. For wrong driving, a
+        screenshot with the minimap visible or a Lab recording helps most.

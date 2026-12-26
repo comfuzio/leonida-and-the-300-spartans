@@ -31,11 +31,12 @@ from PySide6.QtWidgets import (
 
 import secrets_store
 import ui
-from achievement_planner import PlanResult, plan_achievement
+from autodrive import GTA_VI_COMBO, OLD_COMBO, ROLL_GAS, combo_text, press_plan
+from achievement_planner import PlanResult, plan_achievement, plan_from_guide, plan_without_ai
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
-from claude_brain import estimate_cost, system_rules
+from claude_brain import DEFAULT_MODEL, estimate_cost, system_rules
 from controller import BUTTONS
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
@@ -43,7 +44,7 @@ from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PR
 from controller import PAD_LABELS, Controller, PadState
 from copilot import Copilot
 import capture
-from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai
+from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai, find_leonida_guide
 from guide_sources import SOURCES
 from ign_scraper import Guide, GuideError, combine_guides, fetch_guide, guide_from_clipboard
 import lab as labmod
@@ -53,7 +54,12 @@ from version import AUTHOR, __version__
 from behaviours import BehaviourConfig
 from footage import FootageRecorder, Label, Recording, list_recordings, split_list
 from hazards import HAZARD_KINDS
+from leonida_guides import same_game
 from missions import MissionQueue, Target
+from ign_scraper import covers, numbered_item
+from learned import FAILED, open_steps
+from notes_dialog import NotesDialog
+from places import place_notes
 from progress import ProgressStore
 from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
@@ -75,6 +81,9 @@ class Bridge(QObject):
     key_test = Signal(bool, str)
     hotkey = Signal()
     plan_done = Signal(object)
+    plan_needs_ai = Signal(str)  # no Leonida guide covers the request: search and plan as usual
+    guide_queue = Signal(object)  # PlanResult made from a Leonida guide
+    notice = Signal(str, str)  # title, text
     models_done = Signal(list, str)
     lab_progress = Signal(str)
     lab_done = Signal(object, str)
@@ -286,8 +295,9 @@ class MainWindow(QMainWindow):
         mission = QWidget()
         mf = _form()
         mission.setLayout(mf)
-        self.objective = QLineEdit(self.settings.value("objective", "Collect Letter Scrap #12 following the IGN guide"))
-        self.objective.setPlaceholderText("What should the agent achieve?")
+        self.objective = QLineEdit(self.settings.value("objective", ""))  # empty at first: Start costs AI calls
+        self.objective.setPlaceholderText("e.g. Go to the nearest gym")
+        self.objective.setToolTip("What should the agent achieve?")
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
         self.fetch_btn = _button("Fetch", "", 36)
@@ -297,7 +307,8 @@ class MainWindow(QMainWindow):
                                         "in the box is kept as the guide's source.")
         self.find_btn = _button("Find guides", "", 36)
         self.find_btn.setToolTip("Search " + ", ".join(s.name for s in SOURCES[:8]) + " and more for the "
-                                 "objective, and load the best matches (one Claude call + a few web searches).")
+                                 "objective, and load the best matches. Leonida guides on E-Arena are checked first, for "
+                                 "free; otherwise it costs one Claude call + a few web searches.")
         url_row = QHBoxLayout()
         url_row.setSpacing(8)
         url_row.addWidget(self.url, 1)
@@ -316,7 +327,8 @@ class MainWindow(QMainWindow):
         self.achievement.setPlaceholderText("Get me this achievement… e.g. a trophy name or 'all Letter Scraps'")
         self.plan_btn = _button("Plan it", "", 36)
         self.plan_btn.setToolTip("Finds guides for it, reads them and fills the queue with one step per "
-                                 "item/step. Items in your records are skipped automatically.")
+                                 "item/step. Items in your records are skipped automatically. A Leonida guide from "
+                                 "E-Arena fills the queue directly, without an AI call.")
         ach_row = QHBoxLayout()
         ach_row.setSpacing(8)
         ach_row.addWidget(self.achievement, 1)
@@ -425,13 +437,21 @@ class MainWindow(QMainWindow):
         self.open_map_btn = QComboBox()
         self.open_map_btn.addItems(sorted(BUTTONS))
         self.open_map_btn.setCurrentText(self.settings.value("open_map", game.open_map))
-        self.combo = QLineEdit(self.settings.value("autodrive_combo", game.autodrive_combo))
-        self.combo.setToolTip("Buttons in order, comma-separated; ':seconds' = hold time. "
-                              "Example: DPAD_DOWN:1.2, START, B:1.2")
+        saved_combo = self.settings.value("autodrive_combo", game.autodrive_combo)
+        self.combo = QLineEdit(game.autodrive_combo if saved_combo == OLD_COMBO else saved_combo)
+        self.combo.setToolTip("Buttons in order, comma-separated; ':seconds' = hold time; '+' = press the next "
+                              f"one while holding. Example: {GTA_VI_COMBO}")
         combo_hint = QLabel("Autodrive = the game's own drive-to-destination. Format: BUTTON or BUTTON:hold "
-                            "seconds, in order. Xbox names (PlayStation: A=✕ B=○ X=□ Y=△ START=Options).")
+                            "seconds, in order; + = while holding. Xbox names (PlayStation: A=✕ B=○ X=□ Y=△ "
+                            "START=Options).")
         combo_hint.setObjectName("hint")
         combo_hint.setWordWrap(True)
+        self.autodrive_long = QCheckBox("Let the game drive long trips")
+        self.autodrive_long.setToolTip("When the vehicle has followed a route to your own destination for a few "
+                                       "seconds and the destination is not on the minimap yet, Leonida switches "
+                                       "to the game's autodrive, which keeps to the traffic rules. Not on mission routes.")
+        self.autodrive_long.setChecked(self.settings.value("autodrive_long", True, type=bool))
+        self.autodrive_long.setEnabled(game.has_autodrive)
         self.pad_kind = QComboBox()
         self.pad_kind.addItem("DualShock 4  ·  ViGEmBus  ·  Sony PS Remote Play", "ds4")
         self.pad_kind.addItem("Xbox 360  ·  ViGEmBus  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
@@ -449,14 +469,18 @@ class MainWindow(QMainWindow):
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
         cf.addRow("", combo_hint)
+        cf.addRow("", self.autodrive_long)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
         self.test_btn_pick = QComboBox()
         self.test_btn_pick.addItems(sorted(BUTTONS))
         self.test_btn_pick.setCurrentText("START")
         self.test_press_btn = _button("Press once", "", 32)
-        self.test_combo_btn = _button("Run autodrive sequence", "", 32)
+        self.test_combo_btn = _button("Run autodrive", "", 32)
+        self.test_combo_btn.setToolTip("Send the whole Autodrive button sequence above, to check its timing. The "
+                                       "game only takes over a moving vehicle, so it rolls forward for a few seconds.")
         test_row = QHBoxLayout()
+        test_row.setSpacing(8)
         test_row.addWidget(self.test_btn_pick, 1)
         test_row.addWidget(self.test_press_btn)
         test_row.addWidget(self.test_combo_btn)
@@ -475,8 +499,11 @@ class MainWindow(QMainWindow):
                                          "runs - no connect/disconnect sounds, and the console keeps it as the same "
                                          "player. On: it is unplugged when a run or test ends.")
         unplug_row = QHBoxLayout()
+        unplug_row.setSpacing(8)
         unplug_row.addWidget(self.unplug_btn)
         unplug_row.addWidget(self.unplug_after_run, 1)
+        for b in (self.test_press_btn, self.test_combo_btn, self.unplug_btn):
+            b.setStyleSheet("padding: 4px 8px;")  # the default padding clips the labels in this narrow panel
         cf.addRow("Virtual pad", unplug_row)
         self.copilot_box = QCheckBox("Co-pilot: pass my own controller through Leonida's")
         self.copilot_box.setChecked(self.settings.value("copilot", False, type=bool))
@@ -496,6 +523,7 @@ class MainWindow(QMainWindow):
         self.copilot_idle.setValue(float(self.settings.value("copilot_idle", 5.0)))
         self.copilot_idle.setToolTip("Seconds without input on your controller before the AI takes over again")
         cp_row = QHBoxLayout()
+        cp_row.setSpacing(8)
         cp_row.addWidget(self.copilot_pick, 1)
         cp_row.addWidget(self.copilot_refresh)
         cp_row.addWidget(self.copilot_idle)
@@ -533,6 +561,7 @@ class MainWindow(QMainWindow):
         self.bh_greet.setCurrentText(bcfg.greet_button)
         self.bh_greet.setToolTip("The button your game uses to greet / talk to a pedestrian")
         greet_row = QHBoxLayout()
+        greet_row.setSpacing(8)
         greet_row.addWidget(self.bh_polite, 1)
         greet_row.addWidget(QLabel("with"))
         greet_row.addWidget(self.bh_greet)
@@ -577,6 +606,7 @@ class MainWindow(QMainWindow):
         self.bh_switch.setToolTip("Switch automatically when a guide step needs another character")
         self.bh_switch.setChecked(bcfg.auto_switch)
         cur_row = QHBoxLayout()
+        cur_row.setSpacing(8)
         cur_row.addWidget(QLabel("Playing as"))
         cur_row.addWidget(self.bh_current, 1)
         cur_row.addWidget(self.bh_switch)
@@ -631,6 +661,26 @@ class MainWindow(QMainWindow):
         self.interval.setDecimals(1)
         self.interval.setSuffix(" s")
         self.interval.setValue(float(self.settings.value("interval", 6.0)))
+        self.save_calls = QCheckBox("Ask the AI only when needed")
+        self.save_calls.setToolTip("While the route is followed without trouble, or the screen does not change, "
+                                   "Leonida goes on by itself and looks every 30 s instead of every few seconds")
+        self.save_calls.setChecked(self.settings.value("save_calls", True, type=bool))
+        self.use_learned = QCheckBox("Repeat what worked")
+        self.use_learned.setToolTip("Menu and map steps that led to a finished objective are kept on this PC and "
+                                    "repeated without the AI when the same screen comes back for the same objective")
+        self.use_learned.setChecked(self.settings.value("use_learned", True, type=bool))
+        self.forget_btn = _button("Forget", "", 36)
+        self.learned = open_steps()
+        learned_row = QHBoxLayout()
+        learned_row.setSpacing(8)
+        learned_row.addWidget(self.use_learned, 1)
+        learned_row.addWidget(self.forget_btn)
+        self.notes_btn = _button("Notes…", "", 36)
+        self.notes_btn.setToolTip("Your own tips for the AI, and what Leonida wrote down about earlier goals")
+        self.notes_btn.setEnabled(self.learned is not None)
+        self.notes_btn.clicked.connect(self.on_notes)
+        self.forget_btn.clicked.connect(self.on_forget_learned)
+        self._show_learned()
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_edit.setClearButtonEnabled(True)
@@ -667,6 +717,9 @@ class MainWindow(QMainWindow):
         af.addRow("Model", model_row)
         af.addRow("Effort", self.effort)
         af.addRow("Plan every", self.interval)
+        af.addRow("Fewer calls", self.save_calls)
+        af.addRow("", learned_row)
+        af.addRow("Your tips", self.notes_btn)
         self._ai_form = af
         tabs.addTab(ai, "AI")
 
@@ -831,6 +884,9 @@ class MainWindow(QMainWindow):
         self.report_btn.clicked.connect(self.on_open_report)
         self.progress_btn.clicked.connect(self.on_progress_report)
         self.bridge.plan_done.connect(self.on_plan_done)
+        self.bridge.plan_needs_ai.connect(self._plan_with_ai)
+        self.bridge.guide_queue.connect(self.on_guide_queue)
+        self.bridge.notice.connect(self._on_notice)
         self.bridge.plan_progress.connect(self._log)
         self.bridge.queue_changed.connect(self._refresh_queue)
         self.lab_recording: Recording | None = None
@@ -1186,9 +1242,47 @@ class MainWindow(QMainWindow):
             self.guide_status.setText(f"Fetch failed: {err}")
             self._log(f"Guide fetch failed: {err}")
             return
+        if guide.structured is not None:  # the whole guide; Plan it narrows it down
+            self.on_guide_queue(plan_from_guide(guide))
+            return
         self.guide = guide
         self.guide_status.setText(f"{guide.title} · {len(guide.sections)} sections · {guide.char_count:,} chars")
         self._log(f"Guide loaded: {guide.title} ({len(guide.sections)} sections)")
+
+    @Slot(object)
+    def on_guide_queue(self, res: PlanResult) -> None:
+        """A Leonida guide from Fetch or Find guides: load it and make its targets the queue."""
+        self._busy(False)
+        guide = res.guides[0]
+        sg = guide.structured
+        self.guide = guide
+        self.guide_status.setText(f"{guide.title} · {len(sg.targets)} targets · {guide.source}")
+        self._log(f"Leonida guide loaded: {guide.title} ({len(sg.targets)} targets, {guide.source})")
+        if sg.game and not any(same_game(sg.game, g) for g in self._game_names()):
+            self._log(f"NOTE: this guide is for {sg.game}, but the selected game is {self._game().name}.")
+        if self.agent is not None:
+            self._log("The queue was not changed because the agent is in use. Stop it, then press Fetch again "
+                      "to queue this guide.")
+        elif self._replace_queue_ok():
+            self.on_plan_done(res)
+        else:
+            self._log("The queue was kept. Press Plan it to use this guide.")
+
+    @Slot(str, str)
+    def _on_notice(self, title: str, text: str) -> None:
+        self._busy(False)
+        self.guide_status.setText("No guide loaded" if self.guide is None else self.guide.title)
+        QMessageBox.information(self, title, text)
+
+    def _game_names(self) -> tuple[str, ...]:
+        game = self._game()
+        return tuple(dict.fromkeys(n for n in (game.name, game.guide_name) if n))
+
+    def _replace_queue_ok(self) -> bool:
+        unfinished = [t for t in self.queue.targets if not t.finished]
+        return not unfinished or QMessageBox.question(
+            self, "Replace queue?", f"The queue still has {len(unfinished)} unfinished target(s).\n\n"
+            "Replace it with the new plan?") == QMessageBox.StandardButton.Yes
 
     # ------------------------------------------- guides search, plans, queue
     def _claude_client(self) -> anthropic.Anthropic | None:
@@ -1214,7 +1308,7 @@ class MainWindow(QMainWindow):
                 client = self._claude_client()
                 if client is None:
                     continue
-                model = self._model_id() if self._prov() == "claude" else "claude-sonnet-5-5"
+                model = self._model_id() if self._prov() == "claude" else DEFAULT_MODEL
                 game = self._game().search_name
                 return (lambda q: find_guides(client, q, game=game, model=model, pricing=estimate_cost)), "Claude"
             import openai
@@ -1251,16 +1345,22 @@ class MainWindow(QMainWindow):
             self._log("Enter an objective first, then Find guides.")
             return
         searcher, via = self._searcher()
-        if searcher is None:
-            QMessageBox.information(self, "Find guides", "Guide search needs a Claude or OpenAI key (saved in "
-                                    "the AI tab). Without one, paste a guide URL and press Fetch.")
-            return
         fetch_client = self._claude_client()
+        games = self._game_names()
         self._busy(True)
-        self.guide_status.setText(f"Searching guide sites with {via}…")
+        self.guide_status.setText("Looking for a Leonida guide on E-Arena…" if searcher is None
+                                  else f"Searching guide sites (E-Arena first, then with {via})…")
 
         def work() -> None:
             try:
+                match = find_leonida_guide(objective, games)  # free, before any paid search
+                if match is not None:
+                    self.bridge.guide_queue.emit(plan_from_guide(match.guide, match.targets))
+                    return
+                if searcher is None:
+                    self.bridge.notice.emit("Find guides", "Guide search needs a Claude or OpenAI key (saved in "
+                                            "the AI tab). Without one, paste a guide URL and press Fetch.")
+                    return
                 res = searcher(objective)
                 for h in res.hits:
                     self.bridge.log.emit(f"  found [{h.site}] {h.title}\n    {h.url}")
@@ -1280,22 +1380,45 @@ class MainWindow(QMainWindow):
 
     def on_plan(self) -> None:
         request = self.achievement.text().strip()
-        if not request:
+        if not request and (self.guide is None or self.guide.structured is None):
             self._log("Type the achievement / trophy you want first.")
             return
         if self.agent is not None:
             QMessageBox.information(self, "Plan", "Stop the agent before planning a new achievement.")
+            return
+        if not self._replace_queue_ok():
+            return
+        guides = [self.guide] if self.guide is not None else []
+        games = self._game_names()
+        self._busy(True)
+        self.queue_status.setText("Planning… (looking for a Leonida guide first)")
+
+        def work() -> None:
+            try:
+                res = plan_without_ai(request, guides, games, lambda q: find_leonida_guide(q, games))
+            except Exception as exc:  # noqa: BLE001 - never block the normal plan
+                log.warning("Leonida guide lookup failed: %r", exc)
+                res = None
+            if res is not None:
+                self.bridge.plan_done.emit(res)
+            else:
+                self.bridge.plan_needs_ai.emit(request)
+
+        threading.Thread(target=work, name="GuideLookup", daemon=True).start()
+
+    @Slot(str)
+    def _plan_with_ai(self, request: str) -> None:
+        """Second half of Plan it: search the guide sites and let the AI write the steps."""
+        self._busy(False)
+        self._refresh_queue()
+        if self.agent is not None:
+            self._log("Planning cancelled: the agent was started meanwhile.")
             return
         searcher, via = self._searcher()
         if searcher is None and self.guide is None:
             QMessageBox.information(self, "Plan it", "Finding guides needs a Claude or OpenAI key. With "
                                     f"{PROVIDERS[self._prov()].name} only: paste a guide URL, press Fetch, "
                                     "then Plan it - the plan is built from that guide.")
-            return
-        unfinished = [t for t in self.queue.targets if not t.finished]
-        if unfinished and QMessageBox.question(
-                self, "Replace queue?", f"The queue still has {len(unfinished)} unfinished target(s).\n\n"
-                "Replace it with the new plan?") != QMessageBox.StandardButton.Yes:
             return
         llm = self._make_brain()
         if llm is None:
@@ -1318,20 +1441,27 @@ class MainWindow(QMainWindow):
             self._log(f"Plan failed: {res.error}")
             self.queue_status.setText(f"Plan failed: {res.error}")
             return
+        if self.agent is not None:  # started while the plan was being made
+            self._log("Plan not used: the agent was started meanwhile. Stop it, then press Plan it again.")
+            self._refresh_queue()
+            return
         plan = res.plan
         self.queue = res.queue
         self._log(f"PLAN '{plan.achievement}': {plan.summary}"
                   + (f"\n  CAVEATS: {plan.caveats}" if plan.caveats else "")
                   + ("" if plan.autopilot_suitable else "\n  WARNING: parts of this probably need you to play.")
                   + "".join(f"\n  {i}. {t.name}" for i, t in enumerate(self.queue.targets, 1)))
-        have = [t.name for t in self.queue.targets if self.store.is_done(t.name)]
+        have = self.queue.recorded(self.store)
         if have:
             self._log(f"  {len(have)} of these are already in your records and will be skipped.")
         if res.guides:
             g = res.guides[0]
             self.guide = combine_guides(res.guides)
             self.url.setText(g.url)
-            self.guide_status.setText(f"{len(res.guides)} guide(s): " + ", ".join(x.source for x in res.guides))
+            self.guide_status.setText(
+                f"{g.title} · {len(self.queue)} of {len(g.structured.targets)} targets queued · {g.source}"
+                if len(res.guides) == 1 and g.structured is not None else
+                f"{len(res.guides)} guide(s): " + ", ".join(x.source for x in res.guides))
         if self.queue.targets:
             self.objective.setText(self.queue.targets[0].objective)
         self._refresh_queue()
@@ -1353,15 +1483,15 @@ class MainWindow(QMainWindow):
     def on_queue_have(self) -> None:
         for t in self._selected_targets():
             t.status, t.note = "already_collected", "marked by you"
-            self.store.mark(t.name, "already_collected", how="manual", kind=t.kind)
+            self.store.mark(t.name, "already_collected", how="manual", kind=t.kind, uid=t.uid)
         self._refresh_queue()
 
     def on_queue_reset(self) -> None:
         for t in self._selected_targets():
             t.status, t.note = "pending", ""
-            rec = self.store.get(t.name)
+            rec = self.store.get(t.name, t.uid)
             if rec is not None and rec.how == "manual":
-                self.store.remove(t.name)
+                self.store.remove(t.name, t.uid)
         self._refresh_queue()
 
     def on_queue_remove(self) -> None:
@@ -2043,6 +2173,7 @@ class MainWindow(QMainWindow):
         self.windows.setText(", ".join(window_titles_for(self._profile().key, game.key)))
         self.open_map_btn.setCurrentText(game.open_map)
         self.combo.setText(game.autodrive_combo)
+        self.autodrive_long.setEnabled(game.has_autodrive)
         self._update_game_hint()
         self._log(f"Game: {game.name}." + ("" if game.calibrated else " (HUD settings are estimates: press "
                                                                        "Calibrate… in the Capture tab)"))
@@ -2076,7 +2207,8 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self._log(str(exc))
             return
-        self._preview_cap = make_capture(self._source(), self._titles(), crop=crop)
+        self._preview_cap = make_capture(self._source(), self._titles(), crop=crop,
+                                         game=self._profile().captures_game_window)
         self._preview_logged = None
         self._preview_timer.start(50)
 
@@ -2109,7 +2241,8 @@ class MainWindow(QMainWindow):
         if cap.crop is not None and self._preview_logged != (cap.source_name, cap.crop):
             self._preview_logged = (cap.source_name, cap.crop)
             area = ", ".join(f"{v:.3f}" for v in cap.crop)
-            how = "detected" if cap.crop_detected else "not detected - using full window"
+            how = ("detected" if cap.crop_detected else "whole game window" if getattr(cap, "game", False)
+               else "not detected - using full window")
             self.capture_pill.set(cap.source_name, "ok")
             self._log(f"Preview: '{cap.source_name}' via {cap.backend}; video area {area} ({how})")
         self._last_raw_frame = frame
@@ -2171,8 +2304,8 @@ class MainWindow(QMainWindow):
     def _focus_input_window(self) -> int:
         """Bring the window that reads the controller to the front (the Remote Play client, or the PC
         game itself) and return how many ms to wait before sending input."""
-        titles = self._titles() if self._profile().captures_game_window else capture.INPUT_CLIENT_TITLES
-        title = capture.focus_window(titles)
+        pc = self._profile().captures_game_window
+        title = capture.focus_window(self._titles() if pc else capture.INPUT_CLIENT_TITLES, game=pc)
         if title:
             self._log(f"Brought '{title}' to the front so it receives the controller.")
             return 600
@@ -2204,8 +2337,11 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Autodrive sequence", str(exc))
             return
-        text = ", ".join(f"{b}:{h:g}" for b, h in steps)
-        if not self._test_allowed(f"the autodrive sequence ({text})"):
+        text = combo_text(steps)
+        rolls = self._game().autodrive_bars
+        if not self._test_allowed(f"the autodrive sequence ({text})" + (
+                ". The vehicle rolls forward for a few seconds: get in one first, with a destination set and the "
+                "road ahead clear" if rolls else "")):
             return
         pad = self._ensure_controller()
         if pad.dry_run:
@@ -2214,11 +2350,14 @@ class MainWindow(QMainWindow):
         self.test_combo_btn.setEnabled(False)
         delay = self._focus_input_window()
         self._log(f"Test input: sending {text}")
-        for name, hold in steps:  # press, hold, release, short gap - all on the GUI timer
-            QTimer.singleShot(delay, lambda n=name: pad.hold(n))
-            delay += int(hold * 1000)
-            QTimer.singleShot(delay, pad.release_all)
-            delay += 600
+        if rolls:  # a firm press starts the engine, gentle gas keeps it rolling
+            QTimer.singleShot(delay, lambda: pad.set_axes(rt=0.7))
+            QTimer.singleShot(delay + 500, lambda: pad.set_axes(rt=ROLL_GAS))
+            delay += 2500
+        for op, name, pause in press_plan(steps, 0.6):  # all on the GUI timer
+            QTimer.singleShot(delay, lambda f=pad.hold if op == "hold" else pad.release, n=name: f(n))
+            delay += int(pause * 1000)
+        QTimer.singleShot(delay, pad.release_all)
         QTimer.singleShot(delay, lambda: (self.test_combo_btn.setEnabled(True),
                                           self._log("Test input: sequence done."),
                                           self._unplug_after_test()))
@@ -2276,6 +2415,24 @@ class MainWindow(QMainWindow):
             return
         self._unplug_pad()
 
+    def _nothing_says_where(self, target, objective: str, game: str) -> str:
+        """Why the AI would have to look for a numbered item ('Letter Scrap #12') blindly, or "" when the
+        objective, the guide, a note or the place list helps."""
+        item = numbered_item(objective)
+        if item is None or item[1] or place_notes(objective, game):
+            return ""
+        if target is not None and (target.location_hint or target.guide_urls):
+            return ""
+        guide = (target.guide if target is not None else None) or self.guide
+        if guide is not None and covers(guide, objective):
+            return ""
+        notes = self.learned.notes_for(game, objective, mine_only=not self.use_learned.isChecked()) \
+            if self.learned is not None else ""
+        if notes and FAILED not in notes:
+            return ""
+        return (f"No guide is loaded, so nothing says where {item[0]} is." if guide is None
+                else f"The loaded guide, '{guide.title[:80]}', does not mention {item[0]}.")
+
     def on_start(self) -> None:
         if self.agent and self.agent.running:  # resume from pause / e-stop
             self.agent.set_paused(False)
@@ -2309,9 +2466,14 @@ class MainWindow(QMainWindow):
         hud = self._hud(game)
         minimap_cfg, compass_cfg = game.vision(roi, hud)
         cfg = AgentConfig(objective=objective, window_titles=self._titles(), video_crop=video_area,
-                          source=self._source(), open_map_button=open_map, autodrive_combo=tuple(combo),
+                          source=self._source(), game_window=prof.captures_game_window,
+                          open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
-                          autodrive_available=game.has_autodrive)
+                          stick_dead_zone=game.stick_dead_zone,
+                          autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
+                          autodrive_long=self.autodrive_long.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
+                          save_calls=self.save_calls.isChecked(),
+                          repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:
@@ -2333,6 +2495,14 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Model", f"{m.id} is text only: it can plan achievements but cannot see "
                                 "the screen. Pick a model with vision in the AI tab to drive.")
             self.tabs.setCurrentWidget(self.claude_tab)
+            return
+        missing = self._nothing_says_where(next(t for t in self.queue.targets if not t.finished) if use_queue else None,
+                                           objective, game.search_name)
+        if missing and QMessageBox.question(
+                self, "Where is it?", f"{missing}\n\nThe AI would search the map blindly, and every look costs a call. "
+                "Load a guide for it (Find guides or Paste guide), or add where it is to the objective.\n\n"
+                "Start anyway?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         if prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
             box = QMessageBox(QMessageBox.Icon.Information, "Claude API key",
@@ -2379,6 +2549,7 @@ class MainWindow(QMainWindow):
                 self._log(f"Could not start recording footage: {exc}")
         self.agent = Agent(cfg, pad, brain, self.guide, cb, capture=cap,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
+                           learned=self.learned,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
                            copilot=self.copilot)
         self._live_behaviour = bcfg
@@ -2437,6 +2608,7 @@ class MainWindow(QMainWindow):
         if live is not None and live.current_character:  # switches made during the run
             self.bh_current.setCurrentText(live.current_character)
             self._live_behaviour = None
+        self._show_learned()
         if self.recorder is not None:
             try:
                 self._last_report = self.recorder.write(self.store)
@@ -2471,6 +2643,27 @@ class MainWindow(QMainWindow):
         h, w = rgb.shape[:2]
         self.bridge.frame.emit(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
 
+    def _learned_count(self) -> int:
+        return self.learned.count() if self.learned is not None else 0
+
+    def on_notes(self) -> None:
+        game = self._game()
+        if self.learned is not None:
+            NotesDialog(self.learned, game.search_name, game.name, self).exec()
+            self._show_learned()
+
+    def _show_learned(self) -> None:
+        n = self._learned_count()
+        self.forget_btn.setEnabled(n > 0)
+        self.forget_btn.setToolTip(f"Delete the {n} learned step(s) and note(s) from this PC" if n else "Nothing learned yet")
+
+    def on_forget_learned(self) -> None:
+        n = self._learned_count()
+        if n and QMessageBox.question(self, "Learned steps", f"Forget all {n} learned step(s) and note(s)? Your own notes stay. Leonida will ask the "
+                                      "AI for them again.") == QMessageBox.StandardButton.Yes:
+            self.learned.clear()
+        self._show_learned()
+
     @Slot(QImage)
     def on_frame(self, img: QImage) -> None:
         self.video.set_image(img)
@@ -2485,7 +2678,8 @@ class MainWindow(QMainWindow):
         if s["planner_busy"]:
             self.t_claude.set(f"{s['calls']} calls", "thinking…", ui.INFO)
         else:
-            self.t_claude.set(f"{s['calls']} calls", f"{_k(s['in'])} in · {_k(s['out'])} out")
+            self.t_claude.set(f"{s['calls']} calls", f"{_k(s['in'])} in · {_k(s['out'])} out"
+                              + (f" · {s['saved']} saved" if s.get("saved") else ""))
         self.t_cost.set(f"{s.get('currency', '$')}{s['cost']:.3f}", f"{_k(s['cache_read'])} cached")
         live = self.controller is not None and not self.controller.dry_run
         self.pad_view.set_state(s["pad"], live)
@@ -2501,10 +2695,11 @@ class MainWindow(QMainWindow):
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
+                     ("save_calls", self.save_calls.isChecked()), ("use_learned", self.use_learned.isChecked()),
                      (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
-                     ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
+                     ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
@@ -2519,6 +2714,9 @@ class MainWindow(QMainWindow):
         finally:
             if self.controller is not None:
                 self.controller.close()
+            if self.learned is not None:
+                self.learned.close()
+                self.learned = None
             if self._logfile is not None:
                 self._logfile.close()
                 self._logfile = None
@@ -2554,6 +2752,14 @@ def self_test() -> dict[str, str]:
         reader.shutdown()
         return f"SDL2 loaded, {n} controller(s)"
     check("SDL2 (co-pilot)", sdl)
+
+    def place_list() -> str:
+        from places import load
+        n = len(load())
+        if not n:
+            raise RuntimeError("assets/gta_vi_places.json is missing or damaged")
+        return f"{n} places"
+    check("GTA VI place list", place_list)
     if sys.platform == "win32":
         def vigem() -> str:
             # The build must bundle and load ViGEmClient.dll; whether the ViGEmBus driver is installed

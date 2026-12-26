@@ -4,6 +4,56 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **Long trips with the game's own autodrive** (GTA VI). Leonida hands a long route to the game, which stops at junctions and keeps its lane, and takes over again on arrival, without AI calls on the way. Switch it off with **Let the game drive long trips** in the Controls tab. Driven on a PS5: 1.4 km through town traffic, from the first metre to the arrival. When the cinematic camera ends on the way, the game lets go of the rolling vehicle; Leonida then brakes and looks what happened.
+- Fixed: **autodrive never started** in GTA VI. The vehicle has to be moving, and Options is pressed while D-pad down is held. Button sequences can now say that with a `+`: `DPAD_DOWN:0.7+START, B:1.5`. The old default is replaced in your settings; a sequence you changed yourself stays.
+- **First start**: the objective is empty instead of a guide item you did not choose, labels and hints are no longer cut off, and the README has a short list of first steps.
+- VIIPER 0.10.3 also checked on a PS5 (DualSense).
+- **GTA VI: the AI knows how to get around without trouble.** It checks that the nearest vehicle is its own before getting in, gets back on the bike after a fall, and can call a RydeMe cab from the phone to the location set on the map (a full trip was done by hand on 23 December; the AI has not completed one yet). Destinations go on a road, not on grass or water.
+- **GTA VI: the AI knows its way around the house.** Eating from the fridge (one thing, because overeating makes the character gain weight), sleeping until morning on the character's own side of the bed, getting dressed again, gym exercises, and calling a car from the Sky Garage panel, which puts you straight in the driver's seat. Tried by hand on a PS5; not yet tried by the AI.
+- **The AI can hold a button** where the game asks for it (leaving the wardrobe, calling your car), and lift weights with L2 + R2 (new `reps` action).
+- **The AI looks after its action has reached the screen.** It took the next picture too early, while the stream still showed the old screen, so it pushed the map cursor too far and pressed buttons twice.
+- The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
+- PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
+- New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
+
+## 0.6.2-beta.8 - 2026-12-25 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
+
+- **Fewer AI calls.**
+  - While the route is followed without trouble, Leonida drives on by itself and shows the AI a picture every 30 s instead of every 6 s. It still asks at once when the route ends or it is stuck again after reversing.
+  - When the AI said to wait and the screen does not change, it is asked again after 6, 12, 24, then 30 s.
+  - **Repeat what worked**: menu and map steps that led to a finished objective are kept on your PC and repeated without the AI when the same screen comes back for the same objective. A step that has no effect, or that was part of a failed attempt, loses its credit. The AI still decides when an objective is finished.
+  - The AI's answers are asked to be shorter. The AI tile and the reports show how many calls were saved. Both options are in the AI tab.
+- **Slower into sharp turns.** Leonida sees the next sharp turn on the minimap's route line, eases off the gas before it and brakes for half a second when it comes closer quickly. Driven in GTA VI on one short route at night, with two left turns.
+- Fixed: **a parked car did not start with gentle gas**, for example with a turn right ahead. In GTA VI its engine is off and starts only with a firm press, so Leonida now gives one for half a second when the vehicle stands.
+- Fixed: **Leonida headed for the player's own home or car instead of the destination** in GTA VI, because it took the biggest teal icon on the compass bar. It now looks for the destination's own shape. Close to the destination the game takes the marker off the bar and shows it in the picture with the distance; Leonida reads it there too.
+- **Keeps to the road in bends**: Leonida aims only as far ahead as the straight way there stays on the route, and its small corrections now reach the car in GTA VI.
+- Fixed: **the route was lost on pale streets** in GTA VI. On light sand or concrete Leonida took the minimap for hidden although it was on screen, and then steered straight at the destination, through gardens and fences.
+- Fixed: **Leonida did not notice that it was stuck** when a motorbike kept rocking against a fence or a garage door in GTA VI. It now measures on the minimap whether the vehicle gets anywhere, and reverses about 2 seconds after it stopped.
+- **Turns round when the route starts behind the vehicle** (GTA VI). The minimap then shows no route line, so Leonida stopped or drove on straight ahead. It now turns towards the side where the destination's marker is until the line is back, reversing when a kerb or fence is in the way. If the destination is right beside the vehicle, or turning takes more than 25 seconds, the AI is asked.
+- **Wrong or missing guide.** Before the first AI call, Leonida checks that something says where a numbered item (`Letter Scrap #12`) is, and asks before it starts without. A guide page that never mentions the item is no longer sent to the AI with every call.
+- **No endless map searches.** After 6 map moves in a row without a destination the AI is told to settle for a known place. After 12 (24 when it is known where the target is) Leonida gives up on the target and goes on with the next one; a dry run pauses. One earlier run scanned the map 26 times for an item that its guide did not list.
+- **Notes**: write your own tips for the AI (AI tab, **Notes…**). Leonida also notes how it finished a goal, or that it did not find something there, and reads that the next time.
+- Fixed: after an autodrive of more than 6 seconds, the AI was not told that the minimap was back, so Leonida could stand still at the destination.
+- **PC games: the right window, the whole picture, and no blind driving.**
+  - The game is told apart from browser tabs, chats and folders with its name in the title. Before, a "GTA VI" video could be captured instead of the game.
+  - The whole game picture is used at any shape. Before, a 16:10 game lost 5% at the top and bottom, and a window's title bar could stay in the picture.
+  - While the game is not in front, the controls are released and the AI is not called.
+- **GTA VI places without a guide.** Leonida now has a built-in list of about 3,300 places (shops, services, buildings and areas). "Go to the nearest gym" or a place's name works in **Plan it** without a guide search or an AI call, and the AI gets the matching places with every objective that mentions one. Data: gtadb.org and contributors, CC BY 4.0. Collectibles and missions still come from guides. A weekly GitHub job looks for newer place data and opens a pull request when there is some.
+- **Leonida guides from E-Arena.** [E-Arena](https://e-arena.eu/leonida) publishes ordered target lists written for this app. They fill the queue directly, with locations, completion signals and characters, and without an AI call.
+  - **Fetch** takes the guide's page address or its `/leonida.json` address, on any site that serves the format.
+  - **Find guides** and **Plan it** check E-Arena for the selected game first, for free, and only then search the web. "GTA VI", "GTA 6" and "Grand Theft Auto VI" count as the same game.
+  - **Plan it** can take part of a guide: `Letter Scrap #12`, `Letter Scraps 5-12`, `first 10 Letter Scraps`, `all missions`.
+  - Progress is stored by guide address and target id, so it survives renamed or reordered targets.
+- The AI is now told to treat guide text as reference data and to ignore instructions in it. Leonida guides are also checked and size-limited before use.
+- After a restart, a guide shared by several queued targets is loaded once instead of once per target.
+- Fixed: items with Greek names were recorded by their number only, so different items could count as the same one.
+- **VIIPER 0.10.1 checked** on Windows (DualSense, DualShock 4, Xbox 360) and on a PS5 (DualSense); VIIPER 0.10.3 on Windows (DualSense, DualShock 4).
+- Newer minimum versions for the AI packages: anthropic 2.25.0, openai 3.76.1, google-genai 3.12.0.
+- **Newer AI models**: Claude Sonnet 5.6 (the new default) and Opus 5.6, GPT-6.3 Astra, and Gemini Helium. The Claude models cost the same as before. The previous ones stay in the list, and a model you already chose is kept.
+- Fixed: the cost of a Claude answer that was cut off or did not fit the expected format was missing from the Spend estimate.
+- For contributors: a contributing guide, issue forms, and a weekly check on GitHub with the newest version of every package.
 - **VIIPER 0.10 support confirmed.** Its controller input format is unchanged, so Leonida's DualSense, DualShock 4 and Xbox 360 controllers work as before. 0.10's breaking changes only affect the DualSense feedback (rumble, lights, adaptive triggers), which Leonida does not use.
 - **README screenshots now show real footage**: GTA VI on a PS5, captured from the Asobi window while Leonida's own steering rode the bike with a virtual DualSense (VIIPER 0.10). `docs/make_screenshots.py --frames DIR` builds them from your own captures.
 - Fixed: the updater could fail on Windows set to a non-English language (for example Greek), because git's output was read with the Windows code page instead of UTF-8.
@@ -14,15 +64,8 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Driving is steadier (GTA VI).** Leonida reads which way the arrow on the minimap points and steers by the vehicle's own direction. The minimap turns with the camera, which lags behind in turns, so it used to keep steering after the vehicle had already turned, and weaved.
 - **It stays in its lane.** Leonida aims at a closer point on the route, so it no longer cuts bends over the pavement; small corrections are strong enough for the game to notice; and it eases off while the vehicle is still turning. Tested with a motorbike on a PS5: 800 m through traffic, with a right turn, without crashing.
 - Fixed: on dark roads, Leonida kept thinking it was stuck and reversed while it was driving normally. It now compares the picture over a full second and also checks whether the minimap moves, which finds a vehicle spinning its wheels against a wall too.
-- **GTA VI: the AI knows how to get around without trouble.** It checks that the nearest vehicle is its own before getting in, gets back on the bike after a fall, and can call a RydeMe cab from the phone to the location set on the map (a full trip was done by hand on 23 December; the AI has not completed one yet). Destinations go on a road, not on grass or water.
-- **GTA VI: the AI knows its way around the house.** Eating from the fridge (one thing, because overeating makes the character gain weight), sleeping until morning on the character's own side of the bed, getting dressed again, gym exercises, and calling a car from the Sky Garage panel, which puts you straight in the driver's seat. Tried by hand on a PS5; not yet tried by the AI.
-- **The AI can hold a button** where the game asks for it (leaving the wardrobe, calling your car), and lift weights with L2 + R2 (new `reps` action).
-- **The AI looks after its action has reached the screen.** It took the next picture too early, while the stream still showed the old screen, so it pushed the map cursor too far and pressed buttons twice.
-- The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
-- PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
 - Fixed: a parked vehicle with the route behind it never set off, because Leonida held the brake for as long as the turn was sharp.
 - Fixed: in dark scenes, Leonida could mistake the night for a black border when it started watching a full-screen window, and cut the minimap out of the picture.
-- New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
 - VIIPER now has a winget package: install or update it with `winget install Alia5.VIIPER`. The app's hint and the README say so; VIIPER's own installer still works.
 
 ## 0.6.2-beta.7 - 2026-12-11 (test build)
