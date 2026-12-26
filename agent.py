@@ -8,6 +8,7 @@ background worker so network latency never stalls steering. Whatever happens
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -19,7 +20,7 @@ import numpy as np
 from capture import encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
-from foot import ApproachController, TargetTracker, TrackResult, draw_target
+from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
@@ -40,6 +41,19 @@ log = logging.getLogger(__name__)
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
 NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive"}
+LOOK_DEAD = 0.4  # GTA VI barely turns the camera below this (measured: 0.4 for 0.4 s moves the view by 7 px)
+
+
+def look_stick(v: float) -> float:
+    """Camera stick for a wanted turn of -1..1, so that small turns are visible too."""
+    return 0.0 if abs(v) < 0.05 else math.copysign(LOOK_DEAD + (1 - LOOK_DEAD) * min(1.0, abs(v)), v)
+
+
+AIMED = {"map_cursor", "look", "interact", "open_map", "reps"}  # judged by their result on the next picture
+LONG_PRESS = 1.2  # an interact of at least this many seconds holds the button instead of tapping it
+# One gym repetition: triggers down, then up. Faster ones stop counting once the character gets tired.
+# Letting go at once is fine with GTA VI's assist setting; without it the weight must be lowered gradually.
+REP_DOWN, REP_UP = 1.8, 1.4
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
 
@@ -56,6 +70,9 @@ class AgentConfig:
     fps: float = 24.0
     planner_interval_s: float = 6.0  # 4-8 s recommended
     min_planner_gap_s: float = 1.5  # floor for event-triggered calls
+    # After a press or a push, wait this long before taking the next picture: the stream is late and
+    # menus animate, so an earlier picture still shows the screen from before the action.
+    settle_s: float = 0.8
     jpeg_quality: int = 75
     auto_unstuck: bool = True
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
@@ -175,7 +192,7 @@ class Agent:
         self.action = "wait"  # no input until Claude has seen the screen once
         self._stuck_ready_at = 0.0  # stuck detection is suppressed until this time
         self.decision: Decision | None = None
-        self._action_until = 0.0
+        self._action_until = self._action_start = 0.0
         self._unstuck_until = 0.0
         self._unstuck_dir = 1.0
         self._last_plan_t = 0.0
@@ -481,7 +498,8 @@ class Agent:
         if self._pending is not None:
             return
         gap = now - self._last_plan_t
-        expired = now >= self._action_until and self.action not in ("follow_gps",)
+        settled = now >= self._action_until + self.cfg.settle_s
+        expired = settled and self.action not in ("follow_gps",)
         reason = None
         happened = is_stuck or route_lost or hud_back or autodrive_failed or self._foot_event
         if gap >= self.cfg.planner_interval_s and not happened:
@@ -498,6 +516,8 @@ class Agent:
         if busy and (reason == "interval" or (reason == "action finished" and self.action != "approach")):
             # While the game drives or the approach runs, check back when it ends.
             reason = "still autodriving?" if self.autodriving and gap >= CHECK_S else None
+        if reason == "interval" and not settled and self.action in AIMED:
+            reason = None  # a picture taken mid-push shows a position that is already wrong
         if reason is None:
             return
         event = reason not in ("interval", "action finished")
@@ -859,7 +879,8 @@ class Agent:
         before, self.action = self.action, d.action
         if d.action != "autodrive":
             self._autodrive_want = None
-        self._action_until = time.monotonic() + d.hold_seconds
+        self._action_start = time.monotonic()
+        self._action_until = self._action_start + d.hold_seconds
         self.history.append(f"{d.action}: {d.progress_note}")
         self.history[:] = self.history[-12:]
         served = f" via {res.served_by}" if res.served_by and res.served_by != self.brain.model else ""
@@ -867,7 +888,7 @@ class Agent:
         self.cb.log(f"{head}\n  OBSERVE: {d.observation}\n  REASON:  {d.reasoning}\n"
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
-                    + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action == "look" else "")
+                    + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action in ("look", "walk") else "")
                     + (f" target=({d.target_x:.2f},{d.target_y:.2f})" if d.action == "approach" else "")
                     + "\n"
                     f"  NOTE:    {d.progress_note}"
@@ -928,10 +949,12 @@ class Agent:
             btn = (self.cfg.open_map_button if d.action == "open_map"
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
             self.pad.release_all()
+            held = d.action == "interact" and d.hold_seconds >= LONG_PRESS
+            seconds = min(2.0, d.hold_seconds) if held else 0.15
             if self._cinema:
-                self._press((*LEAVE_COMBO, (btn, 0.15)), "leave")
+                self._press((*LEAVE_COMBO, (btn, seconds)), "leave")
             else:
-                self.pad.tap(btn, 0.15)
+                self.pad.tap(btn, seconds)
 
     def _map_search_over(self, d: Decision, jpeg: bytes | None) -> bool:
         """Count map moves; True when the search went on for too long and the objective was dropped."""
@@ -982,10 +1005,14 @@ class Agent:
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
+        if act == "reps":
+            down = now < self._action_until and (now - self._action_start) % (REP_DOWN + REP_UP) < REP_DOWN
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=float(down), rt=float(down))
+            return
         if act == "look":  # turn the camera in place to search the surroundings
             d = self.decision
             if d is not None and now < self._action_until:
-                self.pad.set_axes(lx=0.0, ly=0.0, rx=0.6 * d.stick_x, ry=0.6 * d.stick_y, lt=0.0, rt=0.0)
+                self.pad.set_axes(lx=0.0, ly=0.0, rx=look_stick(d.stick_x), ry=0.6 * look_stick(d.stick_y), lt=0.0, rt=0.0)
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
@@ -1034,8 +1061,14 @@ class Agent:
                 self._sprint_tap_t = now
                 self.pad.tap("A", 0.08)
         elif act == "walk":
+            d = self.decision
+            if d is not None and math.hypot(d.stick_x, d.stick_y) > 0.2:  # a direction instead of the pin
+                going = now < self._action_until
+                self.pad.set_axes(lx=d.stick_x if going else 0.0, ly=d.stick_y if going else 0.0,
+                                  rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+                return
             # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
-            self.pad.set_axes(lx=0.0, ly=0.7 * speed, rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
+            self.pad.set_axes(lx=0.0, ly=max(MIN_WALK, 0.7 * speed), rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
 
     def _watch_traffic(self, frame: np.ndarray | None, reading, now: float) -> None:
         """Let the model look at the road about eight times a second, beside the reflex loop."""

@@ -6,6 +6,7 @@ from concurrent.futures import Future
 import cv2
 import numpy as np
 
+from agent import look_stick
 from claude_brain import BrainResult, clamp_decision, system_rules
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from test_agent_targets import FakePad, decision, make_agent
@@ -142,6 +143,15 @@ def test_agent_walk_and_look(tmp_path):
     _feed_with_frame(a, decision(action="walk", speed=0.5, hold_seconds=2), None)
     a._apply(_no(), _no(), False, None)
     assert 0 < a.pad.state.ly < 0.5 and a.pad.taps == []  # never taps sprint
+    # a given direction is walked as it is: the pin (here: far right) does not turn the camera
+    from vision_gps import GpsReading
+    pin = GpsReading(True, 1.5, 0.9, 99, (0, 0, 1, 1), (0, 0))
+    _feed_with_frame(a, decision(action="walk", hold_seconds=2, stick_x=0.0, stick_y=1.0), None)
+    a._apply(pin, _no(), False, None)
+    assert a.pad.state.ly == 1 and a.pad.state.rx == 0 and a.pad.state.lx == 0
+    a._action_until = 0.0  # time is up: stand still until the next decision
+    a._apply(pin, _no(), False, None)
+    assert a.pad.state.ly == 0
     a._pool.shutdown(wait=False)
 
 
@@ -191,3 +201,65 @@ def test_driver_hint_explains_missing_driver():
     assert "/dev/uinput" in driver_hint("Cannot create a virtual gamepad", platform="linux")
     c = Controller(dry_run=True)  # a requested dry run is not a missing driver
     assert c.dry_run and not c.missing_driver and c.hint == ""
+
+
+def test_next_picture_waits_until_the_action_shows(tmp_path):
+    a, *_ = make_agent(tmp_path)
+    calls = []
+    a._pool.submit = lambda *args: calls.append(args) or Future()
+    for action in ("map_cursor", "interact"):
+        calls.clear()
+        a._pending = None
+        a.action = action
+        a._last_plan_t = time.monotonic() - 60  # the interval is long over
+        a._action_until = time.monotonic() - 0.1  # just finished: the stream still shows the old screen
+        a._maybe_plan(_scene(1, 1), _no(), _no(), False)
+        assert calls == []
+        a._action_until = time.monotonic() - a.cfg.settle_s - 0.1
+        a._maybe_plan(_scene(1, 1), _no(), _no(), False)
+        assert len(calls) == 1
+    a._pool.shutdown(wait=False)
+
+
+def test_slow_steps_still_move_the_character(tmp_path):
+    for y in (0.5, 0.6, 0.75):
+        assert ApproachController().update(_track(0.5, y), speed=0.2).ly >= 0.35
+    a, *_ = make_agent(tmp_path)
+    a.pad = AxesPad()
+    _feed_with_frame(a, decision(action="walk", speed=0.3, hold_seconds=2), None)
+    a._apply(_no(), _no(), False, None)
+    assert a.pad.state.ly >= 0.35
+    a._pool.shutdown(wait=False)
+
+
+def test_small_camera_turns_are_strong_enough_to_show():
+    assert look_stick(0.0) == 0.0 and look_stick(0.02) == 0.0
+    assert look_stick(0.4) > 0.6 and look_stick(-0.4) < -0.6  # 0.4 itself hardly moves the camera
+    assert look_stick(1.0) == 1.0 and look_stick(-1.0) == -1.0
+
+
+def test_interact_taps_or_holds_the_button(tmp_path):
+    for seconds, held in ((0.3, False), (1.0, False), (1.5, True)):
+        a, *_ = make_agent(tmp_path)
+        a.pad = AxesPad()
+        presses = []
+        a.pad.tap = lambda name, duration=0.12: presses.append((name, duration))
+        _feed_with_frame(a, decision(action="interact", button="B", hold_seconds=seconds), None)
+        assert presses == [("B", 1.5 if held else 0.15)]
+        a._pool.shutdown(wait=False)
+
+
+def test_reps_squeeze_and_release_both_triggers(tmp_path):
+    a, *_ = make_agent(tmp_path)
+    a.pad = AxesPad()
+    _feed_with_frame(a, decision(action="reps", hold_seconds=15), None)
+
+    def triggers(after):
+        a._action_start = time.monotonic() - after
+        a._action_until = a._action_start + 15
+        a._apply(_no(), _no(), False, None)
+        return a.pad.state.lt, a.pad.state.rt
+
+    assert triggers(0.5) == (1.0, 1.0) and triggers(2.3) == (0.0, 0.0)  # up, then down
+    assert triggers(3.7) == (1.0, 1.0) and triggers(15.5) == (0.0, 0.0)  # again; finished
+    a._pool.shutdown(wait=False)
