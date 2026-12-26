@@ -470,6 +470,12 @@ class MainWindow(QMainWindow):
         cf.addRow("Autodrive", self.combo)
         cf.addRow("", combo_hint)
         cf.addRow("", self.autodrive_long)
+        self.keep_distance = QCheckBox("Keep distance to cars and people in front")
+        self.keep_distance.setToolTip("While Leonida steers a vehicle, a small recognition model on this PC looks for "
+                                      "cars and people in the way: it takes the gas away, brakes and waits behind "
+                                      "them. No AI calls.")
+        self.keep_distance.setChecked(self.settings.value("keep_distance", True, type=bool))
+        cf.addRow("", self.keep_distance)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
         self.test_btn_pick = QComboBox()
@@ -2477,7 +2483,8 @@ class MainWindow(QMainWindow):
                           stick_dead_zone=game.stick_dead_zone,
                           autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
                           struggle_button=game.struggle_button,
-                          autodrive_long=self.autodrive_long.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
+                          autodrive_long=self.autodrive_long.isChecked(),
+                          keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
@@ -2705,7 +2712,8 @@ class MainWindow(QMainWindow):
                      (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
-                     ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()), ("achievement", self.achievement.text()),
+                     ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
+                     ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
@@ -2766,6 +2774,13 @@ def self_test() -> dict[str, str]:
             raise RuntimeError("assets/gta_vi_places.json is missing or damaged")
         return f"{n} places"
     check("GTA VI place list", place_list)
+
+    def car_recognition() -> str:
+        import numpy as np
+        from traffic import Detector
+        Detector()(np.zeros((576, 1024, 3), np.uint8))
+        return "model loaded"
+    check("Car recognition", car_recognition)
     if sys.platform == "win32":
         def vigem() -> str:
             # The build must bundle and load ViGEmClient.dll; whether the ViGEmBus driver is installed
