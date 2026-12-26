@@ -67,6 +67,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
+| `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
@@ -231,6 +232,8 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 
 **Long trips**: with **Let the game drive long trips** (on by default), Leonida switches to autodrive without asking Claude once it has followed the route to your own destination for about 8 seconds and the destination is not on the minimap yet. The game keeps to the traffic rules; Leonida's own steering does not know stop signs. Mission routes (yellow) are left out. If the cinematic camera ends on the way, the game lets go of the vehicle while it is still rolling: Leonida brakes, using the minimap to tell the speed, and then asks Claude what happened. It does not keep a distance to the vehicle in front while braking.
 
+**Keeping distance**: with **Keep distance to cars and people in front** (on by default), Leonida looks at the road about eight times a second while it steers a vehicle itself. A small recognition model on your PC finds cars, bikes and people, without AI calls. Leonida takes the gas away or brakes before it runs into them and waits behind a standing car. After 12 seconds it asks Claude whether that is a queue or a parked car; after 35 seconds it backs up and tries to get past. Distances are estimates from the size in the picture. Tested on a PS5 in GTA VI in daytime traffic with one pickup: it brakes, follows other cars and stops behind a queue at a red light. It still bumps into something now and then, for example trailers and trucks with an unusual load, which the small model does not always recognise.
+
 In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. Driven on a PS5 with scripted answers, not with the real AI yet.
 
 ### The last metres on foot
@@ -388,6 +391,8 @@ If Leonida saves you some grinding and you want to keep the project running, you
 ## License and disclaimer
 
 Place data (`assets/gta_vi_places.json`): "GTA VI Landmarks Data" by gtadb.org and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://map.gtadb.org. Leonida ships a shortened copy: names, areas, rounded positions and kinds of place.
+
+Car recognition (`assets/yolox_nano.onnx`): [YOLOX-Nano](https://github.com/Megvii-BaseDetection/YOLOX), copyright © Megvii Inc., unchanged, [Apache License 2.0](assets/yolox_LICENSE.txt).
 
 Released under the [MIT License](LICENSE). Copyright © 2026 comfuzio.
 
