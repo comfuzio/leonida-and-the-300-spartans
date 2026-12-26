@@ -28,6 +28,7 @@ from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
+from scan import Scan
 from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
@@ -41,7 +42,7 @@ log = logging.getLogger(__name__)
 
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
-NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie"}
+NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie", "scan"}
 MOVING = {"follow_gps", "sprint", "walk", "approach"}  # actions that push the character forward
 
 
@@ -75,6 +76,7 @@ class AgentConfig:
     autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
     struggle_button: str = ""  # breaks free when somebody grabs the character; "" = not known for this game
     wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
+    scan: bool = False  # ... and how to scan a place with the phone (scan.py)
     keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
 
@@ -213,6 +215,7 @@ class Agent:
         self.danger = Danger()  # somebody grabs the character, the police
         self._mash_t, self._punches = 0.0, 0
         self.ride: Wheelie | None = None  # on the back wheel: nothing else is looked at meanwhile
+        self.scan: Scan | None = None  # scanning a place with the phone
         self._ride_n = 0
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
@@ -271,6 +274,7 @@ class Agent:
         self._macro = []
         self._macro_held = []
         self.ride = None
+        self.scan = None
 
     def set_paused(self, paused: bool) -> None:
         if paused:
@@ -381,6 +385,9 @@ class Agent:
                 elif self.ride is not None:
                     self._ride_on(frame)
                     label = "wheelie"
+                elif self.scan is not None:
+                    self._scan_on(frame)
+                    label = "scan"
                 else:
                     if self._player_drove:  # control just came back: look again before acting
                         self._player_drove = False
@@ -545,6 +552,8 @@ class Agent:
             telemetry += f"\n- police: {self.danger.wanted}"
         if self.cfg.wheelie:
             telemetry += "\n- wheelie_available: True"
+        if self.cfg.scan:
+            telemetry += "\n- scan_available: True"
         if self.pad.dry_run:
             telemetry += ("\n- dry_run: True (no input reaches the game; the screen will not react to your "
                           "actions - that is expected, not a failed press)")
@@ -871,6 +880,13 @@ class Agent:
             if why:
                 self.cb.log(f"No wheelie: {why}.")
                 d.action = "wait"
+        if d.action == "scan":
+            why = ("not known for this game" if not self.cfg.scan else "this is a dry run" if self.pad.dry_run
+                   else "not with the police around" if self.danger.wanted
+                   else "somebody is a danger here" if "hostile_npc" in d.hazards_seen else "")
+            if why:
+                self.cb.log(f"No scan: {why}.")
+                d.action = "wait"
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
         self._approach = self._approach_track = self._approach_start = None
@@ -953,6 +969,10 @@ class Agent:
         elif d.action == "wheelie":
             self.ride, self._ride_n = Wheelie(time.monotonic()), 0
             self.cb.log("Wheelie: rolling off, then up on the back wheel. No AI calls until it is over.")
+        elif d.action == "scan":
+            self.pad.release_all()
+            self.scan = Scan(time.monotonic())
+            self.cb.log("Scan: opening the phone's scan camera. No AI calls until it is over.")
         elif d.action in ONE_SHOT:
             btn = (self.cfg.open_map_button if d.action == "open_map"
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
@@ -1300,6 +1320,29 @@ class Agent:
             self.cb.log(f"Wheelie over after about {ride.seconds:.0f} s: {ride.why}.")
             self._foot_event = (f"the wheelie is over after about {ride.seconds:.0f} s ({ride.why}). The character may lie "
                                 "beside the bike. Check in the game whether it counted before you report anything")
+
+    # ------------------------------------------------------------- the phone's scan camera
+    def _scan_on(self, frame: np.ndarray) -> None:
+        """One step of scanning a place; when it is over, the AI goes on."""
+        self._watch_danger(frame)  # somebody grabbing the character ends the scan
+        scan = self.scan
+        if scan is None:  # stopped just now
+            return
+        p = scan.update(frame, time.monotonic())
+        self.pad.set_axes(lx=0.0, ly=0.0, rx=p.rx, ry=p.ry, lt=0.0, rt=0.0)
+        if p.press:
+            self.pad.tap(p.press, p.hold)
+        while scan.log:
+            self.cb.log(scan.log.pop(0))
+        if self.scan is not scan:
+            self.pad.release_all()
+        elif scan.done:
+            self.scan = None
+            self.look.reset()
+            self._warm_up_stuck()
+            self.action, self._action_until = "wait", 0.0
+            self.cb.log(f"Scan {'done' if scan.ok else 'failed'}: {scan.why}.")
+            self._foot_event = f"the scan {'worked' if scan.ok else 'did not work'}: {scan.why}"
 
     # ------------------------------------------------------------- autodrive
     @property

@@ -2,6 +2,10 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **WAiNK scans** (GTA VI). Leonida can scan landmarks, curiosities and sculptures with the phone by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and waits for the game's new count.
+
 ## 0.6.2-beta.9 - 2026-12-27 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
