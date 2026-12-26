@@ -52,7 +52,7 @@ class AchievementPlan(BaseModel):
 _SYSTEM = """\
 You plan trophy/achievement runs for an autopilot that plays a single-player open-world game through \
 a virtual controller. It can drive, use the map, set waypoints, use the game's autodrive, walk and \
-press on-screen prompts; it is weak at combat, precise platforming and timed challenges.
+press on-screen prompts, and in GTA VI ride a wheelie on a motorbike; it is weak at combat, precise platforming and timed challenges.
 
 Using ONLY the guide excerpts given (never invent locations), produce an ordered list of concrete \
 steps. One step per collectible for collectible sets; keep the guide's numbering in names \
