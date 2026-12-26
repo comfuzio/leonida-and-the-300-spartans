@@ -565,12 +565,17 @@ class MainWindow(QMainWindow):
         greet_row.addWidget(self.bh_polite, 1)
         greet_row.addWidget(QLabel("with"))
         greet_row.addWidget(self.bh_greet)
-        self.bh_defuse = QCheckBox("De-escalate conflicts (never fight)")
+        self.bh_defuse = QCheckBox("De-escalate conflicts (never start a fight)")
         self.bh_defuse.setToolTip("Never start or join a fight or draw a weapon; if an NPC turns hostile or police "
                                   "appear, calmly walk or drive away and resume once it is calm.")
         self.bh_defuse.setChecked(bcfg.defuse)
+        self.bh_fight = QCheckBox("Fight back when attacked")
+        self.bh_fight.setToolTip("Only while a person attacks and leaving does not help: bare hands, until they give "
+                                 "up. Never against the police.")
+        self.bh_fight.setChecked(bcfg.fight_back)
         bf.addRow("NPCs", greet_row)
         bf.addRow("", self.bh_defuse)
+        bf.addRow("", self.bh_fight)
         self.bh_care: dict[str, tuple[QCheckBox, QLineEdit, QDoubleSpinBox]] = {}
         for key, rule in bcfg.care.items():
             on = QCheckBox(rule.label)
@@ -1926,7 +1931,7 @@ class MainWindow(QMainWindow):
     def _behaviour(self) -> BehaviourConfig:
         """The Behaviour tab as a config (also what is saved)."""
         cfg = BehaviourConfig(polite=self.bh_polite.isChecked(), greet_button=self.bh_greet.currentText(),
-                              defuse=self.bh_defuse.isChecked(),
+                              defuse=self.bh_defuse.isChecked(), fight_back=self.bh_fight.isChecked(),
                               characters=BehaviourConfig.parse_characters(self.bh_chars.text()),
                               current_character=self.bh_current.currentText().strip(),
                               auto_switch=self.bh_switch.isChecked())
@@ -2471,6 +2476,7 @@ class MainWindow(QMainWindow):
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
                           stick_dead_zone=game.stick_dead_zone,
                           autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
+                          struggle_button=game.struggle_button,
                           autodrive_long=self.autodrive_long.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked())

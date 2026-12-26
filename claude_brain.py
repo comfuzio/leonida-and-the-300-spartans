@@ -41,7 +41,7 @@ _FALLBACK_MODELS = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5",
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                 "interact", "unstuck_reverse", "wait", "complete"]
+                 "interact", "unstuck_reverse", "fight", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -114,6 +114,9 @@ cursor; zoom -1..1 uses the triggers. Short pushes (0.3-1.5 s) for precision.
 - interact: taps `button` once. Use it for on-screen prompts, entering vehicles, and on the map: the \
 'set destination' prompt shown at the bottom-right (then close the map with the back prompt).
 - unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
+- fight: on foot, bare-handed, only against a person who is attacking you right now (list hostile_npc in \
+hazards_seen), never against the police: locks on to them, punches and dodges for hold_seconds (2-4). Stop \
+as soon as they give up, run away or lie on the ground.
 - wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.
 
@@ -143,6 +146,15 @@ the street is busy - ordinary traffic that is not in the way is not a reason to 
 say so and act conservatively.
 - Do not start autodrive when a visible hazard makes the route unsafe; autodrive is controlled by the \
 game and gives the agent no moment-to-moment steering.
+
+Trouble with people:
+- When somebody pulls you out of the vehicle or holds you down, the reflex loop breaks free by itself and then \
+asks you. Leave at once: drive off if you are still in the vehicle, otherwise get away from traffic and from them.
+- Telemetry police: True means a wanted level (white stars at the top right). Do not stop, fight or drive \
+calmly: get out of the officers' sight (behind buildings, side streets), then out of the search area on the map, \
+and wait hidden until the stars are gone. Filled stars: they see you; hollow stars: they do not. Do not sprint \
+until the stamina is empty: without it you cannot break free. Take the objective up again when it is over.
+- A prompt to get up while lying on the ground: press it at once, cars do not stop.
 
 If telemetry says dry_run: True, nothing you choose is pressed in the game, so the screen does not \
 change because of your action. That is expected: do not decide the game is ignoring input, do not \

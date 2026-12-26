@@ -55,6 +55,7 @@ class GameProfile:
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
     has_autodrive: bool = True  # the game can drive itself to the waypoint
     autodrive_bars: bool = False  # its autodrive runs in a cinematic camera with black bars (autodrive.py)
+    struggle_button: str = ""  # pressed quickly to break free when somebody grabs the character (defence.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
@@ -143,6 +144,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
         autodrive_combo=GTA_VI_COMBO,  # used by hand on a PS5
         autodrive_bars=True,
+        struggle_button="X",  # Square; used on a PS5 against a car's owner and a police officer
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
