@@ -2,8 +2,8 @@
 
 Worked out on a PS5 (December 2026). Near a place that can be scanned, the scan camera shows a small white ring of
 dots on it. Leonida opens the camera, turns until it sees the ring, brings it into the frame in the middle, and holds
-R1 once the game shows by a white "WAiNK IT" (grey before) that it can be scanned. The game then writes the new
-count at the top right.
+R1 once the game shows by a white "WAiNK IT" (grey before) that it can be scanned. The game then shows the
+name of the place in a grey bar, and the new count at the top right.
 """
 
 from __future__ import annotations
@@ -20,12 +20,12 @@ MID = (512, 288)  # the frame of the scan camera
 PROMPT = (928, 512, 994, 541)  # "WAiNK IT (R1)", without the app's icon
 BACK = (950, 543, 994, 562)  # "BACK (O)" below it, always white
 ICON = (912, 516, 931, 533)  # the app's icon in front of the prompt
-MESSAGE = (806, 143, 978, 167)  # "WAiNK Landmarks 8 / 31"
+NAME = (782, 491, 1003, 529)  # the bar with the name of the place just scanned
 PHONE = (575, 325, 690, 410)  # where the app's icon is on the phone's screen
 
 READY = 0.78  # brightness of "WAiNK IT" compared with "BACK": 0.44 to 0.67 while it is grey, 0.86 to 0.94 when it can be used
 RIM = 30  # how much brighter the ring round the chosen app is than the phone behind it
-RING = 0.66  # how ring-like the best spot has to be
+RING = 0.68  # how ring-like the best spot has to be
 
 OPEN_S, APP_S = 1.9, 2.3  # the phone comes out; the camera opens
 STEP_S = 0.45  # between two presses on the phone
@@ -33,10 +33,10 @@ STEPS = 8
 SETTLE_S = 0.3  # let the picture arrive after a turn
 TURN_S = 0.42  # one step of looking round, less than the width of the picture
 ROUND = 9  # steps for once round
-TILTS = (0.0, 0.55, 0.5, -1.7)  # s of tilting up before each round: straight, up, higher, down
-AIM_TRIES = 14
+TILTS = (0.0, 0.3, -0.6, 0.9)  # s of tilting up before each round: as it is, up, down, higher up
+AIM_TRIES = 18
 HOLD_S = 1.6
-COUNT_S = 4.0  # wait for the message this long
+NAME_S = 4.0  # wait for the name this long
 MAX_S = 110.0
 
 
@@ -130,25 +130,42 @@ def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
     for part in ((0, 0, w, 64), (0, 405, 250, h), (870, 490, w, h), (780, 130, w, 180),  # compass, minimap, texts
                  (MID[0] - 28, MID[1] - 16, MID[0] + 28, MID[1] + 16)):  # the frame itself
         _hidden(res, *part)
-    for _ in range(6):
+    for _ in range(12):
         _, score, _, (x, y) = cv2.minMaxLoc(res)
         if score < RING:
             return None
-        p = grey[y:y + 2 * HALF + 1, x:x + 2 * HALF + 1]
-        dots = float(p[_RINGS[0] > 0.6].mean())
-        colour = f[y:y + 2 * HALF + 1, x:x + 2 * HALF + 1][_RINGS[0] > 0.6].mean(0)
-        if (dots - float(np.median(p)) > 25 and dots - float(p[HALF, HALF]) > 8
-                and colour[1] - colour[2] < 35):  # the destination's green pin is no marker
+        part = (slice(y, y + 2 * HALF + 1), slice(x, x + 2 * HALF + 1))
+        colour = f[part][_RINGS[0] > 0.6].mean(0)
+        if _six_dots(grey[part]) and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
             return x + HALF, y + HALF, float(score)
         res[max(0, y - 6):y + 7, max(0, x - 6):x + 7] = -1
     return None
 
 
-def message_shown(f: np.ndarray) -> float:
-    """How much white text is where the game writes the new count."""
-    a = _crop(f, MESSAGE).min(2)
-    low = cv2.blur(a, (31, 31)).astype(np.int16)
-    return float(((a.astype(np.int16) - low > 60) & (a > 150)).mean())
+def _six_dots(p: np.ndarray) -> bool:
+    """Every one of the six dots is brighter than the middle and than what is around: leaves and glitter are not."""
+    for radius in (3.4, 3.9):
+        for ox in (-0.5, 0.0, 0.5):
+            for oy in (-0.5, 0.0, 0.5):
+                xy = [(HALF + ox + r * math.sin(k * step), HALF + oy + r * math.cos(k * step))
+                      for r, n, step in ((radius, 6, math.pi / 3), (radius + 3.6, 12, math.pi / 6)) for k in range(n)]
+                v = cv2.remap(p, np.array([xy], np.float32), None, cv2.INTER_LINEAR)[0]
+                dots, outside = v[:6], float(v[6:].mean())
+                if dots.min() - max(float(p[HALF, HALF]), outside) > 30 and dots.mean() - outside > 45:
+                    return True
+    return False
+
+
+def name_shown(f: np.ndarray) -> bool:
+    """After a scan the game writes the place's name in a grey bar where "WAiNK IT" was."""
+    if _white(f, BACK) < 150 or camera_open(f):
+        return False
+    x0, y0, x1, y1 = NAME
+    bar = f[y0:y1, x0:x1].min(2).astype(np.float32)
+    edges = np.concatenate([bar[3:8], bar[-8:-3]])  # above and below the letters
+    letters = bar[11:-11, 5:]
+    return (float(np.abs(np.diff(cv2.blur(edges, (5, 1)), axis=1)).max()) < 9 and float(edges.std()) < 14
+            and float(np.percentile(letters, 98)) - float(np.median(edges)) > 60)
 
 
 class Scan:
@@ -168,10 +185,11 @@ class Scan:
         self._n = 0
         self._round = 0
         self._aims = 0
+        self._lost = 0
+        self._nudges = 0
+        self._seen: tuple[int, int, float] | None = None
         self._last: tuple[int, int, float, float] | None = None  # ring seen at x, y after turning so long
-        self._rate = [750.0, 270.0]  # pixels a second of full stick (measured), corrected while aiming
-        self._before = 0.0
-        self._tilted = 0.0
+        self._rate = [750.0, 700.0]  # pixels a second of full stick (measured), corrected while aiming
 
     # -- helpers
     def _end(self, now: float, ok: bool, why: str) -> Pad:
@@ -198,7 +216,7 @@ class Scan:
     # -- steps
     def _open(self, f: np.ndarray, now: float) -> Pad:
         if camera_open(f):
-            self._step, self._before = self._search, message_shown(f)
+            self._step = self._search
             return Pad()
         if self._n == 0:
             self._n, self._next = 1, now + OPEN_S
@@ -216,7 +234,7 @@ class Scan:
     def _wait_camera(self, f: np.ndarray, now: float) -> Pad:
         if not camera_open(f):
             return self._end(now, False, "the scan camera did not open")
-        self._step, self._before = self._search, message_shown(f)
+        self._step = self._search
         self._n = 0
         return Pad()
 
@@ -225,9 +243,13 @@ class Scan:
             return self._shoot(now)
         ring = find_ring(f)
         if ring is not None:
+            if self._seen is None or math.hypot(ring[0] - self._seen[0], ring[1] - self._seen[1]) > 5:
+                self._seen, self._next = ring, now + 0.15  # does it stay there?
+                return Pad()
             self.log.append("Scan: the marker is in sight.")
-            self._step, self._last = self._aim, None
+            self._step, self._last, self._seen, self._nudges = self._aim, None, None, 0
             return self._aim(f, now)
+        self._seen = None
         self._n += 1
         if self._n >= ROUND:
             self._n = 0
@@ -241,47 +263,58 @@ class Scan:
     def _aim(self, f: np.ndarray, now: float) -> Pad:
         if ready(f):
             return self._shoot(now)
-        ring = find_ring(f)
         self._aims += 1
         if self._aims > AIM_TRIES:
             return self._end(now, False, "the marker cannot be scanned from here: go closer or round what is in the way")
-        if ring is None and self._last is not None:  # behind the frame, or hidden: where it should be by now
-            dx = self._last[0] - self._last[2] * self._rate[0]
-            dy = self._last[1] + self._last[3] * self._rate[1]
-            if abs(dx) > 60 or abs(dy) > 45:
-                self._last = None
-        if ring is None and self._last is None:  # move a little and look again
-            return self._turn(now, 0.05 if self._aims % 2 else -0.05, 0.05 if self._aims % 4 < 2 else -0.05)
+        ring, last = find_ring(f), self._last
+        if last is not None:  # where it should be after the last turn
+            dx, dy = last[0] - last[2] * self._rate[0], last[1] + last[3] * self._rate[1]
+            if ring is not None and math.hypot(ring[0] - MID[0] - dx, ring[1] - MID[1] - dy) > \
+                    60 + 0.7 * math.hypot(dx - last[0], dy - last[1]):
+                ring = None  # something else that glitters
         if ring is not None:
             dx, dy = ring[0] - MID[0], ring[1] - MID[1]
-        if ring is not None and self._last is not None:  # learn how far a turn goes
-            for i, (was, is_) in enumerate(((self._last[0], dx), (self._last[1], dy))):
-                t = self._last[2 + i]
-                if abs(t) > 0.06:
-                    seen = (was - is_) / t * (1 if i == 0 else -1)
-                    if 60 < seen < 1500:
-                        self._rate[i] = 0.5 * self._rate[i] + 0.5 * seen
-        x = max(-0.5, min(0.5, dx / self._rate[0]))
-        y = max(-0.6, min(0.6, -dy / self._rate[1]))
-        x = 0.0 if abs(dx) < 8 else math.copysign(max(0.035, abs(x)), x)
-        y = 0.0 if abs(dy) < 6 else math.copysign(max(0.035, abs(y)), y)
+            self._lost = self._nudges = 0
+            if last is not None:  # learn how far a turn goes
+                for i, (was, is_) in enumerate(((last[0], dx), (last[1], dy))):
+                    seen = (was - is_) / last[2 + i] * (1 if i == 0 else -1) if abs(last[2 + i]) > 0.04 else 0.0
+                    if 150 < seen < 2500:
+                        self._rate[i] = 0.4 * self._rate[i] + 0.6 * seen
+        elif last is None or abs(dx) > 40 or abs(dy) > 28:  # lost: half the way back, then look round again
+            self._lost += 1
+            self._last = None
+            if last is None or self._lost > 2:
+                self._step, self._n = self._search, 0
+                return Pad()
+            return self._turn(now, -last[2] / 2, -last[3] / 2)
+        else:  # it should be behind the frame, where the game offers the scan
+            self._nudges += 1
+            if self._nudges > 4:
+                self._step, self._n, self._last = self._search, 0, None
+                return Pad()
+        x = max(-0.4, min(0.4, 0.9 * dx / self._rate[0]))
+        y = max(-0.25, min(0.25, -0.9 * dy / self._rate[1]))
+        x = 0.0 if abs(dx) < 10 else math.copysign(max(0.03, abs(x)), x)
+        y = 0.0 if abs(dy) < 8 else math.copysign(max(0.03, abs(y)), y)
+        if not x and not y:  # in the middle, but the game does not offer the scan
+            x = 0.03 if self._aims % 2 else -0.03
         self._last = (dx, dy, x, y)
         return self._turn(now, x, y)
 
     def _shoot(self, now: float) -> Pad:
         self.log.append("Scan: the marker is in the frame - scanning.")
-        self._step, self._next = self._count, now + HOLD_S + 0.2
-        self._stop = now + HOLD_S + COUNT_S
+        self._step, self._next = self._result, now + HOLD_S + 0.2
+        self._stop = now + HOLD_S + NAME_S
         return Pad(press="RB", hold=HOLD_S)
 
-    def _count(self, f: np.ndarray, now: float) -> Pad:
-        if message_shown(f) > self._before + 0.02:
-            return self._end(now, True, "the game shows the new count")
+    def _result(self, f: np.ndarray, now: float) -> Pad:
+        if name_shown(f):
+            return self._end(now, True, "the game shows the name of the place")
         if now > self._stop:
             if ready(f) and self._aims <= AIM_TRIES:  # the button did not reach the game
                 self._aims += 5
                 return self._shoot(now)
-            return self._end(now, False, "the game showed no new count")
+            return self._end(now, False, "the game did not take the scan")
         return Pad()
 
     def _close(self, f: np.ndarray, now: float) -> Pad:

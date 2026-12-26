@@ -70,7 +70,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
-| `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the count |
+| `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
@@ -249,7 +249,7 @@ On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gel
 
 ### WAiNK scans
 
-For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and waits until the game shows the new count.
+For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name.
 
 1. Set the destination on the road beside the place, drive there and get off, with a free view of it.
 2. Start Leonida with an objective such as `Scan the landmark here with WAiNK`.

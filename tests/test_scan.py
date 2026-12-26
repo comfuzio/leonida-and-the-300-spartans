@@ -12,7 +12,7 @@ import agent as agent_mod
 import scan
 from claude_brain import system_rules
 from profiles import GAME_PROFILES
-from scan import MID, Scan, app_chosen, camera_open, find_ring, message_shown, ready
+from scan import MID, Scan, app_chosen, camera_open, find_ring, name_shown, ready
 from test_agent_targets import decision, feed, make_agent
 
 PINK, BLUE = (230, 160, 230), (225, 190, 90)
@@ -26,11 +26,13 @@ def ring(f, x, y, colour=(200, 200, 200), radius=3.6):
 
 def camera(marker=None, white=False, message=False, back=45, colour=(200, 200, 200)):
     f = np.full((576, 1024, 3), back, np.uint8)
-    f[518:532, 913:921], f[518:532, 921:930] = BLUE, PINK
-    f[518:534, 935:990:3] = 190 if white else 100
+    if not message:
+        f[518:532, 913:921], f[518:532, 921:930] = BLUE, PINK
+        f[518:534, 935:990:3] = 190 if white else 100
     f[546:560, 952:992:3] = 215
-    if message:
-        f[150:160, 815:965:4] = 235
+    if message:  # the bar with the name instead of the prompt
+        f[491:529, 782:1003] = np.clip(np.int16(back) + 60, 0, 255)
+        f[504:516, 790:900:4] = 245
     if marker is not None:
         ring(f, *marker, colour)
     return f
@@ -49,9 +51,9 @@ def phone(row, last=4):
 class Game:
     """Phone, camera and a marker ``yaw``/``pitch`` pixels away from where the camera looks."""
 
-    def __init__(self, yaw=900.0, pitch=-120.0, visible=True, counts=True, detected=False, app_row=4):
+    def __init__(self, yaw=900.0, pitch=-120.0, visible=True, counts=True, detected=False, app_row=4, rate=(760, 700)):
         self.x, self.y, self.visible, self.counts, self.detected = yaw, pitch, visible, counts, detected
-        self.app_row = app_row
+        self.app_row, self.rate = app_row, rate
         self.state, self.row, self.shown, self.pressed = "world", 0, False, []
 
     def offset(self):
@@ -72,8 +74,8 @@ class Game:
             elif p.press == "B":
                 self.state = {"camera": "phone", "phone": "world"}.get(self.state, "world")
         if self.state == "camera":
-            self.x -= p.rx * 760 * dt
-            self.y += p.ry * 270 * dt
+            self.x -= p.rx * self.rate[0] * dt
+            self.y += p.ry * self.rate[1] * dt
 
     def picture(self):
         if self.state == "phone":
@@ -111,7 +113,11 @@ def test_what_is_not_the_marker():
 def test_reading_the_screen():
     assert camera_open(camera()) and not ready(camera()) and ready(camera(white=True))
     assert not camera_open(phone(0)) and not camera_open(np.zeros((576, 1024, 3), np.uint8))
-    assert message_shown(camera(message=True)) > message_shown(camera()) + 0.02
+    assert name_shown(camera(message=True)) and name_shown(camera(message=True, back=5))
+    assert not name_shown(camera()) and not name_shown(camera(white=True)) and not name_shown(phone(0))
+    leaves = cv2.GaussianBlur(np.random.default_rng(2).integers(0, 256, (576, 1024, 3), np.uint8), (5, 5), 0)
+    leaves[546:560, 952:992:3] = 215
+    assert not name_shown(leaves)
     assert app_chosen(phone(4)) is True and app_chosen(phone(3)) is False
     assert app_chosen(np.full((576, 1024, 3), 45, np.uint8)) is None
 
@@ -122,6 +128,12 @@ def test_a_whole_scan(yaw, pitch):
     s = play(g)
     assert s.done and s.ok, s.why
     assert g.pressed.count("RB") == 1 and g.state == "world"
+
+
+@pytest.mark.parametrize("rate", ((400, 300), (1100, 1100), (760, 300)))
+def test_it_learns_how_fast_the_camera_turns(rate):  # the game has a setting for it
+    s = play(Game(700, -180, rate=rate))
+    assert s.ok, s.why
 
 
 def test_the_camera_opens_directly_when_the_game_offers_it():
@@ -137,7 +149,7 @@ def test_no_marker_anywhere():
 
 def test_the_game_does_not_count_it():
     s = play(Game(counts=False))
-    assert s.done and not s.ok and "no new count" in s.why
+    assert s.done and not s.ok and "did not take" in s.why
 
 
 def test_the_app_is_missing():
