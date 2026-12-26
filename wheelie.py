@@ -27,6 +27,7 @@ LEAN_S = 0.1  # then the stick goes back
 MAX_S = 45.0
 LOST_S = 0.9  # plate gone this long = fallen
 STOP_S = 1.8  # brake afterwards
+PIN_S = 1.0  # the destination gone from the compass this long = nearly there: the road may end
 NO_PLATE = 0.5  # seen in fewer than this share of the pictures while rolling = not a bike from behind
 
 
@@ -176,6 +177,7 @@ class Wheelie:
         self._end_t: float | None = None
         self._seen_t = now
         self._steer_t = float("-inf")
+        self._pin_t: float | None = None  # the destination was on the compass
         self._rolled = [0, 0]  # pictures with the plate, all pictures
         self._launch = True
         self._height = WheelHeight()
@@ -197,12 +199,20 @@ class Wheelie:
         if steer:
             self._steer_t = now
             off = race_marker(frame)
-            self._aim.update(now, marker() if off is None else off)
+            if off is None:
+                off = marker()
+                if off is not None:
+                    self._pin_t = now
+            elif self._pin_t is not None:  # following a race now, not the destination
+                self._pin_t = None
+            self._aim.update(now, off)
         if self._up_t is None:
             return self._roll(frame, now)
         t = now - self._up_t
         if t > MAX_S:
             return self._end(now, "time is up")
+        if self._pin_t is not None and now - self._pin_t > PIN_S:
+            return self._end(now, "the destination is close")
         self._follow_wheel(frame, now, t)
         if now - self._seen_t > LOST_S:
             return self._end(now, "the bike fell over or its number plate is out of sight")

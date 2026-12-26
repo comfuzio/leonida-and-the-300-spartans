@@ -202,3 +202,16 @@ def test_brake_tap_only_when_about_to_tip_over():
     assert not b.tipping(130, 30)
     assert b.tipping(141, 0)
     assert b.tipping(125, 120)  # still lower, but rising fast
+
+
+def test_it_brakes_when_the_destination_is_reached():
+    def ride_with(pin_until, marker=None):
+        ride, now = Wheelie(0.0), 0.0
+        while not ride.done and now < ROLL_S + 8:
+            ride.update(road(100, marker=marker), now, lambda: 0.0 if now < pin_until else None)
+            now += 0.03
+        return ride
+    ride = ride_with(ROLL_S + 3)
+    assert ride.done and "destination" in ride.why and 3 < ride.seconds < 5
+    assert not ride_with(99).done
+    assert not ride_with(0).done  # no destination set at all
