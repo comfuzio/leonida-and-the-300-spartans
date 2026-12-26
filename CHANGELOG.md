@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.6.2-beta.9 - 2026-12-27 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **Wheelies** (GTA VI). Leonida can ride a motorbike on its back wheel by itself, without AI calls: it watches the number plate to see how high the front wheel is and corrects the gas many times a second. On a PS5 it completed the game's WHEELIE challenge (0.4 km) on an SFB 1000, started from a test script; the AI in the app has not started one yet. New action `wheelie`, used only when your objective asks for it.
 - **Long trips with the game's own autodrive** (GTA VI). Leonida hands a long route to the game, which stops at junctions and keeps its lane, and takes over again on arrival, without AI calls on the way. Switch it off with **Let the game drive long trips** in the Controls tab. Driven on a PS5: 1.4 km through town traffic, from the first metre to the arrival. When the cinematic camera ends on the way, the game lets go of the rolling vehicle; Leonida then brakes and looks what happened.
