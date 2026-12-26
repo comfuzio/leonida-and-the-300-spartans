@@ -41,7 +41,7 @@ _FALLBACK_MODELS = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5",
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                 "interact", "unstuck_reverse", "fight", "wait", "complete"]
+                 "interact", "unstuck_reverse", "fight", "wheelie", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -117,6 +117,10 @@ cursor; zoom -1..1 uses the triggers. Short pushes (0.3-1.5 s) for precision.
 - fight: on foot, bare-handed, only against a person who is attacking you right now (list hostile_npc in \
 hazards_seen), never against the police: locks on to them, punches and dodges for hold_seconds (2-4). Stop \
 as soon as they give up, run away or lie on the ground.
+- wheelie: only if telemetry says wheelie_available: True and the objective asks for one. Sitting on a motorbike \
+that stands still and points straight down a long, empty, straight road, with a race marker or your destination in \
+line ahead: the reflex loop rides it on the back wheel by itself for up to 45 s, brakes, and then asks you. Never \
+with people or vehicles on the road ahead.
 - wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.
 

@@ -70,6 +70,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
@@ -235,6 +236,16 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 
 In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. The buttons were found by hand on a PS5; the automatic switch has not been driven in the game yet.
 
+### Wheelies
+
+GTA VI has a WHEELIE challenge: 0.4 km on the back wheel. Leonida holds the stick back, keeps the front wheel low and corrects the gas many times a second, without AI calls. It sees the height of the wheel from the number plate, which sinks in the picture as the front comes up.
+
+1. Take a motorbike to the drag strip of the Gellhorn raceway and stop in the pink box at the start. That begins a time trial, which kept the strip free of racers.
+2. Stand straight in a lane, with the pink marker right ahead.
+3. Start Leonida with an objective such as `Ride a wheelie down the drag strip`.
+
+On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gellhorn drag strip: about 15 seconds in one go at high speed, on the third try of the evening. An earlier, simpler version did it on a '72 Dinka Enduro. Both rides were started from a test script, not yet by the AI in the app. Other bikes may need other settings: on a Carbon RS the earlier version never managed it, and this one has not been tried there. A tap of the brake catches the bike when it is about to tip over backwards. A ride ends after 22 seconds at the latest. It does not look out for people or cars during the ride, so use an empty road and set the destination well before its end: Leonida brakes when it gets close (new, only tested on made-up pictures). Expect to fall off. F12 stops it at any time.
+
 ### The last metres on foot
 
 Sprinting gets the character close but overshoots small targets, so near the target the AI switches to slower, more precise moves:
@@ -392,6 +403,8 @@ If Leonida saves you some grinding and you want to keep the project running, you
 Place data (`assets/gta_vi_places.json`): "GTA VI Landmarks Data" by gtadb.org and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://map.gtadb.org. Leonida ships a shortened copy: names, areas, rounded positions and kinds of place.
 
 Car recognition (`assets/yolox_nano.onnx`): [YOLOX-Nano](https://github.com/Megvii-BaseDetection/YOLOX), copyright © Megvii Inc., unchanged, [Apache License 2.0](assets/yolox_LICENSE.txt).
+
+Wheelies: Leonida's own code, inspired by ["Learning Bicycle Stunts"](https://faculty.cc.gatech.edu/~turk/paper_pages/2014_bicycle_stunts/index.html) (Tan, Gu, Liu, Turk; Georgia Tech, 2014). Thank you for showing the way!
 
 Released under the [MIT License](LICENSE). Copyright © 2026 comfuzio.
 
