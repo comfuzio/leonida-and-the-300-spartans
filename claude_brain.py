@@ -134,11 +134,11 @@ frame by frame, turns the camera to keep it centred and walks up to it, then sto
 (telemetry trigger says reached or lost). Point at a part that your own character does not cover. hold_seconds 3-8. Then interact with the on-screen prompt.
 - look: on foot, turns the camera in place without moving: stick_x -1..1 turns left/right, stick_y \
 tilts down/up, for hold_seconds (0.3-2). stick_x 1 for 0.7 s turns roughly 90 degrees. Use it to search around the guide's spot.
-- autodrive: in a vehicle with a destination set, triggers the game's built-in autodrive \
-(button sequence {autodrive}). The game then drives itself: the camera becomes cinematic and the \
-minimap disappears - that is expected. While autodriving keep choosing autodrive (it will not be \
-re-triggered) with hold_seconds 8-15 to check back; when the car has stopped at the destination or \
-the normal HUD/minimap returns, continue with the objective on foot.
+- autodrive: in a vehicle with a destination set and its route on the minimap, uses the game's built-in \
+autodrive. The reflex loop gets the vehicle rolling, presses the buttons ({autodrive}) and tells you when the \
+trip is over. The camera becomes cinematic and the minimap disappears - that is expected. While autodriving \
+keep choosing autodrive (it will not be re-triggered). On long trips the reflex loop may switch from \
+follow_gps to autodrive by itself. When the trip is over, continue with the objective on foot or follow_gps.
 - open_map: taps {open_map} to open the full map.
 - map_cursor: on the map screen, pushes the stick (stick_x, stick_y) for hold_seconds to move the \
 cursor; zoom -1..1 uses the triggers. The cursor usually stays in the middle of the screen and the map \
@@ -330,7 +330,7 @@ class ClaudeBrain:
         self.client = anthropic.Anthropic(max_retries=1, timeout=45.0, **kwargs)
         self.rules = rules or system_rules(
             "A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options.", "BACK",
-            "DPAD_DOWN:1.2, START, B:1.2")
+            "DPAD_DOWN:0.7+START, B:1.5")
         self.model = model
         self.effort = effort
         self.max_tokens = max_tokens

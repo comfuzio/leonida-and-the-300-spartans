@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 import secrets_store
 import ui
+from autodrive import GTA_VI_COMBO, OLD_COMBO, ROLL_GAS, combo_text, press_plan
 from achievement_planner import PlanResult, plan_achievement, plan_from_guide, plan_without_ai
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
@@ -294,8 +295,9 @@ class MainWindow(QMainWindow):
         mission = QWidget()
         mf = _form()
         mission.setLayout(mf)
-        self.objective = QLineEdit(self.settings.value("objective", "Collect Letter Scrap #12 following the IGN guide"))
-        self.objective.setPlaceholderText("What should the agent achieve?")
+        self.objective = QLineEdit(self.settings.value("objective", ""))  # empty at first: Start costs AI calls
+        self.objective.setPlaceholderText("e.g. Go to the nearest gym")
+        self.objective.setToolTip("What should the agent achieve?")
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
         self.fetch_btn = _button("Fetch", "", 36)
@@ -435,13 +437,21 @@ class MainWindow(QMainWindow):
         self.open_map_btn = QComboBox()
         self.open_map_btn.addItems(sorted(BUTTONS))
         self.open_map_btn.setCurrentText(self.settings.value("open_map", game.open_map))
-        self.combo = QLineEdit(self.settings.value("autodrive_combo", game.autodrive_combo))
-        self.combo.setToolTip("Buttons in order, comma-separated; ':seconds' = hold time. "
-                              "Example: DPAD_DOWN:1.2, START, B:1.2")
+        saved_combo = self.settings.value("autodrive_combo", game.autodrive_combo)
+        self.combo = QLineEdit(game.autodrive_combo if saved_combo == OLD_COMBO else saved_combo)
+        self.combo.setToolTip("Buttons in order, comma-separated; ':seconds' = hold time; '+' = press the next "
+                              f"one while holding. Example: {GTA_VI_COMBO}")
         combo_hint = QLabel("Autodrive = the game's own drive-to-destination. Format: BUTTON or BUTTON:hold "
-                            "seconds, in order. Xbox names (PlayStation: A=✕ B=○ X=□ Y=△ START=Options).")
+                            "seconds, in order; + = while holding. Xbox names (PlayStation: A=✕ B=○ X=□ Y=△ "
+                            "START=Options).")
         combo_hint.setObjectName("hint")
         combo_hint.setWordWrap(True)
+        self.autodrive_long = QCheckBox("Let the game drive long trips")
+        self.autodrive_long.setToolTip("When the vehicle has followed a route to your own destination for a few "
+                                       "seconds and the destination is not on the minimap yet, Leonida switches "
+                                       "to the game's autodrive, which keeps to the traffic rules. Not on mission routes.")
+        self.autodrive_long.setChecked(self.settings.value("autodrive_long", True, type=bool))
+        self.autodrive_long.setEnabled(game.has_autodrive)
         self.pad_kind = QComboBox()
         self.pad_kind.addItem("DualShock 4  ·  ViGEmBus  ·  Sony PS Remote Play", "ds4")
         self.pad_kind.addItem("Xbox 360  ·  ViGEmBus  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
@@ -459,14 +469,18 @@ class MainWindow(QMainWindow):
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
         cf.addRow("", combo_hint)
+        cf.addRow("", self.autodrive_long)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
         self.test_btn_pick = QComboBox()
         self.test_btn_pick.addItems(sorted(BUTTONS))
         self.test_btn_pick.setCurrentText("START")
         self.test_press_btn = _button("Press once", "", 32)
-        self.test_combo_btn = _button("Run autodrive sequence", "", 32)
+        self.test_combo_btn = _button("Run autodrive", "", 32)
+        self.test_combo_btn.setToolTip("Send the whole Autodrive button sequence above, to check its timing. The "
+                                       "game only takes over a moving vehicle, so it rolls forward for a few seconds.")
         test_row = QHBoxLayout()
+        test_row.setSpacing(8)
         test_row.addWidget(self.test_btn_pick, 1)
         test_row.addWidget(self.test_press_btn)
         test_row.addWidget(self.test_combo_btn)
@@ -485,8 +499,11 @@ class MainWindow(QMainWindow):
                                          "runs - no connect/disconnect sounds, and the console keeps it as the same "
                                          "player. On: it is unplugged when a run or test ends.")
         unplug_row = QHBoxLayout()
+        unplug_row.setSpacing(8)
         unplug_row.addWidget(self.unplug_btn)
         unplug_row.addWidget(self.unplug_after_run, 1)
+        for b in (self.test_press_btn, self.test_combo_btn, self.unplug_btn):
+            b.setStyleSheet("padding: 4px 8px;")  # the default padding clips the labels in this narrow panel
         cf.addRow("Virtual pad", unplug_row)
         self.copilot_box = QCheckBox("Co-pilot: pass my own controller through Leonida's")
         self.copilot_box.setChecked(self.settings.value("copilot", False, type=bool))
@@ -506,6 +523,7 @@ class MainWindow(QMainWindow):
         self.copilot_idle.setValue(float(self.settings.value("copilot_idle", 5.0)))
         self.copilot_idle.setToolTip("Seconds without input on your controller before the AI takes over again")
         cp_row = QHBoxLayout()
+        cp_row.setSpacing(8)
         cp_row.addWidget(self.copilot_pick, 1)
         cp_row.addWidget(self.copilot_refresh)
         cp_row.addWidget(self.copilot_idle)
@@ -543,6 +561,7 @@ class MainWindow(QMainWindow):
         self.bh_greet.setCurrentText(bcfg.greet_button)
         self.bh_greet.setToolTip("The button your game uses to greet / talk to a pedestrian")
         greet_row = QHBoxLayout()
+        greet_row.setSpacing(8)
         greet_row.addWidget(self.bh_polite, 1)
         greet_row.addWidget(QLabel("with"))
         greet_row.addWidget(self.bh_greet)
@@ -587,6 +606,7 @@ class MainWindow(QMainWindow):
         self.bh_switch.setToolTip("Switch automatically when a guide step needs another character")
         self.bh_switch.setChecked(bcfg.auto_switch)
         cur_row = QHBoxLayout()
+        cur_row.setSpacing(8)
         cur_row.addWidget(QLabel("Playing as"))
         cur_row.addWidget(self.bh_current, 1)
         cur_row.addWidget(self.bh_switch)
@@ -2153,6 +2173,7 @@ class MainWindow(QMainWindow):
         self.windows.setText(", ".join(window_titles_for(self._profile().key, game.key)))
         self.open_map_btn.setCurrentText(game.open_map)
         self.combo.setText(game.autodrive_combo)
+        self.autodrive_long.setEnabled(game.has_autodrive)
         self._update_game_hint()
         self._log(f"Game: {game.name}." + ("" if game.calibrated else " (HUD settings are estimates: press "
                                                                        "Calibrate… in the Capture tab)"))
@@ -2316,8 +2337,11 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Autodrive sequence", str(exc))
             return
-        text = ", ".join(f"{b}:{h:g}" for b, h in steps)
-        if not self._test_allowed(f"the autodrive sequence ({text})"):
+        text = combo_text(steps)
+        rolls = self._game().autodrive_bars
+        if not self._test_allowed(f"the autodrive sequence ({text})" + (
+                ". The vehicle rolls forward for a few seconds: get in one first, with a destination set and the "
+                "road ahead clear" if rolls else "")):
             return
         pad = self._ensure_controller()
         if pad.dry_run:
@@ -2326,11 +2350,14 @@ class MainWindow(QMainWindow):
         self.test_combo_btn.setEnabled(False)
         delay = self._focus_input_window()
         self._log(f"Test input: sending {text}")
-        for name, hold in steps:  # press, hold, release, short gap - all on the GUI timer
-            QTimer.singleShot(delay, lambda n=name: pad.hold(n))
-            delay += int(hold * 1000)
-            QTimer.singleShot(delay, pad.release_all)
-            delay += 600
+        if rolls:  # a firm press starts the engine, gentle gas keeps it rolling
+            QTimer.singleShot(delay, lambda: pad.set_axes(rt=0.7))
+            QTimer.singleShot(delay + 500, lambda: pad.set_axes(rt=ROLL_GAS))
+            delay += 2500
+        for op, name, pause in press_plan(steps, 0.6):  # all on the GUI timer
+            QTimer.singleShot(delay, lambda f=pad.hold if op == "hold" else pad.release, n=name: f(n))
+            delay += int(pause * 1000)
+        QTimer.singleShot(delay, pad.release_all)
         QTimer.singleShot(delay, lambda: (self.test_combo_btn.setEnabled(True),
                                           self._log("Test input: sequence done."),
                                           self._unplug_after_test()))
@@ -2443,7 +2470,8 @@ class MainWindow(QMainWindow):
                           open_map_button=open_map, autodrive_combo=tuple(combo),
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
                           stick_dead_zone=game.stick_dead_zone,
-                          autodrive_available=game.has_autodrive, game=game.search_name, platform=str(self.platform.currentData()),
+                          autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
+                          autodrive_long=self.autodrive_long.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked(), dive_button=game.dive_button,
                           surface_button=game.surface_button, study_button=game.study_button,
@@ -2673,7 +2701,7 @@ class MainWindow(QMainWindow):
                      (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
-                     ("autodrive_combo", self.combo.text()), ("achievement", self.achievement.text()),
+                     ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 

@@ -88,7 +88,7 @@ def test_character_switch_for_a_guide_step(tmp_path):
     a.target = None
     targets[0].status = "pending"
     assert a._activate_next()
-    assert [b for b, _ in a._macro] == ["DPAD_DOWN", "DPAD_RIGHT"] and a._macro_kind == "switch"
+    assert [b for op, b, _ in a._macro if op == "hold"] == ["DPAD_DOWN", "DPAD_RIGHT"] and a._macro_kind == "switch"
     assert a.behaviour.current_character == "Lucia"
     # running the switch sequence must not start "autodrive"
     a._macro_next_t = 0

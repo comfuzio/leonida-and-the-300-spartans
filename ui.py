@@ -176,6 +176,7 @@ class StatTile(QFrame):
         self.value.setStyleSheet("font-size: 15pt; font-weight: 700;")
         self.sub = QLabel("")
         self.sub.setObjectName("hint")
+        self.sub.setWordWrap(True)  # a narrow tile cut the hint off in the middle of a word
         for w in (t, self.value, self.sub):
             lay.addWidget(w)
         lay.addStretch(1)

@@ -30,8 +30,11 @@ from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
-from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MinimapConfig, SteeringController,
-                        ReflexOutput, StuckDetector, TurnAround, destination_close, draw_overlay, steering_source)
+from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
+                       LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
+                       WANT_S, cinematic, combo_text, press_plan, prompt_shown)
+from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
+                        ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +66,7 @@ class AgentConfig:
     source: str = "window"  # "window" or "card:<device name>"
     game_window: bool = False  # the window is a PC game itself, not a viewer of a console
     open_map_button: str = "BACK"
-    autodrive_combo: tuple[tuple[str, float], ...] = (("DPAD_DOWN", 1.2), ("START", 0.15), ("B", 1.2))
+    autodrive_combo: tuple[tuple[str, float], ...] = (("DPAD_DOWN", 0.7), ("+START", 0.15), ("B", 1.5))
     combo_gap_s: float = 0.6  # pause between buttons of a sequence
     video_crop: tuple[float, float, float, float] | None = None  # None = auto-detect
     fps: float = 24.0
@@ -90,6 +93,8 @@ class AgentConfig:
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
+    autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
+    autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
 
 
 @dataclass
@@ -157,7 +162,7 @@ class Agent:
         self._care_last: dict[str, float] = {}  # rule key -> when it last ran (monotonic)
         self._care_clock = time.monotonic()  # timers count from the start of the run
         self._care_not_here = 0
-        self._macro_kind = "autodrive"  # what the running button sequence is for: autodrive | switch
+        self._macro_kind = "autodrive"  # what the running button sequence is for, see _press
         self.target: Target | None = None
         self._seen_toasts: set[str] = set()
         self._guide_tried: set[int] = set()
@@ -178,7 +183,7 @@ class Agent:
         self._clues: list[str] = []  # read in the game, for the current objective
         self._studied: set[str] | None = None  # animals; None: not loaded yet
         self._codes: dict[str, int] = {}  # code -> times typed for the current objective
-        self._press: str | None = None  # held down by the current action
+        self._held_button: str | None = None  # held down by the current action
         self._foot_event: str | None = None  # ask the planner now (target reached / lost)
         self.guide_excerpt = self._reference(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
@@ -206,15 +211,31 @@ class Agent:
         self._route_lost_since: float | None = None
         self._sprint_tap_t = 0.0
         self.history: list[str] = []
-        # Button sequences (autodrive combo): list of (button, hold), run step by step in the loop.
-        self._macro: list[tuple[str, float]] = []
+        # Button sequences (autodrive combo) as a ``press_plan``, run step by step in the loop.
+        self._macro: list[tuple[str, str, float]] = []
         self._macro_next_t = 0.0
-        self._macro_held: str | None = None
+        self._macro_held: list[str] = []
         self.autodriving = False
         self._hud_gone_since: float | None = None
         self._autodrive_sent_t = 0.0
         self._autodrive_engaged = False  # minimap vanished after the sequence = game is driving
         self._autodrive_failed = False
+        self._autodrive_want: float | None = None  # since when the AI has been waiting for autodrive to start
+        self._autodrive_fails = 0
+        self._autodrive_next_t = 0.0  # no new attempt by itself before this time
+        self._autodrive_event: str | None = None  # told to the AI once the normal camera is back
+        self._bars = False  # the cinematic camera's black bars are on screen ...
+        self._cinema = False  # ... because Leonida switched it on
+        self._bars_t = 0.0  # when they were last seen
+        self._brake_t: float | None = None  # braking since: nobody drives until the AI has looked
+        self._foot_brake, self._slowed = 0.0, False
+        self._map_speed = MapSpeed()
+        self._leave_tries, self._leave_next_t = 0, 0.0
+        self._prompt_since: float | None = None
+        self._still_since: float | None = None
+        self._rolling_since: float | None = None
+        self._route_since: float | None = None
+        self._route_t = 0.0
 
     def _reference(self, guide: Guide | None, objective: str) -> str:
         """What the AI gets to read for an objective: the guide's part about it, and the places it names."""
@@ -262,7 +283,7 @@ class Agent:
 
     def _cancel_macro(self) -> None:
         self._macro = []
-        self._macro_held = None
+        self._macro_held = []
 
     def set_paused(self, paused: bool) -> None:
         if paused:
@@ -342,7 +363,7 @@ class Agent:
                         if self._episode is not None:
                             self._episode.spoiled = True
                     self._player_drove = True
-                    self._macro, self._macro_held = [], None
+                    self._cancel_macro()
                     self.steer.reset()
                     self.turn_round.reset()
                     self.look.reset()
@@ -360,7 +381,8 @@ class Agent:
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
                 elif behind:
                     self.pad.release_all()
-                    self._macro, self._macro_held, self._pending = [], None, None
+                    self._cancel_macro()
+                    self._pending = None
                     self.action, self._action_until, self.autodriving = "wait", 0.0, False
                     self._wait_gap = 0.0
                     self.steer.reset()
@@ -378,11 +400,13 @@ class Agent:
                         self.pad.state.rt > 0.2 or self.pad.state.ly > 0.2)
                     # In a dry run nothing moves the character, so "stuck" would only be noise.
                     is_stuck = (not self.pad.dry_run and self.stuck.update(
-                                    frame, pushing, reading.roi_px if self.gps.shown else None)
+                                    frame, pushing, reading.roi_px if self.gps.shown else None,
+                                    reading.center_px)
                                 and time.monotonic() >= self._stuck_ready_at)
+                    self._watch_autodrive(frame, reading, compass)
                     self._maybe_plan(frame, reading, compass, is_stuck)
                     if self._macro or self._macro_held:
-                        self._run_macro()
+                        self._run_macro(reading)
                     else:
                         self._apply(reading, compass, is_stuck, frame)
                     self._check_care_timers()
@@ -454,7 +478,7 @@ class Agent:
 
         # Autodrive hides the minimap; when the route/HUD comes back, autodrive has probably ended.
         hud_back = autodrive_failed = False
-        if self.autodriving:
+        if self.autodriving and not self._reads_bars:  # with black bars: _watch_autodrive
             if not (reading.found or compass.found):
                 self._hud_gone_since = self._hud_gone_since or now
                 self._autodrive_engaged = True
@@ -475,18 +499,21 @@ class Agent:
         settled = now >= self._action_until + self.cfg.settle_s
         expired = settled and self.action not in ("follow_gps",)
         reason = None
-        if gap >= self.cfg.planner_interval_s:
+        happened = is_stuck or route_lost or hud_back or autodrive_failed or self._foot_event
+        if gap >= self.cfg.planner_interval_s and not happened:
             reason = "interval"
-        elif gap >= self.cfg.min_planner_gap_s and (is_stuck or route_lost or expired or hud_back
-                                                    or autodrive_failed or self._foot_event):
+        elif gap >= self.cfg.min_planner_gap_s and (happened or expired):
             reason = ("autodrive sequence sent but autodrive did not engage" if autodrive_failed
                       else self._foot_event if self._foot_event
                       else "stuck" if is_stuck else "route lost / arrived?" if route_lost
                       else "minimap returned - autodrive ended?" if hud_back else "action finished")
         busy = self.autodriving or self._macro or self._macro_held or (
             self.action in {"approach"} | AIMING and (self._approach is not None or self._approach_start is not None))
-        if busy and reason == "interval":
-            reason = None  # while the game drives or the approach runs, check back when it ends
+        if self._autodrive_event is not None:
+            return  # the normal camera comes back first
+        if busy and (reason == "interval" or (reason == "action finished" and self.action not in {"approach"} | AIMING)):
+            # While the game drives or the approach runs, check back when it ends.
+            reason = "still autodriving?" if self.autodriving and gap >= CHECK_S else None
         if reason == "interval" and not settled and self.action in AIMED:
             reason = None  # a picture taken mid-push shows a position that is already wrong
         if reason is None:
@@ -700,6 +727,7 @@ class Agent:
         self.action = "wait"
         self._action_until = 0.0
         self.autodriving = False
+        self._autodrive_want = self._autodrive_event = None
         self._cancel_macro()
         self.pad.release_all()
 
@@ -720,11 +748,11 @@ class Agent:
             self.cb.log(f"Switch sequence for {ch.name} is invalid: {exc}")
             return
         self._reset_motion()
-        self._macro = steps
+        self._macro = press_plan(steps, self.cfg.combo_gap_s)
         self._macro_kind = "switch"
         self._macro_next_t = time.monotonic()
         self.cb.log(f"Switching character: {b.current_character or '?'} -> {ch.name} ("
-                    + ", ".join(f"{bt}:{h:g}" for bt, h in steps) + ")")
+                    + combo_text(steps) + ")")
         b.current_character = ch.name
         if self.recorder is not None:
             self.recorder.add("switch", ch.name, f"for '{self.target.name}'" if self.target else "")
@@ -841,7 +869,9 @@ class Agent:
         if d.action not in ("autodrive", "wait") and self.autodriving:
             self.autodriving = False
             self.cb.log("Autodrive considered finished.")
-        self.action = d.action
+        before, self.action = self.action, d.action
+        if d.action != "autodrive":
+            self._autodrive_want = None
         self._action_start = time.monotonic()
         self._action_until = self._action_start + d.hold_seconds
         self.history.append(f"{d.action}: {d.progress_note}")
@@ -895,11 +925,15 @@ class Agent:
             self.action = "follow_gps"
             self._warm_up_stuck()
         elif d.action == "autodrive" and not self.autodriving and not self._macro:
-            self.pad.release_all()
-            self._macro = list(self.cfg.autodrive_combo)
-            self._macro_kind = "autodrive"
-            self._macro_next_t = time.monotonic()
-            self.cb.log("Autodrive: sending " + ", ".join(f"{b}:{h:g}" for b, h in self._macro))
+            if self.pad.dry_run:
+                self._start_autodrive()
+            else:  # the game only takes over a vehicle that already moves
+                self.action = "follow_gps"
+                if before != "follow_gps":
+                    self._warm_up_stuck()
+                if self._autodrive_want is None:
+                    self._autodrive_want = time.monotonic()
+                    self.cb.log("Autodrive: getting the vehicle rolling first.")
         elif d.action == "enter_code":
             self._enter_code(d)
         elif d.action in ONE_SHOT:
@@ -907,7 +941,11 @@ class Agent:
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
             self.pad.release_all()
             held = d.action == "interact" and d.hold_seconds >= LONG_PRESS
-            self.pad.tap(btn, min(2.0, d.hold_seconds) if held else 0.15)
+            seconds = min(2.0, d.hold_seconds) if held else 0.15
+            if self._cinema:
+                self._press((*LEAVE_COMBO, (btn, seconds)), "leave")
+            else:
+                self.pad.tap(btn, seconds)
 
     def _map_search_over(self, d: Decision, jpeg: bytes | None) -> bool:
         """Count map moves; True when the search went on for too long and the objective was dropped."""
@@ -957,6 +995,10 @@ class Agent:
             return
         if act == "unstuck_reverse":  # finished -> resume following
             self.action = act = "follow_gps"
+        if act in NEUTRAL and self._brake_t is not None:  # autodrive ended on the way: stop, along the route
+            lx = self.steer.update(reading.for_vehicle(), 0.5).steer if reading.found else 0.0
+            self.pad.set_axes(lx=lx, ly=0.0, rx=0.0, ry=0.0, lt=self._foot_brake, rt=0.0)
+            return
         if act in NEUTRAL:  # autodrive: hands off, any stick input would cancel it
             self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return
@@ -1016,9 +1058,9 @@ class Agent:
     # ------------------------------------------- buildings, water and animals
     def _hold_only(self, button: str | None) -> None:
         """Hold this button down for the current action, and let go of the one before."""
-        if self._press is not None and self._press != button:
-            self.pad.release(self._press)
-        self._press = button
+        if self._held_button is not None and self._held_button != button:
+            self.pad.release(self._held_button)
+        self._held_button = button
         if button is not None and button not in self.pad.state.buttons:
             self.pad.hold(button)
 
@@ -1098,10 +1140,7 @@ class Agent:
             why = f"{code} was typed twice already: it is wrong here, look for a clue or report not_here"
         else:
             self._codes[code] = self._codes.get(code, 0) + 1
-            self.pad.release_all()
-            self._macro = [(b, 0.12) for b in steps]
-            self._macro_kind = "code"
-            self._macro_next_t = time.monotonic()
+            self._press([(b, 0.12) for b in steps], "code")
             self._action_until = self._macro_next_t + 60.0  # the end of the sequence asks the AI again
             self.cb.log(f"Keypad: typing {code}")
             return
@@ -1226,36 +1265,212 @@ class Agent:
             return  # hold time over: the planner is asked because the action finished
         self.pad.set_axes(lx=out.lx, ly=out.ly, rx=out.rx, ry=out.ry, lt=0.0, rt=0.0)
 
-    def _run_macro(self) -> None:
-        """Advance the current button sequence: hold each button, release, pause, next."""
+    def _press(self, steps, kind: str) -> None:
+        """Start a button sequence; the loop runs it. ``kind``: autodrive | leave | switch | code."""
+        self.pad.release_all()
+        self._macro = press_plan(steps, self.cfg.combo_gap_s)
+        self._macro_held = []
+        self._macro_kind = kind
+        self._macro_next_t = time.monotonic()
+
+    def _run_macro(self, reading=None) -> None:
+        """Advance the current button sequence: press, wait, release, pause, next."""
         now = time.monotonic()
+        if self._macro_kind == "autodrive":  # the vehicle has to keep moving until the game takes over
+            on_route = reading is not None and reading.found and not self._bars
+            lx = self.steer.update(reading.for_vehicle(), 0.5).steer if on_route else 0.0
+            self.pad.set_axes(lx=lx, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=ROLL_GAS)
+        else:
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
         if now < self._macro_next_t:
             return
-        if self._macro_held is not None:
-            self.pad.release(self._macro_held)
-            self._macro_held = None
-            self._macro_next_t = now + self.cfg.combo_gap_s
-            if not self._macro and self._macro_kind == "code":
-                self._macro_kind = "autodrive"
-                self._foot_event = "code typed: check the display, then confirm it"
-            elif not self._macro and self._macro_kind == "switch":
-                self._macro_kind = "autodrive"
-                self.cb.log("Character switch sent.")
-            elif not self._macro:
-                self.autodriving = True
-                self._hud_gone_since = None
-                self._autodrive_sent_t = now
-                self._autodrive_engaged = False
-                self.cb.log("Autodrive: sequence sent - the game should be driving now.")
-            return
         try:
-            button, hold = self._macro.pop(0)
+            op, button, wait = self._macro[0]
+            if (self._macro_kind == "autodrive" and self._reads_bars and self._cinema and op == "hold"
+                    and not self._macro_held and not self._bars):
+                # Without the cinematic camera this button does something else: in GTA VI's vehicle menu
+                # Circle removes the destination.
+                if now - self._macro_next_t > CAMERA_WAIT_S:
+                    self._cancel_macro()
+                    self.pad.release_all()
+                    self._cinema = False
+                    self._autodrive_not_started("the cinematic camera did not come up")
+                    self.action, self._action_until = "wait", 0.0
+                    self._foot_event = ("autodrive did not start: its camera did not come up - a menu may be open "
+                                        "now; close it, then drive on with follow_gps")
+                return
+            self._macro.pop(0)
         except IndexError:  # cancelled from another thread (pause / emergency)
             return
+        if op == "hold":
+            self.pad.hold(button)
+            self._macro_held.append(button)
+        else:
+            self.pad.release(button)
+            if button in self._macro_held:
+                self._macro_held.remove(button)
+            self._cinema = self._cinema or (self._macro_kind == "autodrive" and self._reads_bars)
+        self._macro_next_t = now + wait
+        if self._macro:
+            return
+        kind, self._macro_kind = self._macro_kind, "autodrive"
         self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
-        self.pad.hold(button)
-        self._macro_held = button
-        self._macro_next_t = now + hold
+        if kind == "switch":
+            self.cb.log("Character switch sent.")
+        elif kind == "code":
+            self._foot_event = "code typed: check the display, then confirm it"
+        elif kind == "autodrive":
+            self.autodriving = True
+            self._hud_gone_since = self._prompt_since = self._still_since = None
+            self._autodrive_sent_t = self._bars_t = now
+            self._autodrive_engaged = False
+            self.cb.log("Autodrive: sequence sent - the game should be driving now.")
+
+    # ------------------------------------------------------------- autodrive
+    @property
+    def _reads_bars(self) -> bool:
+        """The picture shows how far autodrive is. In a dry run no press reaches the game."""
+        return self.cfg.autodrive_bars and not self.pad.dry_run
+
+    def _start_autodrive(self) -> None:
+        self._autodrive_want = None
+        self._rolling_since = self._route_since = None
+        self._leave_tries, self._leave_next_t = 0, 0.0
+        self.action = "autodrive"
+        self._press(self.cfg.autodrive_combo, "autodrive")
+        self.cb.log("Autodrive: sending " + combo_text(self.cfg.autodrive_combo))
+
+    def _autodrive_not_started(self, why: str) -> None:
+        now = time.monotonic()
+        self.autodriving = False
+        self._autodrive_want = None
+        self._autodrive_fails += 1
+        self._autodrive_next_t = now + RETRY_S
+        self._autodrive_failed = self._autodrive_fails >= MAX_FAILS
+        self.cb.log(f"Autodrive did not start: {why}. "
+                    + ("Leonida drives itself for the rest of this run." if self._autodrive_failed
+                       else "Leonida drives on itself and tries again later."))
+        self.history.append(f"autodrive: did not start ({why})")
+        self.action = "follow_gps"
+        self._warm_up_stuck()
+
+    def _autodrive_over(self, event: str) -> None:
+        self.autodriving = False
+        self._autodrive_next_t = time.monotonic() + RETRY_S / 2
+        self._autodrive_event = event
+        self.action, self._action_until = "wait", 0.0
+        self.cb.log(f"Autodrive: {event}.")
+
+    def _watch_autodrive(self, frame: np.ndarray, reading, compass) -> None:
+        """Start the game's autodrive when the vehicle rolls on a long route, and notice when it ends."""
+        if not self.cfg.autodrive_available:
+            return
+        now = time.monotonic()
+        self._bars = self._reads_bars and cinematic(frame)
+        if self._bars:
+            self._bars_t = now
+        self._watch_brake(frame, reading, now)
+        if self._macro or self._macro_held:
+            return
+        if self._cinema:
+            self._watch_camera(frame, now)
+        elif not self.autodriving:
+            self._consider_autodrive(frame, reading, compass, now)
+
+    def _watch_brake(self, frame: np.ndarray, reading, now: float) -> None:
+        """When the cinematic camera ends on the way, the game lets go of a vehicle that is still rolling."""
+        if self._brake_t is None:
+            if (self._cinema and self.autodriving and not self._bars and now - self._bars_t > BRAKE_AFTER_S
+                    and not self._macro and not self._macro_held):
+                self._brake_t, self._foot_brake, self._slowed = now, 0.0, False
+                self._map_speed.reset()
+                self.steer.reset()
+                self.cb.log("Autodrive: the normal camera is back on the way - braking.")
+        elif self._bars or self._macro or now - self._brake_t > BRAKE_S or not (
+                self.autodriving or self.action == "wait"):
+            self._brake_t = None
+            self.pad.release(HANDBRAKE)
+        elif reading.found or self.gps.shown:  # not in the map or a menu
+            speed = self._map_speed.update(now, frame, reading.roi_px, reading.center_px)
+            if speed is not None and speed <= SLOW:
+                self._slowed = True
+            if not self._slowed and (self._foot_brake or speed is not None):
+                self._foot_brake = 0.8
+                self.pad.release(HANDBRAKE)
+            else:
+                self._foot_brake = 0.0
+                self.pad.hold(HANDBRAKE)
+
+    def _watch_camera(self, frame: np.ndarray, now: float) -> None:
+        if now - self._bars_t > GONE_S:  # the normal camera is back
+            self._cinema = False
+            if self.autodriving:
+                self._autodrive_over("the normal camera is back before the game reported the arrival - look why")
+            self._foot_event, self._autodrive_event = self._autodrive_event or self._foot_event, None
+            return
+        if not self._bars:
+            return
+        if not self.autodriving:  # it stays on after the arrival and hides the compass
+            if now < self._leave_next_t:
+                return
+            if self._leave_tries >= 3:
+                self.cb.log("The cinematic camera stays on: asking the AI.")
+                self._cinema = False
+                self._foot_event = ((self._autodrive_event or "autodrive has ended")
+                                    + "; the cinematic camera is still on (holding D-pad down should end it)")
+                self._autodrive_event = None
+                return
+            self._leave_tries, self._leave_next_t = self._leave_tries + 1, now + 4.0
+            self._press(LEAVE_COMBO, "leave")
+            return
+        prompt = prompt_shown(frame)
+        self._prompt_since = (self._prompt_since or now) if prompt else None
+        since_start = now - self._autodrive_sent_t
+        if not prompt and since_start > 1.0 and not self._autodrive_engaged:
+            self._autodrive_engaged, self._autodrive_fails = True, 0
+            self.cb.log("Autodrive: the game is driving.")
+        if self._prompt_since is not None and since_start > SETTLE_S and now - self._prompt_since > PROMPT_S:
+            if self._autodrive_engaged:
+                self._autodrive_over("the game has stopped driving, probably because the destination is reached")
+            else:
+                self._autodrive_not_started("the game did not take over the vehicle")
+            return
+        moves = self.stuck.last_diff >= self.stuck.threshold
+        self._still_since = None if moves else (self._still_since or now)
+        if self._still_since is not None and now - self._still_since > STILL_S:
+            self._still_since = None
+            self._foot_event = "autodrive is on, but the vehicle has not moved for a minute"
+
+    def _consider_autodrive(self, frame: np.ndarray, reading, compass, now: float) -> None:
+        if self.action != "follow_gps" or self.pad.dry_run:
+            self._rolling_since = self._route_since = None
+            return
+        want = self._autodrive_want
+        if want is not None and now - want > WANT_S:
+            self._autodrive_not_started("the vehicle did not get rolling on a visible route")
+            return
+        rolls = (self.stuck.moving and self.pad.state.rt > 0.2 and self.pad.state.lt < 0.05
+                 and not self.turn_round.active and now >= self._unstuck_until)
+        self._rolling_since = (self._rolling_since or now) if rolls else None
+        # Yellow routes belong to missions: chases, escorts and shoot-outs are not for the game to drive.
+        if reading.found and reading.color != "yellow":
+            self._route_since, self._route_t = self._route_since or now, now
+        elif now - self._route_t > 0.7:
+            self._route_since = None
+        if self._rolling_since is None or now - self._rolling_since < 1.0:
+            return
+        # The buttons take about three seconds, without looking ahead.
+        calm = reading.found and abs(reading.for_vehicle().error) < 0.3 and reading.turn_at > 0.8
+        if want is not None:
+            if calm or (now - want > WANT_S / 2 and (reading.found or compass.found)):
+                self._start_autodrive()
+            return
+        if (self.cfg.autodrive_long and calm and not self._autodrive_failed and now >= self._autodrive_next_t
+                and self._route_since is not None and now - self._route_since > ROUTE_S
+                and not (self.decision is not None and self.decision.hazards_seen)
+                and not destination_on_minimap(frame, reading)):
+            self.cb.log("Long trip: handing over to the game's autodrive.")
+            self._start_autodrive()
 
     def _pad_str(self) -> str:
         s = self.pad.state

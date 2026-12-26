@@ -67,6 +67,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
+| `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
 | `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
 | `explore.py` | Buildings, number pads, air under water and animals: the rules for the AI and the parts that need no AI call |
@@ -90,6 +91,18 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `about.py`, `version.py` | About box, version number and project links |
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 | `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
+
+## First steps (Windows and a PS5)
+
+1. **Download** the app and unzip it (next section), then open `Leonida.exe`.
+2. **Install the controller driver**: `winget install --id ViGEm.ViGEmBus`. For a virtual DualSense, install [VIIPER](#video-source-capture-tab) instead.
+3. **Connect to the PS5** with a Remote Play app (PS Remote Play, Asobi, chiaki-ng) and start the game. Turn your own controller off, so that Leonida's becomes player 1.
+4. **Check the picture**: Leonida finds the Remote Play window by itself and shows it. The red corners should sit around the minimap. For a capture card, pick it in the **Capture** tab.
+5. **Check the controller**: untick **Dry run**, open the **Controls** tab and press **Test input → START → Press once**. The game's pause menu should open. This costs nothing.
+6. **Choose the AI**: in the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
+7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
+
+**F12** or the red button lets go of all controls at once.
 
 ## Download (Windows)
 
@@ -213,7 +226,11 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 2. Move the cursor to the target with **map_cursor** (stick + triggers to zoom).
 3. Set the destination with **interact**, then close the map.
 4. Get in a vehicle and choose **autodrive**. The app plays the *Autodrive* button sequence once, then stays hands-off. The camera turns cinematic and the minimap disappears, which is expected. Without a vehicle of its own, in GTA VI it can call a **RydeMe** cab from the phone instead of taking someone's car.
-5. When the minimap comes back (arrival), Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+5. On arrival the app switches back to the normal camera and Claude is asked right away. It continues on foot, for example to pick up a collectible (see below).
+
+**Long trips**: with **Let the game drive long trips** (on by default), Leonida switches to autodrive without asking Claude once it has followed the route to your own destination for about 8 seconds and the destination is not on the minimap yet. The game keeps to the traffic rules; Leonida's own steering does not know stop signs. Mission routes (yellow) are left out. If the cinematic camera ends on the way, the game lets go of the vehicle while it is still rolling: Leonida brakes, using the minimap to tell the speed, and then asks Claude what happened. It does not keep a distance to the vehicle in front while braking.
+
+In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. Driven on a PS5 with scripted answers, not with the real AI yet.
 
 ### The last metres on foot
 
@@ -226,7 +243,7 @@ Sprinting gets the character close but overshoots small targets, so near the tar
 
 On foot, a stuck character makes the AI re-plan instead of triggering the vehicle's automatic reverse.
 
-The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names. The default `DPAD_DOWN:1.2, START, B:1.2` means: hold D-pad down, tap Options, hold Circle. **Adjust these to what your game version actually needs.**
+The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using Xbox names; `+` presses the next button while the one before is held. The default `DPAD_DOWN:0.7+START, B:1.5` means: hold D-pad down, tap Options while holding it, then hold Circle. **Adjust these to what your game version actually needs.**
 
 ## Using it
 
