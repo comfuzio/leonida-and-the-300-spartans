@@ -194,3 +194,11 @@ def test_every_way_of_stopping_ends_it(tmp_path, how):
 def test_only_gta_vi_and_the_ai_is_told():
     assert [k for k, g in GAME_PROFILES.items() if g.wheelie] == ["gta_vi"]
     assert "wheelie_available" in system_rules("l", "BACK", "x")
+
+
+def test_brake_tap_only_when_about_to_tip_over():
+    b = Balance()
+    assert not b.tipping(108, 0)
+    assert not b.tipping(130, 30)
+    assert b.tipping(141, 0)
+    assert b.tipping(125, 120)  # still lower, but rising fast

@@ -244,7 +244,7 @@ GTA VI has a WHEELIE challenge: 0.4 km on the back wheel. Leonida holds the stic
 2. Stand straight in a lane, with the pink marker right ahead.
 3. Start Leonida with an objective such as `Ride a wheelie down the drag strip`.
 
-On a PS5 this control held a wheelie for about 39 seconds with a '72 Dinka Enduro and completed the challenge, after several failed tries. That was a test script; the built-in version repeats its decisions on the recording of that ride, but has not been ridden in the game yet. Other bikes are untested. It does not look out for people or cars during the ride, so use an empty road, and expect to fall off at the end. F12 stops it at any time.
+On a PS5 this control held a wheelie for about 39 seconds with a '72 Dinka Enduro and completed the challenge, after several failed tries. That was a test script; the built-in version repeats its decisions on the recording of that ride, but has not been ridden in the game yet. On a fast sports bike (Carbon RS) it has not worked yet: every ride ended in a fall or had the wheel touching the ground. A tap of the brake now catches the bike when it is about to tip over backwards. It does not look out for people or cars during the ride, so use an empty road, and expect to fall off at the end. F12 stops it at any time.
 
 ### The last metres on foot
 

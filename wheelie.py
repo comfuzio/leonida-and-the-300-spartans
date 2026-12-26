@@ -38,20 +38,27 @@ class Balance:
     kp: float = 0.011  # less gas per unit too high
     kd: float = 0.007  # less gas per unit/s on the way up
     ahead: float = 0.22  # s: how far ahead of the picture to act
-    lift: float = 125.0  # full gas from the start until the wheel gets here ...
+    lift: float = 125.0  # lifting gas from the start until the wheel gets here ...
     lift_s: float = 3.0  # ... or for this long
+    lift_gas: float = 1.0
     top: float = 127.0
     top_gas: float = 0.3
-    low: float = 95.0  # below it: full gas
+    low: float = 95.0  # below it: most gas
     min_gas: float = 0.4
+    max_gas: float = 1.0
+    tip: float = 140.0  # nearly over: closing the gas is too slow here, a tap of the brake brings the bike back
+    tip_brake: float = 0.35
+
+    def tipping(self, h: float, v: float) -> bool:
+        return h + 0.15 * v > self.tip
 
     def throttle(self, h: float, v: float) -> float:
         soon = h + self.ahead * v
         if soon > self.top:
             return self.top_gas
         if soon < self.low:
-            return 1.0
-        return max(self.min_gas, min(1.0, self.gas - self.kp * (h - self.aim) - self.kd * v))
+            return self.max_gas
+        return max(self.min_gas, min(self.max_gas, self.gas - self.kp * (h - self.aim) - self.kd * v))
 
 
 def _box(a: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -204,7 +211,10 @@ class Wheelie:
         b = self.balance
         if self._launch and (self.h + b.ahead * self.v > b.lift or t > b.lift_s):
             self._launch = False
-        gas = 1.0 if self._launch else b.throttle(self.h, self.v)
+        if b.tipping(self.h, self.v):
+            self._launch = False
+            return Pad(lx=self._aim.stick, ly=-1.0, brake=b.tip_brake)
+        gas = b.lift_gas if self._launch else b.throttle(self.h, self.v)
         return Pad(lx=self._aim.stick, ly=-1.0, gas=gas)
 
     def _roll(self, frame: np.ndarray, now: float) -> Pad:
