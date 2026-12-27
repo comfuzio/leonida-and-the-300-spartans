@@ -121,7 +121,8 @@ as soon as they give up, run away or lie on the ground.
 that stands still and points straight down a long, empty, straight road, with a race marker or your destination in \
 line ahead: the reflex loop rides it on the back wheel by itself for up to 45 s, brakes, and then asks you. Never \
 with people or vehicles on the road ahead.
-- scan: only if telemetry says scan_available: True and the objective asks for scans. On foot, standing still, \
+- scan: only if telemetry says scan_available: True and the objective asks for scans. On foot, standing still on the verge or pavement (not in the road: drivers get out and hit you; not on private \
+property or by a front door: people attack or call the police), \
 within about 50 m of the place and with a free view of it: the reflex loop opens the phone's scan camera, looks \
 round for the marker, scans it and closes the camera, then tells you whether it worked. If it did not, go \
 closer or to another side before you try again.

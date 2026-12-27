@@ -17,17 +17,19 @@ import numpy as np
 SIZE = (1024, 576)  # the picture everything here was measured in
 MID = (512, 288)  # the frame of the scan camera
 
-PROMPT = (928, 512, 994, 541)  # "WAiNK IT (R1)", without the app's icon
+PLATE = (986, 520, 998, 531)  # the white plate with "R1" behind "WAiNK IT"; it has a dark ring round it
 BACK = (950, 543, 994, 562)  # "BACK (O)" below it, always white
 ICON = (912, 516, 931, 533)  # the app's icon in front of the prompt
 NAME = (782, 491, 1003, 529)  # the bar with the name of the place just scanned
 PHONE = (575, 325, 690, 410)  # where the app's icon is on the phone's screen
 
-READY = 0.78  # brightness of "WAiNK IT" compared with "BACK": 0.44 to 0.67 while it is grey, 0.86 to 0.94 when it can be used
+READY = 0.75  # brightness of the plate compared with "BACK": 0.42 to 0.5 while it is grey, 1.0 when it can be used
 RIM = 30  # how much brighter the ring round the chosen app is than the phone behind it
-RING = 0.68  # how ring-like the best spot has to be
+RING = 0.66  # how much like the marker the best spot has to be: markers 0.73 to 0.86
+BLACK = 20  # its middle is black: 0 to 4 on markers, 35 and more on leaves and glitter
 
-OPEN_S, APP_S = 1.9, 2.3  # the phone comes out; the camera opens
+LONG_S, LONG_WAIT_S = 1.2, 2.4  # a long press of D-pad up opens the camera directly
+OPEN_S, APP_S = 1.9, 2.3  # otherwise: the phone comes out; its camera opens
 STEP_S = 0.45  # between two presses on the phone
 STEPS = 8
 SETTLE_S = 0.3  # let the picture arrive after a turn
@@ -38,6 +40,10 @@ AIM_TRIES = 12  # for one marker
 HOLD_S = 1.6
 NAME_S = 4.0  # wait for the name this long
 MAX_S = 110.0
+
+
+REFUSED = ("the game did not take the scan of what it offered (vehicles can be pointed at too); "
+           "the place may have been scanned before")
 
 
 @dataclass
@@ -78,8 +84,9 @@ def camera_open(f: np.ndarray) -> bool:
 
 
 def ready(f: np.ndarray) -> bool:
-    """The game offers the scan: "WAiNK IT" is as white as "BACK"."""
-    return camera_open(f) and _white(f, PROMPT) > READY * _white(f, BACK)
+    """The game offers the scan: "WAiNK IT (R1)" is as white as "BACK". Only the plate is measured: between the
+    letters shows what is behind them, and a bright cloud there looked like white letters."""
+    return camera_open(f) and float(np.percentile(_crop(f, PLATE).min(2), 75)) > READY * _white(f, BACK)
 
 
 def app_chosen(f: np.ndarray) -> bool | None:
@@ -104,17 +111,19 @@ def app_chosen(f: np.ndarray) -> bool | None:
 _CIRCLE = [(math.cos(k * math.pi / 8), math.sin(k * math.pi / 8)) for k in range(16)]
 
 
-def _ring(radius: float) -> np.ndarray:
-    t = np.zeros((HALF * 2 + 1,) * 2, np.float32)
+def _star(inner: float, outer: float) -> np.ndarray:
+    """Six short strokes round a black middle."""
+    t = np.zeros((HALF * 2 + 1,) * 2)
     yy, xx = np.mgrid[-HALF:HALF + 1, -HALF:HALF + 1]
     for k in range(6):
-        x, y = radius * math.sin(k * math.pi / 3), radius * math.cos(k * math.pi / 3)
-        t += np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 0.9 ** 2))
-    return t
+        for r in np.linspace(inner, outer, 5):
+            x, y = r * math.sin(k * math.pi / 3), r * math.cos(k * math.pi / 3)
+            t = np.maximum(t, np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 0.5 ** 2)))
+    return t.astype(np.float32)
 
 
 HALF = 8
-_RINGS = [_ring(r) for r in (3.4, 3.9)]
+_RINGS = [_star(2.2, 4.2), _star(2.5, 4.5)]
 
 
 def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
@@ -123,7 +132,7 @@ def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
 
 
 def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
-    """The white ring of six dots on something that can be scanned: x, y, score."""
+    """The white ring of six strokes on something that can be scanned: x, y, score."""
     grey = f.min(2).astype(np.float32)
     res = np.maximum(*(cv2.matchTemplate(grey, t, cv2.TM_CCOEFF_NORMED) for t in _RINGS))
     w, h = SIZE
@@ -136,7 +145,8 @@ def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
             return None
         part = (slice(y, y + 2 * HALF + 1), slice(x, x + 2 * HALF + 1))
         colour = f[part][_RINGS[0] > 0.6].mean(0)
-        if _six_dots(grey[part]) and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
+        black = grey[part][HALF - 1:HALF + 2, HALF - 1:HALF + 2].min() < BLACK
+        if black and _six_dots(grey[part]) and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
             return x + HALF, y + HALF, float(score)
         res[max(0, y - 6):y + 7, max(0, x - 6):x + 7] = -1
     return None
@@ -188,6 +198,7 @@ class Scan:
         self._lost = 0
         self._nudges = 0
         self._skipped = 0
+        self._refused = 0  # so often the game offered a scan and did not take it
         self._seen: tuple[int, int, float] | None = None
         self._last: tuple[int, int, float, float] | None = None  # ring seen at x, y after turning so long
         self._rate = [750.0, 700.0]  # pixels a second of full stick (measured), corrected while aiming
@@ -220,13 +231,16 @@ class Scan:
             self._step = self._search
             return Pad()
         if self._n == 0:
-            self._n, self._next = 1, now + OPEN_S
-            return Pad(press="DPAD_UP")
+            self._n, self._next = 1, now + LONG_WAIT_S
+            return Pad(press="DPAD_UP", hold=LONG_S)
         chosen = app_chosen(f)
+        if self._n == 1 and chosen is None:  # neither the camera nor the phone: by way of the phone's home screen
+            self._n, self._next = 2, now + OPEN_S
+            return Pad(press="DPAD_UP")
         if chosen:
             self._step, self._next = self._wait_camera, now + APP_S
             return Pad(press="A")
-        if self._n > STEPS:
+        if self._n > STEPS + 1:
             return self._end(now, False, "the WAiNK app was not found on the phone")
         self._n += 1
         self._next = now + STEP_S
@@ -256,6 +270,8 @@ class Scan:
             self._n = 0
             self._round += 1
             if self._round >= len(TILTS):
+                if self._refused:
+                    return self._end(now, False, REFUSED)
                 if self._skipped:
                     return self._end(now, False, "nothing with a marker could be scanned: vehicles carry one too, or the "
                                                  "place is too far away or hidden")
@@ -306,7 +322,7 @@ class Scan:
     def _skip(self, now: float) -> Pad:
         """This marker leads nowhere (vehicles carry one too): look on beyond it."""
         self._skipped += 1
-        self._step, self._last, self._seen = self._search, None, None
+        self._step, self._last, self._seen, self._aims = self._search, None, None, 0
         return self._turn(now, TURN_S, 0.0)
 
     def _shoot(self, now: float) -> Pad:
@@ -322,7 +338,8 @@ class Scan:
             if ready(f) and self._aims <= AIM_TRIES:  # the button did not reach the game
                 self._aims += 5
                 return self._shoot(now)
-            return self._end(now, False, "the game did not take the scan")
+            self._refused += 1
+            return self._skip(now) if self._refused < 3 else self._end(now, False, REFUSED)
         return Pad()
 
     def _close(self, f: np.ndarray, now: float) -> Pad:

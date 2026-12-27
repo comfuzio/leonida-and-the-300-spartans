@@ -251,7 +251,7 @@ On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gel
 
 For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name.
 
-1. Set the destination on the road beside the place, drive there and get off, with a free view of it.
+1. Set the destination on the road beside the place, drive there and get off, with a free view of it. Stand on the verge or pavement: in the road drivers get out and hit you, and on private property people attack you or call the police.
 2. Start Leonida with an objective such as `Scan the landmark here with WAiNK`.
 
 If no marker is in sight all round, Leonida says so: go closer, or to another side. Vehicles carry the same marker, so do not park right in front of the place. Tried on a PS5.

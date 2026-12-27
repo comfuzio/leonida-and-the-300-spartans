@@ -18,17 +18,28 @@ from test_agent_targets import decision, feed, make_agent
 PINK, BLUE = (230, 160, 230), (225, 190, 90)
 
 
-def ring(f, x, y, colour=(200, 200, 200), radius=3.6):
+def ring(f, x, y, colour=(200, 200, 200)):
+    big = np.zeros((17 * 8, 17 * 8), np.uint8)  # drawn large, then made small, as the game does
+    fx, fy = x - round(x), y - round(y)
     for k in range(6):
-        cv2.circle(f, (round((x + radius * math.sin(k * math.pi / 3)) * 16), round((y + radius * math.cos(k * math.pi / 3)) * 16)),
-                   14, colour, -1, cv2.LINE_AA, 4)
+        a, b = (tuple(round((8.5 + o + r * t(k * math.pi / 3)) * 8) for o, t in ((fx, math.sin), (fy, math.cos)))
+                for r in (2.2, 4.6))
+        cv2.line(big, a, b, 255, 10, cv2.LINE_AA)
+    strokes = cv2.resize(big, (17, 17), interpolation=cv2.INTER_AREA)[..., None] / 255
+    x, y = round(x), round(y)
+    y0, y1, x0, x1 = max(0, y - 8), min(576, y + 9), max(0, x - 8), min(1024, x + 9)
+    part = strokes[y0 - y + 8:y1 - y + 8, x0 - x + 8:x1 - x + 8]
+    f[max(0, y - 1):y + 2, max(0, x - 1):x + 2] = 2
+    f[y0:y1, x0:x1] = f[y0:y1, x0:x1] * (1 - part) + np.array(colour) * part
 
 
 def camera(marker=None, white=False, message=False, back=45, colour=(200, 200, 200)):
     f = np.full((576, 1024, 3), back, np.uint8)
     if not message:
         f[518:532, 913:921], f[518:532, 921:930] = BLUE, PINK
-        f[518:534, 935:990:3] = 190 if white else 100
+        f[518:534, 935:978:3] = 190 if white else 100
+        cv2.circle(f, (992, 525), 10, (15, 15, 15), -1)
+        f[520:531, 986:998] = 215 if white else 100
     f[546:560, 952:992:3] = 215
     if message:  # the bar with the name instead of the prompt
         f[491:529, 782:1003] = np.clip(np.int16(back) + 60, 0, 255)
@@ -51,9 +62,10 @@ def phone(row, last=4):
 class Game:
     """Phone, camera and a marker ``yaw``/``pitch`` pixels away from where the camera looks."""
 
-    def __init__(self, yaw=900.0, pitch=-120.0, visible=True, counts=True, detected=False, app_row=4, rate=(760, 700)):
+    def __init__(self, yaw=900.0, pitch=-120.0, visible=True, counts=True, detected=False, app_row=4, rate=(760, 700),
+                 shortcut=True):
         self.x, self.y, self.visible, self.counts, self.detected = yaw, pitch, visible, counts, detected
-        self.app_row, self.rate = app_row, rate
+        self.app_row, self.rate, self.shortcut = app_row, rate, shortcut
         self.state, self.row, self.shown, self.pressed = "world", 0, False, []
 
     def offset(self):
@@ -64,7 +76,7 @@ class Game:
             self.pressed.append(p.press)
             dx, dy = self.offset()
             if p.press == "DPAD_UP":
-                self.state = "camera" if self.detected else "phone"
+                self.state = "camera" if self.detected or self.shortcut and p.hold > 1 else "phone" if p.hold < 1 else "world"
             elif p.press == "DPAD_DOWN":
                 self.row += 1
             elif p.press == "A" and self.row == self.app_row:
@@ -136,6 +148,21 @@ def test_it_learns_how_fast_the_camera_turns(rate):  # the game has a setting fo
     assert s.ok, s.why
 
 
+def test_without_the_shortcut_it_goes_through_the_phone():
+    g = Game(shortcut=False)
+    s = play(g)
+    assert s.ok, s.why
+    assert g.pressed[:2] == ["DPAD_UP"] * 2 and g.pressed[2:6] == ["DPAD_DOWN"] * 4 and g.pressed[6] == "A"
+    g = Game()
+    assert play(g).ok and g.pressed[:2] == ["DPAD_UP", "RB"]
+
+
+def test_a_cloud_behind_the_prompt():
+    f = camera(back=250)
+    assert camera_open(f) and not ready(f)
+    assert ready(camera(back=250, white=True))
+
+
 def test_the_camera_opens_directly_when_the_game_offers_it():
     g = Game(detected=True)
     assert play(g).ok and "A" not in g.pressed
@@ -165,6 +192,24 @@ def test_a_vehicle_with_a_marker_does_not_hold_it_up():
 def test_the_game_does_not_count_it():
     s = play(Game(counts=False))
     assert s.done and not s.ok and "did not take" in s.why
+
+
+def test_a_refused_scan_does_not_end_the_search():
+    g = Game(1100, -60)
+    plain = g.step
+
+    def step(p, dt):  # the first offer comes from a vehicle that drives off
+        plain(p, dt)
+        g.van = g.van and "RB" not in g.pressed
+    g.van, g.step, picture = True, step, g.picture
+
+    def look():
+        f = picture()
+        return camera(white=True) if g.van and g.state == "camera" and 500 < g.x < 800 else f
+    g.picture = look
+    s = play(g)
+    assert s.ok, s.why
+    assert g.pressed.count("RB") >= 2
 
 
 def test_the_app_is_missing():
