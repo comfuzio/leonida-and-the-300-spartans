@@ -13,7 +13,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
 - PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
 - New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
-- **WAiNK scans** (GTA VI). Leonida can scan landmarks, curiosities and sculptures with the phone by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. Tried on a PS5: three new places, 8 to 21 seconds each. The AI in the app has not started a scan yet.
+- **WAiNK scans** (GTA VI). Leonida can scan landmarks, curiosities and sculptures with the phone by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. It also finds the marker when it lies half on something bright, half on something dark, and stops after one look round when nothing near enough can be scanned. Tried on a PS5 in two saves: 14 scans, 7 to 26 seconds each. Some needed a second try from closer or from another side, because the game only shows the marker with a clear view of it. The AI in the app has not started a scan yet.
 - **Faster autodrive** (GTA VI). Once the game drives, Leonida presses R2 once for its highest speed (3 of 3).
 
 ## 0.6.2-beta.9 - 2026-12-27 (test build)
