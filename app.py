@@ -1794,7 +1794,7 @@ class MainWindow(QMainWindow):
         s = rec.samples[self._lab_index()]
         actions = split_list(self.lab_actions.text())
         allowed = {"follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                   "interact", "reps", "unstuck_reverse",
+                   "interact", "talk", "reps", "unstuck_reverse",
                    "wait", "complete"}
         bad = [a for a in actions if a not in allowed]
         if bad:

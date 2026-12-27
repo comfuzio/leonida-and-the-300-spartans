@@ -41,7 +41,7 @@ _FALLBACK_MODELS = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5",
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                 "interact", "reps", "unstuck_reverse", "fight", "wheelie", "wait", "complete"]
+                 "interact", "talk", "reps", "unstuck_reverse", "fight", "wheelie", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -52,7 +52,7 @@ class Decision(BaseModel):
     observation: str = Field(description="What is on screen right now that matters, in at most 20 words.")
     reasoning: str = Field(description="Why this action, in at most 15 words.")
     action: Action
-    button: Button = Field(description="Xbox button to tap for 'interact'; 'none' otherwise.")
+    button: Button = Field(description="Xbox button to tap for 'interact' or 'talk'; 'none' otherwise.")
     hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
                                             "how long to push the stick; for autodrive: when to check again.")
     speed: float = Field(description="Throttle/sprint intensity multiplier 0.2-1.0.")
@@ -124,6 +124,8 @@ routes, autodrive and cabs only use roads. Walk the last stretch.
 - interact: taps `button` once with hold_seconds 0.3, or holds it down with hold_seconds 1.5. Hold when the \
 prompt draws a ring around the button, says hold, or a tap changed nothing. Use it for on-screen prompts, entering vehicles, and on the map: the \
 'set destination' prompt shown at the bottom-right (then close the map with the back prompt, once: look again before pressing it a second time).
+- talk: for a prompt at the bottom right that names a person with L2 (STAFF MEMBER L2): faces them, holds L2 and \
+presses `button`, for example Y to order or A to greet. Only while that prompt is visible: without it L2 aims a weapon.
 - reps: gym exercise with the prompt LIFT L2 + R2: squeezes and releases both triggers again and again for \
 hold_seconds (3 s per repetition, so 15 s = 5). Repeat until the counter is full.
 - unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.

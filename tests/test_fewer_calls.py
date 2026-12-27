@@ -91,6 +91,18 @@ def test_waiting_on_an_unchanged_screen_backs_off(monkeypatch, tmp_path):
     assert g.calls[-1][0] - t < 1.0
 
 
+def test_a_wait_lasts_as_long_as_the_ai_said(monkeypatch, tmp_path):
+    """A cab ride: every picture is different, and the AI asked for 10 seconds."""
+    seeds = iter(range(10, 10_000))
+    g = Game(monkeypatch, tmp_path, lambda _g: decision(action="wait", hold_seconds=10))
+    g.run(60, lambda: screen(next(seeds)))
+    assert 5 <= len(g.calls) <= 7
+    g.a._foot_event = "somebody is close"
+    n = len(g.calls)
+    g.run(2, lambda: screen(next(seeds)))
+    assert len(g.calls) == n + 1
+
+
 def test_dry_runs_ask_as_before(monkeypatch, tmp_path):
     g = Game(monkeypatch, tmp_path, drive, learned=LearnedSteps(":memory:"))
     g.a.pad.dry_run = True

@@ -51,8 +51,10 @@ def look_stick(v: float) -> float:
     return 0.0 if abs(v) < 0.05 else math.copysign(LOOK_DEAD + (1 - LOOK_DEAD) * min(1.0, abs(v)), v)
 
 
-AIMED = {"map_cursor", "look", "interact", "open_map", "reps"}  # judged by their result on the next picture
+AIMED = {"map_cursor", "look", "interact", "talk", "open_map", "reps"}  # judged by their result on the next picture
 LONG_PRESS = 1.2  # an interact of at least this many seconds holds the button instead of tapping it
+# Talking: L2 opens a small list of what to say or do, the button is pressed once the list is there.
+TALK_PRESS, TALK_S = 1.0, 2.2
 # One gym repetition: triggers down, then up. Faster ones stop counting once the character gets tired.
 # Letting go at once is fine with GTA VI's assist setting; without it the weight must be lowered gradually.
 REP_DOWN, REP_UP = 1.8, 1.4
@@ -153,6 +155,7 @@ class Agent:
         self._saved_t = 0.0
         self._auto_reverse_t = float("-inf")
         self._asked_screen: np.ndarray | None = None  # what the AI saw last
+        self._said = True  # talk: the button was pressed
         self._wait_gap = 0.0  # > 0: the AI said "wait"; ask again after this long, or when the screen changes
         self._wait_look_t = 0.0
         self._player_drove = False
@@ -600,6 +603,8 @@ class Agent:
             return False
         if self.action == "follow_gps":
             return gap < self.cfg.cruise_check_s  # a route that is really gone is an event; a flicker is not
+        if self.action == "wait" and now < self._action_until:
+            return True  # the AI said how long, for example during a cab ride where every picture is different
         if self.action == "wait" and self._asked_screen is not None and gap < self._wait_gap:
             if now - self._wait_look_t < 0.5:
                 return True
@@ -906,6 +911,8 @@ class Agent:
         if d.action != "autodrive":
             self._autodrive_want = None
         self._action_start = time.monotonic()
+        if d.action == "talk":
+            d.hold_seconds, self._said = TALK_S, d.button == "none"
         self._action_until = self._action_start + d.hold_seconds
         self.history.append(f"{d.action}: {d.progress_note}")
         self.history[:] = self.history[-12:]
@@ -1033,6 +1040,12 @@ class Agent:
                                   rt=max(0.0, d.zoom), lt=max(0.0, -d.zoom))
             else:
                 self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return
+        if act == "talk":
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=float(now < self._action_until), rt=0.0)
+            if not self._said and now - self._action_start >= TALK_PRESS:
+                self._said = True
+                self.pad.tap(self.decision.button, 0.12)
             return
         if act == "reps":
             down = now < self._action_until and (now - self._action_start) % (REP_DOWN + REP_UP) < REP_DOWN
