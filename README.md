@@ -249,7 +249,9 @@ On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gel
 
 ### WAiNK scans
 
-For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name.
+For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. On a PS5 it scanned three new places in 8 to 21 seconds each.
+
+The game keeps a list of what you have found: map > PROGRESS > COLLECTIONS > WAiNK LOCATIONS.
 
 1. Set the destination on the road beside the place, drive there and get off, with a free view of it. Stand on the verge or pavement: in the road drivers get out and hit you, and on private property people attack you or call the police.
 2. Start Leonida with an objective such as `Scan the landmark here with WAiNK`.
