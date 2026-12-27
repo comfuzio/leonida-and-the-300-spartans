@@ -1794,7 +1794,7 @@ class MainWindow(QMainWindow):
         s = rec.samples[self._lab_index()]
         actions = split_list(self.lab_actions.text())
         allowed = {"follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                   "interact", "reps", "unstuck_reverse",
+                   "interact", "talk", "reps", "unstuck_reverse",
                    "wait", "complete"}
         bad = [a for a in actions if a not in allowed]
         if bad:
@@ -2482,7 +2482,8 @@ class MainWindow(QMainWindow):
                           planner_interval_s=self.interval.value(), minimap=minimap_cfg, compass=compass_cfg,
                           stick_dead_zone=game.stick_dead_zone,
                           autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
-                          struggle_button=game.struggle_button, wheelie=game.wheelie,
+                          autodrive_faster=game.autodrive_faster,
+                          struggle_button=game.struggle_button, wheelie=game.wheelie, scan=game.scan,
                           autodrive_long=self.autodrive_long.isChecked(),
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),

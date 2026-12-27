@@ -162,6 +162,23 @@ def test_a_long_trip_from_start_to_arrival(monkeypatch):
     assert "destination is reached" in w.calls[before][1]
 
 
+@pytest.mark.parametrize("presses", (0, 1, 2))
+def test_faster_once_the_game_drives(monkeypatch, presses):
+    w = World(monkeypatch, autodrive_faster=presses)
+    pulls, before = [], [0.0]
+
+    def set_axes(**kw):
+        if w.driving and w.a.autodriving:
+            if kw["rt"] > 0.5 and before[0] <= 0.5:
+                pulls.append(w.now)
+            assert kw["lx"] == 0 and kw["lt"] == 0
+            before[0] = kw["rt"]
+        Pad.set_axes(w.pad, **kw)
+    w.pad.set_axes = set_axes
+    w.run(300, until=lambda: w.left <= 5)
+    assert "the game is driving" in w.text() and len(pulls) == presses
+
+
 def test_the_ai_asks_for_autodrive_in_a_parked_car(monkeypatch):
     w = World(monkeypatch, answer="autodrive", autodrive_long=False)
     w.run(12, until=lambda: w.driving)

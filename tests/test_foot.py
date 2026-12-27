@@ -249,6 +249,27 @@ def test_interact_taps_or_holds_the_button(tmp_path):
         a._pool.shutdown(wait=False)
 
 
+def test_talk_holds_l2_and_presses_the_button_once(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    import agent as agent_mod
+    clock = [100.0]
+    monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: clock[0], time=lambda: clock[0]))
+    a, *_ = make_agent(tmp_path)
+    a.pad, taps = AxesPad(), []
+    a.pad.tap = lambda b, s=0.1: taps.append((b, clock[0] - 100, a.pad.state.lt))
+    _feed_with_frame(a, decision(action="talk", button="Y", hold_seconds=0.3), None)
+    held = []
+    for _ in range(40):
+        a._apply(NS(found=False, color="", error=0.0), NS(found=False, color="", error=0.0), False)
+        held.append(a.pad.state.lt)
+        clock[0] += 0.1
+    (button, after, l2), = taps
+    assert button == "Y" and 0.9 < after < 1.2 and l2 == 1.0  # L2 was already down
+    assert 20 <= sum(held) <= 24 and held[-1] == 0.0
+    a._pool.shutdown(wait=False)
+
+
 def test_reps_squeeze_and_release_both_triggers(tmp_path):
     a, *_ = make_agent(tmp_path)
     a.pad = AxesPad()

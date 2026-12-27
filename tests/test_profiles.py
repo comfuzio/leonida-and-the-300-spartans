@@ -44,7 +44,7 @@ def test_game_reaches_the_ai_prompt():
 
 def test_gta_vi_ai_knows_how_to_get_around_without_stealing_cars():
     ctx = GAME_PROFILES["gta_vi"].ai_context()
-    for word in ("Never take someone else's vehicle", "RydeMe", "DPAD_UP", "press Y again"):
+    for word in ("Never take someone else's vehicle", "RydeMe", "DPAD_UP", "press Y again", "STAFF MEMBER"):
         assert word in ctx
     assert all("RydeMe" not in g.ai_context() for k, g in GAME_PROFILES.items() if k != "gta_vi")
 

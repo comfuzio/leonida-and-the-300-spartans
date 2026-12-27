@@ -61,9 +61,11 @@ class GameProfile:
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
     has_autodrive: bool = True  # the game can drive itself to the waypoint
+    autodrive_faster: int = 0  # presses of R2 for its fastest speed once it drives
     autodrive_bars: bool = False  # its autodrive runs in a cinematic camera with black bars (autodrive.py)
     struggle_button: str = ""  # pressed quickly to break free when somebody grabs the character (defence.py)
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
+    scan: bool = False  # scanning places with the phone was worked out for this game (scan.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
@@ -156,15 +158,18 @@ GAME_PROFILES: dict[str, GameProfile] = {
         minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
         autodrive_combo=GTA_VI_COMBO,  # used by hand on a PS5
         autodrive_bars=True,
+        autodrive_faster=1,  # speed 1 / 2 / 3, L2 and R2 change it; it starts at 2
         struggle_button="X",  # Square; used on a PS5 against a car's owner and a police officer
         wheelie=True,
+        scan=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
                         "the top. The game has a built-in autodrive to the map waypoint. The WHEELIE challenge (0.4 km) "
                         "worked on the drag strip of the Gellhorn raceway: roll a motorbike into the pink box at the start "
                         "of the strip, which begins a solo time trial, stand straight in a lane, then choose wheelie. "
-                        "The map's PROGRESS > CHALLENGES > VEHICLE page shows whether it is COMPLETED."),
+                        "The map's PROGRESS > CHALLENGES > VEHICLE page shows whether it is COMPLETED. WAiNK scans (landmarks, curiosities, sculptures): put the "
+                        "destination on the road beside the place, drive there, get off, then choose scan."),
         # Diving tried on a PS5 on 25 December 2026; study_button is from guides.
         dive_button="RB", surface_button="A", study_button="RB",
         air_bar=(0.0352, 0.0365, 0.1240, 0.0469),
@@ -214,6 +219,12 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "hold_seconds 10-15 (ignore the DRIVER L2 menu, its extras cost money): the driver steers, although the route line stays visible (not follow_gps). "
             "You are dropped off next to the pin.\n"
             "- The phone's Scooter Bros app lists your own vehicles, for when yours is lost.\n"
+            "- Crouching (after pressing B on foot) makes the character slow: press B once more to stand up.\n"
+            "- Eat at a restaurant or snack bar (fork and knife on the map): walk in through the door. Inside, the "
+            "minimap shows the room: go to the fork and knife icon, at the till, not to a stool or table (SIT is only "
+            "sitting). When STAFF MEMBER L2 appears at the bottom right use talk with button Y (Order), then A on a "
+            "dish (heart = health) and B to close the list, which stays open. Then RB for each bite while the EAT or "
+            "FINISH prompt is shown, no longer: without it RB ducks behind the counter. One dish is enough.\n"
             "At home in GTA VI (safehouse):\n"
             "- The map shows the floor you are on. Its icons have names when the "
             "cursor is on them (Your Bedroom, Penthouse Gym). Set one as the destination and walk to its pin. "
