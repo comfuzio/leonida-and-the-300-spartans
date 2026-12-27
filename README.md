@@ -70,6 +70,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
@@ -246,6 +247,17 @@ GTA VI has a WHEELIE challenge: 0.4 km on the back wheel. Leonida holds the stic
 3. Start Leonida with an objective such as `Ride a wheelie down the drag strip`.
 
 On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gellhorn drag strip: about 15 seconds in one go at high speed, on the third try of the evening. An earlier, simpler version did it on a '72 Dinka Enduro. Both rides were started from a test script, not yet by the AI in the app. Other bikes may need other settings: on a Carbon RS the earlier version never managed it, and this one has not been tried there. A tap of the brake catches the bike when it is about to tip over backwards. A ride ends after 22 seconds at the latest. It does not look out for people or cars during the ride, so use an empty road and set the destination well before its end: Leonida brakes when it gets close (new, only tested on made-up pictures). Expect to fall off. F12 stops it at any time.
+
+### WAiNK scans
+
+For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. On a PS5 it scanned three new places in 8 to 21 seconds each.
+
+The game keeps a list of what you have found: map > PROGRESS > COLLECTIONS > WAiNK LOCATIONS.
+
+1. Set the destination on the road beside the place, drive there and get off, with a free view of it. Stand on the verge or pavement: in the road drivers get out and hit you, and on private property people attack you or call the police.
+2. Start Leonida with an objective such as `Scan the landmark here with WAiNK`.
+
+If no marker is in sight all round, Leonida says so: go closer, or to another side. Vehicles carry the same marker, so do not park right in front of the place. Tried on a PS5.
 
 ### The last metres on foot
 
