@@ -73,6 +73,7 @@ class AgentConfig:
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
+    autodrive_faster: int = 0  # R2 presses once the game drives: a faster autodrive
     autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
     struggle_button: str = ""  # breaks free when somebody grabs the character; "" = not known for this game
     wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
@@ -215,6 +216,7 @@ class Agent:
         self.danger = Danger()  # somebody grabs the character, the police
         self._mash_t, self._punches = 0.0, 0
         self.ride: Wheelie | None = None  # on the back wheel: nothing else is looked at meanwhile
+        self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Scan | None = None  # scanning a place with the phone
         self._ride_n = 0
         self.traffic = Traffic()  # the vehicle in front
@@ -1020,8 +1022,11 @@ class Agent:
             lx = self.steer.update(reading.for_vehicle(), 0.5).steer if reading.found else 0.0
             self.pad.set_axes(lx=lx, ly=0.0, rx=0.0, ry=0.0, lt=self._foot_brake, rt=0.0)
             return
-        if act in NEUTRAL:  # autodrive: hands off, any stick input would cancel it
-            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+        if act in NEUTRAL:  # autodrive: hands off, any stick input would cancel it; only R2 asks for more speed
+            t = now - self._faster_t
+            faster = (act == "autodrive" and self.autodriving and 0 <= t < 0.6 * self.cfg.autodrive_faster
+                      and t % 0.6 < 0.2)
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=float(faster))
             return
         if act == "map_cursor":
             d = self.decision
@@ -1447,6 +1452,7 @@ class Agent:
         if not prompt and since_start > 1.0 and not self._autodrive_engaged:
             self._autodrive_engaged, self._autodrive_fails = True, 0
             self.cb.log("Autodrive: the game is driving.")
+            self._faster_t = now + 0.5
         if self._prompt_since is not None and since_start > SETTLE_S and now - self._prompt_since > PROMPT_S:
             if self._autodrive_engaged:
                 self._autodrive_over("the game has stopped driving, probably because the destination is reached")

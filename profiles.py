@@ -54,6 +54,7 @@ class GameProfile:
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
     has_compass: bool = True  # compass bar with a waypoint pin at the top of the screen
     has_autodrive: bool = True  # the game can drive itself to the waypoint
+    autodrive_faster: int = 0  # presses of R2 for its fastest speed once it drives
     autodrive_bars: bool = False  # its autodrive runs in a cinematic camera with black bars (autodrive.py)
     struggle_button: str = ""  # pressed quickly to break free when somebody grabs the character (defence.py)
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
@@ -146,6 +147,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         minimap_alternatives=(((0.0176, 0.8194, 0.1748, 0.9740), (0.5, 0.775)),),
         autodrive_combo=GTA_VI_COMBO,  # used by hand on a PS5
         autodrive_bars=True,
+        autodrive_faster=1,  # speed 1 / 2 / 3, L2 and R2 change it; it starts at 2
         struggle_button="X",  # Square; used on a PS5 against a car's owner and a police officer
         wheelie=True,
         scan=True,
