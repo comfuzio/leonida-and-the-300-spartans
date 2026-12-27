@@ -4,6 +4,15 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **GTA VI: the AI knows how to get around without trouble.** It checks that the nearest vehicle is its own before getting in, gets back on the bike after a fall, and can call a RydeMe cab from the phone to the location set on the map (tried on a PS5: the AI booked the cab, found it, got in, waited and got out at the destination by itself, with 31 AI calls for $0.25). Destinations go on a road, not on grass or water.
+- **GTA VI: the AI knows its way around the house.** Eating from the fridge (one thing, because overeating makes the character gain weight), sleeping until morning on the character's own side of the bed, getting dressed again, gym exercises, and calling a car from the Sky Garage panel, which puts you straight in the driver's seat. Tried by hand on a PS5; not yet tried by the AI.
+- **The AI can talk to people and order food** (new `talk` action: holds L2, then presses the button). GTA VI: it knows how to buy a meal at a restaurant. The steps were tried by hand on a PS5, the new action not yet.
+- **A cab ride needs fewer AI calls**: when the AI decides to wait 10 seconds, it is asked again after 10 seconds, not after 6. Anything that happens still ends the wait at once.
+- **The AI can hold a button** where the game asks for it (leaving the wardrobe, calling your car), and lift weights with L2 + R2 (new `reps` action).
+- **The AI looks after its action has reached the screen.** It took the next picture too early, while the stream still showed the old screen, so it pushed the map cursor too far and pressed buttons twice.
+- The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
+- PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
+- New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
 - **WAiNK scans** (GTA VI). Leonida can scan landmarks, curiosities and sculptures with the phone by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. Tried on a PS5: three new places, 8 to 21 seconds each. The AI in the app has not started a scan yet.
 - **Faster autodrive** (GTA VI). Once the game drives, Leonida presses R2 once for its highest speed (3 of 3).
 

@@ -17,6 +17,9 @@ import cv2
 import numpy as np
 
 
+MIN_WALK = 0.35  # games ignore a stick pushed less than about a quarter: the character would stand still
+
+
 @dataclass
 class TrackResult:
     found: bool
@@ -109,7 +112,7 @@ class ApproachController:
     """
 
     def __init__(self, turn_gain: float = 1.6, max_turn: float = 0.55, aligned: float = 0.1,
-                 walk: float = 0.45, arrive_y: float = 0.8) -> None:
+                 walk: float = 0.6, arrive_y: float = 0.8) -> None:
         self.turn_gain, self.max_turn, self.aligned = turn_gain, max_turn, aligned
         self.walk, self.arrive_y = walk, arrive_y
 
@@ -127,6 +130,7 @@ class ApproachController:
         ly = self.walk * max(0.2, min(1.0, speed)) * (1.0 - 0.5 * closeness)
         if abs(dx) > self.aligned:
             ly *= 0.5
+        ly = max(MIN_WALK, ly)
         return FootOutput(0.0, round(ly, 3), rx, 0.0, False)
 
 
