@@ -2,7 +2,9 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
-## Unreleased
+## 0.7.0-beta.1 - 2026-12-27 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
 
 - **GTA VI: the AI knows how to get around without trouble.** It checks that the nearest vehicle is its own before getting in, gets back on the bike after a fall, and can call a RydeMe cab from the phone to the location set on the map (tried on a PS5: the AI booked the cab, found it, got in, waited and got out at the destination by itself, with 31 AI calls for $0.25). Destinations go on a road, not on grass or water.
 - **GTA VI: the AI knows its way around the house.** Eating from the fridge (one thing, because overeating makes the character gain weight), sleeping until morning on the character's own side of the bed, getting dressed again, gym exercises, and calling a car from the Sky Garage panel, which puts you straight in the driver's seat. Tried by hand on a PS5; not yet tried by the AI.
