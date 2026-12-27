@@ -2,7 +2,8 @@
 
 Worked out on a PS5 (December 2026). Near a place that can be scanned, the scan camera shows a small white ring of
 dots on it. Leonida opens the camera, turns until it sees the ring, brings it into the frame in the middle, and holds
-R1 once the game shows by a white "WAiNK IT" (grey before) that it can be scanned. The game then shows the
+R1 once the game shows by a white "WAiNK IT" (grey before) that it can be scanned. Without "WAiNK IT" nothing is
+near enough, and once round is enough to know. After a scan the game shows the
 name of the place in a grey bar, and the new count at the top right.
 """
 
@@ -26,6 +27,8 @@ PHONE = (575, 325, 690, 410)  # where the app's icon is on the phone's screen
 READY = 0.75  # brightness of the plate compared with "BACK": 0.42 to 0.5 while it is grey, 1.0 when it can be used
 RIM = 30  # how much brighter the ring round the chosen app is than the phone behind it
 RING = 0.57  # how much like the marker the best spot has to be: markers 0.63 to 0.81, anything else up to 0.5
+RING_LOW = 0.35  # enough when all six strokes stand out: 0.40 on a floodlit tower, half white and half black
+STROKES = 0.3  # how far, compared with the brightest stroke: 0.35 to 0.82 on markers, up to 0.21 on anything else
 BLACK = 20  # its middle is black: 0 to 4 on markers, 35 and more on leaves and glitter
 
 LONG_S, LONG_WAIT_S = 1.2, 2.4  # a long press of D-pad up opens the camera directly
@@ -42,6 +45,8 @@ NAME_S = 4.0  # wait for the name this long
 MAX_S = 110.0
 
 
+FAR = ("nothing that can be scanned is near enough, or it was scanned before (the game does not even show "
+       "\"WAiNK IT\"): go closer first")
 REFUSED = ("the game did not take the scan of what it offered (vehicles can be pointed at too); "
            "the place may have been scanned before")
 
@@ -81,6 +86,12 @@ def camera_open(f: np.ndarray) -> bool:
     """The scan camera with its prompt is on the screen."""
     pink, blue = _app_colours(f, ICON)
     return pink.mean() > 0.13 and blue.mean() > 0.13 and _white(f, BACK) > 150
+
+
+def back_shown(f: np.ndarray) -> bool:
+    """"BACK (O)": the scan camera shows it alone while nothing that can be scanned is near enough."""
+    grey = _crop(f, BACK).min(2)  # letters, not a bright wall
+    return _white(f, BACK) > 150 and _white(f, BACK) - float(np.percentile(grey, 40)) > 40
 
 
 def ready(f: np.ndarray) -> bool:
@@ -135,6 +146,27 @@ def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
     res[max(0, y0 - HALF):max(0, y1 - HALF), max(0, x0 - HALF):max(0, x1 - HALF)] = -1
 
 
+def _strokes(grey: np.ndarray, x: int, y: int) -> float:
+    """How far the weakest of the six strokes stands out from the gaps beside it. This also works where the picture
+    behind the marker is half bright and half dark, which spoils the comparison with the drawn marker."""
+    part = grey[y - HALF:y + HALF + 1, x - HALF:x + HALF + 1]
+    best = -1.0
+    for ox in (-0.5, 0.0, 0.5):
+        for oy in (-0.5, 0.0, 0.5):
+            on, gap = (cv2.remap(part, mx + ox, my + oy, cv2.INTER_LINEAR) for mx, my in _SPOTS)
+            on, gap = on.max(0), gap.min(0)
+            best = max(best, float((on - np.maximum(gap, np.roll(gap, 1))).min() / (on.max() + 1)))
+    return best
+
+
+def _spots(radii: tuple[float, ...], turn: float) -> tuple[np.ndarray, np.ndarray]:
+    a, r = np.meshgrid((np.arange(6) + turn) * math.pi / 3, radii)
+    return (HALF + r * np.sin(a)).astype(np.float32), (HALF + r * np.cos(a)).astype(np.float32)
+
+
+_SPOTS = _spots((2.8, 3.4, 4.0), 0.0), _spots((2.8, 3.4), 0.5)  # on the strokes and between them
+
+
 def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
     """The white ring of six strokes on something that can be scanned: x, y, score."""
     grey = f.min(2).astype(np.float32)
@@ -146,11 +178,12 @@ def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
         _hidden(res, *part)
     for _ in range(12):
         _, score, _, (x, y) = cv2.minMaxLoc(res)
-        if score < RING:
+        if score < RING_LOW:
             return None
         part = (slice(y, y + 2 * HALF + 1), slice(x, x + 2 * HALF + 1))
         colour = f[part][_RINGS[0] > 0.5].mean(0)
-        if colour[1] - colour[2] < 35:  # the destination's green pin is no marker
+        sure = score >= RING or _strokes(grey, x + HALF, y + HALF) >= STROKES
+        if sure and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
             return x + HALF, y + HALF, float(score)
         res[max(0, y - 6):y + 7, max(0, x - 6):x + 7] = -1
     return None
@@ -189,6 +222,7 @@ class Scan:
         self._nudges = 0
         self._skipped = 0
         self._refused = 0  # so often the game offered a scan and did not take it
+        self._near = False  # the prompt was there: something that can be scanned is near enough
         self._seen: tuple[int, int, float] | None = None
         self._last: tuple[int, int, float, float] | None = None  # ring seen at x, y after turning so long
         self._rate = [750.0, 700.0]  # pixels a second of full stick (measured), corrected while aiming
@@ -224,6 +258,9 @@ class Scan:
             self._n, self._next = 1, now + LONG_WAIT_S
             return Pad(press="DPAD_UP", hold=LONG_S)
         chosen = app_chosen(f)
+        if self._n == 1 and chosen is None and back_shown(f):  # the camera, with nothing near
+            self._step, self._n = self._search, 0
+            return Pad()
         if self._n == 1 and chosen is None:  # neither the camera nor the phone: by way of the phone's home screen
             self._n, self._next = 2, now + OPEN_S
             return Pad(press="DPAD_UP")
@@ -237,7 +274,7 @@ class Scan:
         return Pad(press="DPAD_DOWN")
 
     def _wait_camera(self, f: np.ndarray, now: float) -> Pad:
-        if not camera_open(f):
+        if not camera_open(f) and not back_shown(f):
             return self._end(now, False, "the scan camera did not open")
         self._step = self._search
         self._n = 0
@@ -255,8 +292,11 @@ class Scan:
             self._step, self._last, self._seen, self._nudges, self._aims, self._lost = self._aim, None, None, 0, 0, 0
             return self._aim(f, now)
         self._seen = None
+        self._near = self._near or camera_open(f)
         self._n += 1
         if self._n >= ROUND:
+            if not self._near:
+                return self._end(now, False, FAR)
             self._n = 0
             self._round += 1
             if self._round >= len(TILTS):
