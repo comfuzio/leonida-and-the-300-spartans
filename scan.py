@@ -25,7 +25,7 @@ PHONE = (575, 325, 690, 410)  # where the app's icon is on the phone's screen
 
 READY = 0.75  # brightness of the plate compared with "BACK": 0.42 to 0.5 while it is grey, 1.0 when it can be used
 RIM = 30  # how much brighter the ring round the chosen app is than the phone behind it
-RING = 0.66  # how much like the marker the best spot has to be: markers 0.73 to 0.86
+RING = 0.57  # how much like the marker the best spot has to be: markers 0.63 to 0.81, anything else up to 0.5
 BLACK = 20  # its middle is black: 0 to 4 on markers, 35 and more on leaves and glitter
 
 LONG_S, LONG_WAIT_S = 1.2, 2.4  # a long press of D-pad up opens the camera directly
@@ -111,19 +111,23 @@ def app_chosen(f: np.ndarray) -> bool | None:
 _CIRCLE = [(math.cos(k * math.pi / 8), math.sin(k * math.pi / 8)) for k in range(16)]
 
 
-def _star(inner: float, outer: float) -> np.ndarray:
-    """Six short strokes round a black middle."""
-    t = np.zeros((HALF * 2 + 1,) * 2)
-    yy, xx = np.mgrid[-HALF:HALF + 1, -HALF:HALF + 1]
-    for k in range(6):
-        for r in np.linspace(inner, outer, 5):
-            x, y = r * math.sin(k * math.pi / 3), r * math.cos(k * math.pi / 3)
-            t = np.maximum(t, np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 0.5 ** 2)))
-    return t.astype(np.float32)
+def _star(ox: float, oy: float) -> np.ndarray:
+    """Six short white strokes with a dark outline round a black middle; ox, oy: between two pixels."""
+    big = 16  # drawn large, then made small
+    t = np.zeros(((HALF * 2 + 1) * big,) * 2, np.float32)
+
+    def at(r: float, k: int) -> tuple[int, int]:
+        a = k * math.pi / 3
+        return (round((HALF + 0.5 + ox + r * math.sin(a)) * big), round((HALF + 0.5 + oy + r * math.cos(a)) * big))
+    cv2.circle(t, at(0, 0), round(2.2 * big), -0.5, -1)
+    for shade, width in ((-0.5, 2.8), (1.0, 1.4)):
+        for k in range(6):
+            cv2.line(t, at(2.2, k), at(4.2, k), shade, round(width * big))
+    return cv2.resize(t, (HALF * 2 + 1,) * 2, interpolation=cv2.INTER_AREA)
 
 
 HALF = 8
-_RINGS = [_star(2.2, 4.2), _star(2.5, 4.5)]
+_RINGS = [_star(x, y) for x in (0.0, 0.5) for y in (0.0, 0.5)]
 
 
 def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
@@ -134,7 +138,8 @@ def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
 def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
     """The white ring of six strokes on something that can be scanned: x, y, score."""
     grey = f.min(2).astype(np.float32)
-    res = np.maximum(*(cv2.matchTemplate(grey, t, cv2.TM_CCOEFF_NORMED) for t in _RINGS))
+    res = np.max([cv2.matchTemplate(grey, t, cv2.TM_CCOEFF_NORMED) for t in _RINGS], axis=0)
+    res[cv2.erode(grey, np.ones((4, 4)))[HALF:-HALF, HALF:-HALF] >= BLACK] = -1
     w, h = SIZE
     for part in ((0, 0, w, 64), (0, 405, 250, h), (870, 490, w, h), (780, 130, w, 180),  # compass, minimap, texts
                  (MID[0] - 28, MID[1] - 16, MID[0] + 28, MID[1] + 16)):  # the frame itself
@@ -144,26 +149,11 @@ def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
         if score < RING:
             return None
         part = (slice(y, y + 2 * HALF + 1), slice(x, x + 2 * HALF + 1))
-        colour = f[part][_RINGS[0] > 0.6].mean(0)
-        black = grey[part][HALF - 1:HALF + 2, HALF - 1:HALF + 2].min() < BLACK
-        if black and _six_dots(grey[part]) and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
+        colour = f[part][_RINGS[0] > 0.5].mean(0)
+        if colour[1] - colour[2] < 35:  # the destination's green pin is no marker
             return x + HALF, y + HALF, float(score)
         res[max(0, y - 6):y + 7, max(0, x - 6):x + 7] = -1
     return None
-
-
-def _six_dots(p: np.ndarray) -> bool:
-    """Every one of the six dots is brighter than the middle and than what is around: leaves and glitter are not."""
-    for radius in (3.4, 3.9):
-        for ox in (-0.5, 0.0, 0.5):
-            for oy in (-0.5, 0.0, 0.5):
-                xy = [(HALF + ox + r * math.sin(k * step), HALF + oy + r * math.cos(k * step))
-                      for r, n, step in ((radius, 6, math.pi / 3), (radius + 3.6, 12, math.pi / 6)) for k in range(n)]
-                v = cv2.remap(p, np.array([xy], np.float32), None, cv2.INTER_LINEAR)[0]
-                dots, outside = v[:6], float(v[6:].mean())
-                if dots.min() - max(float(p[HALF, HALF]), outside) > 30 and dots.mean() - outside > 45:
-                    return True
-    return False
 
 
 def name_shown(f: np.ndarray) -> bool:
@@ -241,7 +231,7 @@ class Scan:
             self._step, self._next = self._wait_camera, now + APP_S
             return Pad(press="A")
         if self._n > STEPS + 1:
-            return self._end(now, False, "the WAiNK app was not found on the phone")
+            return self._end(now, False, "the WAiNK app was not found on the phone (it cannot be used on a vehicle: get off first)")
         self._n += 1
         self._next = now + STEP_S
         return Pad(press="DPAD_DOWN")
