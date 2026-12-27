@@ -26,9 +26,8 @@ PHONE = (575, 325, 690, 410)  # where the app's icon is on the phone's screen
 
 READY = 0.75  # brightness of the plate compared with "BACK": 0.42 to 0.5 while it is grey, 1.0 when it can be used
 RIM = 30  # how much brighter the ring round the chosen app is than the phone behind it
-RING = 0.57  # how much like the marker the best spot has to be: markers 0.63 to 0.81, anything else up to 0.5
-RING_LOW = 0.35  # enough when all six strokes stand out: 0.40 on a floodlit tower, half white and half black
-STROKES = 0.3  # how far, compared with the brightest stroke: 0.35 to 0.82 on markers, up to 0.21 on anything else
+RING = 0.66  # how much like the marker the best spot has to be: markers 0.70 to 0.89, anything else up to 0.62
+CONTRAST = 50  # between its strokes and its middle: 84 and more on markers; an even wall can look like anything
 BLACK = 20  # its middle is black: 0 to 4 on markers, 35 and more on leaves and glitter
 
 LONG_S, LONG_WAIT_S = 1.2, 2.4  # a long press of D-pad up opens the camera directly
@@ -139,6 +138,8 @@ def _star(ox: float, oy: float) -> np.ndarray:
 
 HALF = 8
 _RINGS = [_star(x, y) for x in (0.0, 0.5) for y in (0.0, 0.5)]
+# Only the marker itself is compared, not what is round it: a floodlit tower beside it had spoiled the comparison.
+_DISC = (np.hypot(*np.mgrid[-HALF:HALF + 1, -HALF:HALF + 1]) <= 4.6).astype(np.float32)
 
 
 def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
@@ -146,31 +147,11 @@ def _hidden(res: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
     res[max(0, y0 - HALF):max(0, y1 - HALF), max(0, x0 - HALF):max(0, x1 - HALF)] = -1
 
 
-def _strokes(grey: np.ndarray, x: int, y: int) -> float:
-    """How far the weakest of the six strokes stands out from the gaps beside it. This also works where the picture
-    behind the marker is half bright and half dark, which spoils the comparison with the drawn marker."""
-    part = grey[y - HALF:y + HALF + 1, x - HALF:x + HALF + 1]
-    best = -1.0
-    for ox in (-0.5, 0.0, 0.5):
-        for oy in (-0.5, 0.0, 0.5):
-            on, gap = (cv2.remap(part, mx + ox, my + oy, cv2.INTER_LINEAR) for mx, my in _SPOTS)
-            on, gap = on.max(0), gap.min(0)
-            best = max(best, float((on - np.maximum(gap, np.roll(gap, 1))).min() / (on.max() + 1)))
-    return best
-
-
-def _spots(radii: tuple[float, ...], turn: float) -> tuple[np.ndarray, np.ndarray]:
-    a, r = np.meshgrid((np.arange(6) + turn) * math.pi / 3, radii)
-    return (HALF + r * np.sin(a)).astype(np.float32), (HALF + r * np.cos(a)).astype(np.float32)
-
-
-_SPOTS = _spots((2.8, 3.4, 4.0), 0.0), _spots((2.8, 3.4), 0.5)  # on the strokes and between them
-
-
 def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
     """The white ring of six strokes on something that can be scanned: x, y, score."""
     grey = f.min(2).astype(np.float32)
-    res = np.max([cv2.matchTemplate(grey, t, cv2.TM_CCOEFF_NORMED) for t in _RINGS], axis=0)
+    res = np.max([np.nan_to_num(cv2.matchTemplate(grey, t, cv2.TM_CCOEFF_NORMED, mask=_DISC),
+                                nan=-1, posinf=-1, neginf=-1) for t in _RINGS], axis=0)
     res[cv2.erode(grey, np.ones((4, 4)))[HALF:-HALF, HALF:-HALF] >= BLACK] = -1
     w, h = SIZE
     for part in ((0, 0, w, 64), (0, 405, 250, h), (870, 490, w, h), (780, 130, w, 180),  # compass, minimap, texts
@@ -178,12 +159,13 @@ def find_ring(f: np.ndarray) -> tuple[int, int, float] | None:
         _hidden(res, *part)
     for _ in range(12):
         _, score, _, (x, y) = cv2.minMaxLoc(res)
-        if score < RING_LOW:
+        if score < RING:
             return None
         part = (slice(y, y + 2 * HALF + 1), slice(x, x + 2 * HALF + 1))
         colour = f[part][_RINGS[0] > 0.5].mean(0)
-        sure = score >= RING or _strokes(grey, x + HALF, y + HALF) >= STROKES
-        if sure and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
+        spot = grey[part]
+        clear = spot[_DISC > 0].max() - spot[HALF - 1:HALF + 2, HALF - 1:HALF + 2].min() >= CONTRAST
+        if clear and colour[1] - colour[2] < 35:  # the destination's green pin is no marker
             return x + HALF, y + HALF, float(score)
         res[max(0, y - 6):y + 7, max(0, x - 6):x + 7] = -1
     return None
