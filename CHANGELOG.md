@@ -9,6 +9,12 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
   - Number pads: the AI names the code and the highlighted key, Leonida types it. The same code is typed twice at most.
   - Diving: Leonida watches the air between two AI calls and swims up by itself when it runs low (GTA VI; in other games it warns the AI). In GTA VI it reads the oxygen meter from the picture twice a second. Tried on a PS5: it started up at 35% air and was at the surface 3 seconds later.
   - Animals: it keeps an animal in the middle of the view and studies it (GTA VI), and remembers which ones the game showed as studied. A weapon is only used against an animal that attacks, never against people.
+- **WAiNK scans: Leonida feels its way closer** (GTA VI). Near a place you have not scanned yet, the game makes the controller vibrate about every 4 seconds, stronger the closer you are and the better you look towards it. If a scan finds nothing, Leonida now stands still, listens on all four sides, walks towards the strongest and scans again. Bumps, footsteps and passing trains are left out. It needs a VIIPER controller, and vibration switched on in the Remote Play app (in Asobi it was off). Tried on a PS5: from about 30 m, facing the wrong way, it walked right up to a monument in 56 seconds and then scanned it. The AI in the app has not used it yet.
+
+## 0.7.0-beta.1 - 2026-12-27 (test build)
+
+A test build: only offered to people who tick **Include test builds (pre-releases)** in About.
+
 - **GTA VI: the AI knows how to get around without trouble.** It checks that the nearest vehicle is its own before getting in, gets back on the bike after a fall, and can call a RydeMe cab from the phone to the location set on the map (tried on a PS5: the AI booked the cab, found it, got in, waited and got out at the destination by itself, with 31 AI calls for $0.25). Destinations go on a road, not on grass or water.
 - **GTA VI: the AI knows its way around the house.** Eating from the fridge (one thing, because overeating makes the character gain weight), sleeping until morning on the character's own side of the bed, getting dressed again, gym exercises, and calling a car from the Sky Garage panel, which puts you straight in the driver's seat. Tried by hand on a PS5; not yet tried by the AI.
 - **The AI can talk to people and order food** (new `talk` action: holds L2, then presses the button). GTA VI: it knows how to buy a meal at a restaurant. The steps were tried by hand on a PS5, the new action not yet.
@@ -18,7 +24,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - The AI can walk in any direction on foot (to a cab or a door), not only towards the map pin, and turns the camera faster. Slow steps and small camera turns are now strong enough for the game to react.
 - PlayStation controllers: the AI is told that the cross symbol is button A, not button X.
 - New: [a list of every GTA VI setting](docs/gta-vi-settings.md) on the PS5, what each one does, and which ones matter for Leonida.
-- **WAiNK scans** (GTA VI). Leonida can scan landmarks, curiosities and sculptures with the phone by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. Tried on a PS5: three new places, 8 to 21 seconds each. The AI in the app has not started a scan yet.
+- **WAiNK scans** (GTA VI). Leonida can scan landmarks, curiosities and sculptures with the phone by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. It also finds the marker when it lies half on something bright, half on something dark, and stops after one look round when nothing near enough can be scanned. Tried on a PS5 in two saves: 14 scans, 7 to 26 seconds each. Some needed a second try from closer or from another side, because the game only shows the marker with a clear view of it. The AI in the app has not started a scan yet.
 - **Faster autodrive** (GTA VI). Once the game drives, Leonida presses R2 once for its highest speed (3 of 3).
 
 ## 0.6.2-beta.9 - 2026-12-27 (test build)

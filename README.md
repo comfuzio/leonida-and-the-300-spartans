@@ -70,6 +70,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `homing.py` | Walks closer to a place to scan by the controller's vibration |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
@@ -251,7 +252,7 @@ On a PS5 this control completed the challenge on a Nagasaki SFB 1000, on the Gel
 
 ### WAiNK scans
 
-For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. On a PS5 it scanned three new places in 8 to 21 seconds each.
+For GTA VI's landmarks, curiosities and sculptures, Leonida uses the phone's WAiNK app by itself, without AI calls: it opens the scan camera, looks round for the small white marker, brings it into the frame, holds R1 and checks that the game shows the place's name. On a PS5, in two saves, it did 14 scans in 7 to 26 seconds each.
 
 The game keeps a list of what you have found: map > PROGRESS > COLLECTIONS > WAiNK LOCATIONS.
 
@@ -259,6 +260,8 @@ The game keeps a list of what you have found: map > PROGRESS > COLLECTIONS > WAi
 2. Start Leonida with an objective such as `Scan the landmark here with WAiNK`.
 
 If no marker is in sight all round, Leonida says so: go closer, or to another side. Vehicles carry the same marker, so do not park right in front of the place. Tried on a PS5.
+
+**By vibration.** The controller vibrates about every 4 seconds near a place that you have not scanned yet, stronger the closer you are and the better you look towards it. With a VIIPER controller Leonida can feel that: when a scan finds nothing, it listens on all four sides, walks towards the strongest (up to 8 legs of about 8 m) and scans again, twice at most. It starts to feel a place from about 30 m. Tried on a PS5: from about 30 m, facing the wrong way, it walked right up to a monument in 56 seconds and then scanned it. While it walks it does not look out for traffic, so start it where no road lies between you and the place. The Remote Play app has to pass the vibration on: in Asobi, switch on *Haptics* in the settings of the console.
 
 ### The last metres on foot
 

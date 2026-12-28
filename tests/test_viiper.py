@@ -51,6 +51,7 @@ class FakeViiper:
         self.requests: list[str] = []
         self.packets: list[bytes] = []
         self.streams: list[str] = []
+        self.conns: list[socket.socket] = []
         self.buses = 0
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -89,6 +90,7 @@ class FakeViiper:
         elif path.count("/") == 2 and path.split("/")[2].isdigit():  # device stream bus/{b}/{d}
             self.streams.append(path)
             conn.sendall(b"\x00\x00")  # some feedback, which the client must drain
+            self.conns.append(conn)
             buf = rest
             while True:
                 try:
@@ -178,3 +180,37 @@ def test_controller_without_viiper_explains(monkeypatch):
     assert "winget install Alia5.VIIPER" in viiper_pad.INSTALL_HINT  # winget package since VIIPER 0.10
     assert viiper_pad.INSTALL_CMD_ALT in viiper_pad.INSTALL_HINT  # official installer stays as a fallback
     c.close()
+
+
+def test_rumble_is_read(fake):
+    pad = viiper_pad.ViiperPad("xbox")
+    assert _wait(lambda: fake.conns)
+    start = time.monotonic()
+    fake.conns[0].sendall(b"\x33\xff\x10")  # one packet and the start of the next
+    assert _wait(lambda: pad.rumble.since(start))
+    fake.conns[0].sendall(b"\x00")
+    assert _wait(lambda: len(pad.rumble.since(start)) == 2)
+    assert [round(s, 2) for _, s in pad.rumble.since(start)] == [1.0, 0.06]
+    pad.close()
+
+
+def test_rumble_packets():
+    d = viiper_pad.decode_rumble
+    assert d("ds4", bytes([1, 51, 0, 0, 0, 0, 0, 0])) == pytest.approx(0.2)
+    assert d("ds4", bytes([2, 51, 0, 9, 9, 9, 0, 0])) is None  # only the light changed
+    sense = lambda *head: bytes(head) + bytes(26)  # noqa: E731
+    assert d("dualsense", sense(0x03, 0, 0x04, 0, 51)) == pytest.approx(0.2)
+    assert d("dualsense", sense(0x01, 0, 0, 0, 51)) == pytest.approx(0.4)  # half scale
+    assert d("dualsense", sense(0x0C, 0, 0x04, 90, 90)) == 0.0
+
+
+def test_rumble_mean():
+    r = viiper_pad.Rumble(keep_s=10)
+    assert r.mean(0.0, 5.0) == 0.0
+    r.add(1.0, 1.0)
+    r.add(1.0, 1.5)
+    r.add(0.0, 2.0)
+    assert r.mean(0.0, 4.0) == pytest.approx(0.25) and r.mean(1.0, 2.0) == pytest.approx(1.0)
+    assert r.mean(3.0, 3.0) == 0.0
+    r.add(0.5, 100.0)
+    assert r.since(0.0) == [(2.0, 0.0), (100.0, 0.5)] and r.mean(99.0, 101.0) == pytest.approx(0.25)

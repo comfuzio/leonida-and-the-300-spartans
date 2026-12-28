@@ -12,7 +12,7 @@ import agent as agent_mod
 import scan
 from claude_brain import system_rules
 from profiles import GAME_PROFILES
-from scan import MID, Scan, app_chosen, camera_open, find_ring, name_shown, ready
+from scan import MID, Scan, app_chosen, camera_open, back_shown, find_ring, name_shown, ready
 from test_agent_targets import decision, feed, make_agent
 
 PINK, BLUE = (230, 160, 230), (225, 190, 90)
@@ -33,9 +33,9 @@ def ring(f, x, y, colour=(200, 200, 200)):
     f[y0:y1, x0:x1] = f[y0:y1, x0:x1] * (1 - part) + np.array(colour) * part
 
 
-def camera(marker=None, white=False, message=False, back=45, colour=(200, 200, 200)):
+def camera(marker=None, white=False, message=False, back=45, colour=(200, 200, 200), near=True):
     f = np.full((576, 1024, 3), back, np.uint8)
-    if not message:
+    if near and not message:
         f[518:532, 913:921], f[518:532, 921:930] = BLUE, PINK
         f[518:534, 935:978:3] = 190 if white else 100
         cv2.circle(f, (992, 525), 10, (15, 15, 15), -1)
@@ -63,9 +63,9 @@ class Game:
     """Phone, camera and a marker ``yaw``/``pitch`` pixels away from where the camera looks."""
 
     def __init__(self, yaw=900.0, pitch=-120.0, visible=True, counts=True, detected=False, app_row=4, rate=(760, 700),
-                 shortcut=True):
+                 shortcut=True, near=True):
         self.x, self.y, self.visible, self.counts, self.detected = yaw, pitch, visible, counts, detected
-        self.app_row, self.rate, self.shortcut = app_row, rate, shortcut
+        self.app_row, self.rate, self.shortcut, self.near = app_row, rate, shortcut, near
         self.state, self.row, self.shown, self.pressed = "world", 0, False, []
 
     def offset(self):
@@ -97,7 +97,7 @@ class Game:
         dx, dy = self.offset()
         x, y = MID[0] + dx, MID[1] + dy
         seen = self.visible and 12 < x < 1012 and 70 < y < 480
-        return camera((x, y) if seen else None, seen and abs(dx) < 30 and abs(dy) < 20, self.shown)
+        return camera((x, y) if seen else None, seen and abs(dx) < 30 and abs(dy) < 20, self.shown, near=self.near)
 
 
 def play(game, s=None, dt=0.04, seconds=140):
@@ -111,6 +111,14 @@ def play(game, s=None, dt=0.04, seconds=140):
 @pytest.mark.parametrize("back", (5, 45, 120))
 def test_the_marker_is_found(back):
     x, y, _ = find_ring(camera((300, 220), back=back))
+    assert abs(x - 300) <= 1 and abs(y - 220) <= 1
+
+
+def test_the_marker_on_a_floodlit_tower():
+    f = camera()
+    f[:, :297], f[205:209, 280:320] = 150, 120  # a bright wall on the left, a beam above
+    ring(f, 300, 220, (190, 190, 190))
+    x, y, _ = find_ring(f)
     assert abs(x - 300) <= 1 and abs(y - 220) <= 1
 
 
@@ -166,6 +174,20 @@ def test_a_cloud_behind_the_prompt():
 def test_the_camera_opens_directly_when_the_game_offers_it():
     g = Game(detected=True)
     assert play(g).ok and "A" not in g.pressed
+
+
+@pytest.mark.parametrize("shortcut", (True, False))
+def test_nothing_near_enough_ends_after_one_round(shortcut):
+    g, s, t = Game(visible=False, near=False, shortcut=shortcut), Scan(0.0), 0.0
+    while not s.done and t < 60:
+        g.step(s.update(g.picture(), t), 0.04)
+        t += 0.04
+    assert s.done and not s.ok and "go closer" in s.why and g.state == "world" and t < (13 if shortcut else 19)
+
+
+def test_back_alone_is_the_camera_too():
+    assert back_shown(camera(near=False)) and not camera_open(camera(near=False))
+    assert not back_shown(np.full((576, 1024, 3), 230, np.uint8)) and not back_shown(phone(0))
 
 
 def test_no_marker_anywhere():
@@ -229,7 +251,7 @@ def test_other_picture_sizes():
 def scanning_agent(tmp_path):
     a, logs, *_ = make_agent(tmp_path)
     a.cfg.scan = True
-    a.pad.axes, a.pad.taps = [], []
+    a.pad.axes, a.pad.taps, a.pad.rumble = [], [], None
     a.pad.set_axes = lambda **kw: a.pad.axes.append(kw)
     a.pad.tap = lambda b, d=0.12: a.pad.taps.append((b, d))
     return a, logs
