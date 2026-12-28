@@ -196,8 +196,9 @@ class Agent:
         self._surfacing: float | None = None  # since when Leonida swims up by itself
         self._climb_after = float("-inf")  # it does not start to swim up before this time
         self._climb_asked: float | None = None  # when the AI was asked for a way out, during this climb
-        self._guess_used = False  # already swam up in this dive because of a guess, without a meter
+        self._guess_used = False  # no meter in this dive, and the AI has taken over from the way up: its decision
         self._clues: list[str] = []  # read in the game since the start, for this target and the next ones
+        self._carry: list[str] = []  # clues of earlier sessions that go on to the next target
         self._studied: set[str] | None = None  # animals; None: not loaded yet
         self._no_scene = 0  # answers in a row without ``scene``
         self._codes: dict[str, int] = {}  # code -> times typed for the current objective
@@ -733,6 +734,10 @@ class Agent:
         if target is None:
             return False
         self.cfg.objective = target.objective
+        if self._keeps_facts:  # the note may be one target and the safe the next, perhaps in another session
+            for clue in pick_clues(self._carry + self._clues):
+                self.learned.add_fact(self.cfg.game, "clue", target.name, clue)
+        self._carry = []
         self.guide_excerpt = self._reference(target.guide or self.guide, target.objective)
         if target.guide is not None and self.recorder is not None:
             self.recorder.add_guide(target.guide.title, target.guide.url)
@@ -838,6 +843,8 @@ class Agent:
         self._end_episode(status == "collected")
         name = self.target.name if self.target is not None else self.cfg.objective
         self._write_down(name, status)
+        self._carry = pick_clues([t for _, t in self.learned.facts(self.cfg.game, "clue", name)], MAX_CLUES // 2) \
+            if self._keeps_facts else []
         if self._keeps_facts and status in ("collected", "already_collected"):
             self.learned.forget_facts(self.cfg.game, "clue", name)  # done; in another playthrough they may differ
         kind = self.target.kind if self.target is not None else "collectible"
@@ -1264,7 +1271,7 @@ class Agent:
         left = self.air.left(now)
         if self._surfacing is not None:
             out += "\n- swimming_up: True (Leonida does it by itself because the air runs low)"
-        if left is not None and self._guess_used and not self.air.measured:
+        if left is not None and not self.air.measured and (self._guess_used or self._surfacing is not None):
             out += "\n- air_left_estimate: unknown, no meter was seen in this dive - go up unless scuba gear is worn"
         elif left is not None:
             out += f"\n- air_left_estimate: {left:.0%}" + (" - LOW, go up now" if self.air.low(now) else "")
@@ -1275,7 +1282,8 @@ class Agent:
         if old:
             out += "\n- clues_from_earlier_sessions (may be from another playthrough): " + " | ".join(old)
         if self._half_typed is not None:
-            out += f"\n- code_interrupted: {self._half_typed} was not typed to the end - clear the display first"
+            out += f"\n- code_interrupted: {self._half_typed} was not typed to the end - if digits are still on " \
+                   "the display, clear them first"
         if self.studied and re.search(r"anim|stud|wildlife|species|zoo", self.cfg.objective, re.I):
             out += "\n- animals_already_studied: " + ", ".join(sorted(self.studied))
         return out
@@ -1338,8 +1346,12 @@ class Agent:
         if self._surfacing is None:
             return
         if self._climb_asked is not None and self._last_plan_t >= self._climb_asked:
+            if d.action == "wait":  # nothing is in the way: go on up, and ask again later
+                self._surfacing, self._climb_asked = now, None
+                return
             # The AI has seen that the way up is blocked or long: its turn, for as long as its action takes.
-            self._end_climb(now + (0.0 if d.action == "wait" else min(d.hold_seconds, SURFACE_S)))
+            self._guess_used = not self.air.measured  # perhaps scuba gear: from here on the AI decides
+            self._end_climb(now + min(d.hold_seconds, SURFACE_S))
         elif d.action != "complete":
             d.action = "wait"
 
@@ -1356,11 +1368,10 @@ class Agent:
         if self._surfacing is None:
             if not self.air.low(now) or now < self._climb_after:
                 return False
-            if not self.air.measured:
-                if self._guess_used:  # no meter at all, perhaps scuba gear: once is enough, the AI decides
-                    return False
-                self._guess_used = True
+            if self._guess_used and not self.air.measured:
+                return False
             if not self.cfg.surface_button:  # not known for this game: at least ask in time
+                self._guess_used = not self.air.measured  # once is enough without a meter
                 self._climb_after = now + SURFACE_S
                 self._foot_event = "air is running low - go up now, with the prompt the game shows"
                 return False
@@ -1375,7 +1386,7 @@ class Agent:
             if self._climb_asked is None and now - self._surfacing >= SURFACE_S:
                 self._climb_asked = now
                 self._foot_event = ("swimming up for air, but still under water - if something is above, find the way "
-                                    "out and up; else go on up")
+                                    "out and up; wait = Leonida goes on up")
             self._hold_only(self.cfg.surface_button)
             self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
             return True

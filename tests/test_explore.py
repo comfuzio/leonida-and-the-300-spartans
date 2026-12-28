@@ -115,6 +115,19 @@ def test_a_clue_from_one_target_helps_with_the_next(tmp_path):
     assert a.target.name == "Open the safe" and "0212" in a._world_telemetry(0)
 
 
+def test_clues_go_on_to_the_next_target_in_a_later_session(tmp_path):
+    names = "Read the note", "Find the key", "Open the safe"
+    a, *_ = make_agent(tmp_path, [Target(n, n) for n in names])
+    a.learned = LearnedSteps(":memory:")
+    feed(a, scene=scene(clue="Note: safe code 0212"))
+    for name in names[1:]:
+        feed(a, action="complete", target_status="collected_now")
+        a._clues = []  # a new session
+        assert a.target.name == name and "another playthrough): Note: safe code 0212" in a._world_telemetry(0)
+    feed(a, action="complete", target_status="collected_now")
+    assert not a.learned.facts(a.cfg.game, "clue")  # all done: nothing is kept
+
+
 def test_old_clues_are_told_apart_and_go_when_the_goal_is_done(agent):
     feed(agent, scene=scene(clue="Note: 0212"))
     assert "clues_read_in_the_game: Note: 0212" in agent._world_telemetry(0)
@@ -169,6 +182,7 @@ def test_an_interrupted_code_does_not_count_as_typed(agent, stop):
             agent._press([("B", 0.1)], "leave")
             agent._cancel_macro()
         assert "code_interrupted: 0212" in agent._world_telemetry(0) and not agent._codes
+        assert "if digits are still on the display" in agent._world_telemetry(0)  # it may be clear by now
 
 
 def test_studied_animals_are_remembered_and_not_studied_again(agent):
@@ -455,6 +469,29 @@ def test_after_the_ais_try_it_goes_up_again(agent, clock):
         step(agent, clock)
         held.append("A" in agent.pad.state.buttons)
     assert not any(held[:29]) and all(held[32:])
+
+
+def test_without_a_meter_waiting_means_go_on_up(agent, clock):
+    answer(agent, clock, action="swim", button="RB", hold_seconds=6, scene=scene(underwater=True))
+    while agent._climb_asked is None:
+        step(agent, clock)
+    assert "swimming_up" in agent._world_telemetry(clock.t) and "LOW" not in agent._world_telemetry(clock.t)
+    for _ in range(3):
+        clock.t += 0.1
+        answer(agent, clock, action="wait", hold_seconds=3, scene=scene(underwater=True))
+        for _ in range(100):
+            step(agent, clock)
+            assert agent.pad.state.buttons == {"A"}
+        assert agent._climb_asked is not None  # the AI looks again
+
+
+def test_without_a_meter_and_without_the_ai_it_tries_again(agent, clock):
+    answer(agent, clock, action="swim", button="RB", hold_seconds=6, scene=scene(underwater=True))
+    held = 0
+    for _ in range(1200):
+        step(agent, clock)
+        held += "A" in agent.pad.state.buttons
+    assert held > 600 and agent.air.underwater
 
 
 def test_the_button_is_let_go_when_the_ai_never_answers(agent, clock):

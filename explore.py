@@ -33,7 +33,7 @@ do not copy one again that is listed there. clues_from_earlier_sessions may come
 differ: read them again in the game if you can. Close a note with the prompt it shows.
 - Locks and safes: only when the objective needs it opened. Use enter_code with the digits in scene.code and the key that is \
 highlighted now in scene.key; it moves over a number pad (1 2 3 on top, 0 at the bottom) and presses each digit. Check \
-the display, then confirm with interact. If telemetry says code_interrupted, clear the display first. A code read in this session is better than one from a guide, because some differ \
+the display, then confirm with interact. If telemetry says code_interrupted, clear the digits that are still on the display first. A code read in this session is better than one from a guide, because some differ \
 between games. Never guess codes. If the lock works in another way (dial, drill, hacking), follow its prompts with interact, or \
 walk with stick_x to push the left stick.
 - swim: in the water, pushes stick_x/stick_y (0, 1 = ahead) while `button` is held down, for hold_seconds. Set \
