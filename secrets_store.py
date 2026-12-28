@@ -41,8 +41,9 @@ def save_key(key: str, provider: str = "claude") -> None:
 def delete_key(provider: str = "claude") -> None:
     try:
         keyring.delete_password(SERVICE, _account(provider))
-    except PasswordDeleteError:
-        pass
+    except PasswordDeleteError:  # usually: there was none
+        if load_key(provider):
+            raise  # it is still there, and the user must know
 
 
 def looks_like_key(key: str, provider: str = "claude") -> bool:

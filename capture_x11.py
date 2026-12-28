@@ -231,4 +231,4 @@ class GlobalHotkey:
             try:
                 self._listener.stop()
             except Exception:
-                pass
+                pass  # it has stopped already, e.g. with the X session

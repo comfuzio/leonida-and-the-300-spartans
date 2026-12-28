@@ -8,14 +8,18 @@ reports use it for overall completion.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import shutil
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from paths import DATA_DIR  # noqa: E402 - per-OS data folder
+
+log = logging.getLogger(__name__)
 PROGRESS_FILE = DATA_DIR / "progress.json"
 
 DONE_STATUSES = {"collected", "already_collected", "unlocked"}
@@ -51,19 +55,42 @@ class ProgressStore:
         self.path = path
         self.game = game
         self._lock = threading.Lock()
+        self._save_failed = False
         self.records: dict[str, Record] = {}
         self.load()
 
     def load(self) -> None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            records = dict(data.get("records", {}))
+        except FileNotFoundError:
+            return  # the first start
+        except OSError as exc:
+            log.warning("Could not read your progress (%s): %s", self.path, exc)
+            self._keep_copy()
             return
-        for key, rec in data.get("records", {}).items():
-            try:
-                self.records[key] = Record(**rec)
-            except TypeError:
-                continue
+        except (ValueError, TypeError, AttributeError) as exc:
+            log.warning("Your progress file is damaged (%s): %s", self.path, exc)
+            self._keep_copy()
+            return
+        known, lost = {f.name for f in fields(Record)}, []
+        for key, rec in records.items():
+            try:  # a newer version may have written more fields
+                self.records[key] = Record(**{k: v for k, v in rec.items() if k in known})
+            except (TypeError, AttributeError):
+                lost.append(key)
+        if lost:
+            log.warning("%d entries of your progress could not be read: %s", len(lost), ", ".join(lost[:5]))
+            self._keep_copy()
+
+    def _keep_copy(self) -> None:
+        """The next save writes the file anew, so what could not be read is put aside first."""
+        copy = self.path.with_suffix(".damaged.json")
+        try:
+            shutil.copyfile(self.path, copy)
+            log.warning("A copy is kept as %s", copy)
+        except OSError as exc:
+            log.warning("No copy of it could be kept: %s", exc)
 
     def save(self) -> None:
         with self._lock:
@@ -74,8 +101,11 @@ class ProgressStore:
                 tmp = self.path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(self.path)
-            except OSError:
-                pass
+                self._save_failed = False
+            except OSError as exc:  # the next save tries again
+                if not self._save_failed:
+                    log.warning("Your progress could not be saved (%s): %s", self.path, exc)
+                self._save_failed = True
 
     def _find(self, name: str, uid: str = "") -> str | None:
         """Key of the record for an item. ``uid`` (guide address + '#' + target id) is the item's own

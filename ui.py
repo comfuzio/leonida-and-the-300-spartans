@@ -132,7 +132,7 @@ def style_title_bar(widget: QWidget) -> None:
         dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(colorref), ctypes.sizeof(colorref))  # caption
         dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(colorref), ctypes.sizeof(colorref))  # border
     except Exception:
-        pass
+        pass  # only the colour of the title bar; Linux and older Windows have no such setting
 
 
 # ------------------------------------------------------------------ widgets

@@ -17,14 +17,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from paths import DATA_DIR
+
+log = logging.getLogger(__name__)
 
 FOOTAGE_DIR = DATA_DIR / "footage"
 
@@ -145,11 +149,19 @@ class Recording:
                 rec.samples.append(Sample(**{k: v for k, v in d.items() if k in names}))
         lp = folder / "labels.json"
         if lp.exists():
+            bad = None
             try:
-                for k, v in json.loads(lp.read_text(encoding="utf-8")).items():
+                saved = dict(json.loads(lp.read_text(encoding="utf-8")))
+            except (ValueError, TypeError) as exc:
+                saved, bad = {}, exc
+            for k, v in saved.items():
+                try:
                     rec.labels[int(k)] = Label(**v)
-            except (ValueError, TypeError):
-                pass
+                except (ValueError, TypeError) as exc:
+                    bad = exc
+            if bad is not None:  # the next label writes the file anew: keep what is in it
+                log.warning("Some labels of %s could not be read (%s); a copy is kept", folder.name, bad)
+                shutil.copyfile(lp, folder / "labels.damaged.json")
         return rec
 
     @property

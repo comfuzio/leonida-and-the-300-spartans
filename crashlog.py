@@ -68,7 +68,7 @@ def dump_threads(reason: str) -> None:
         _file.write(f"\n--- {time.strftime('%H:%M:%S')} {reason} - what every thread was doing ---\n")
         faulthandler.dump_traceback(file=_file, all_threads=True)
         _file.flush()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - the disk may be full; there is no other place to say it
         pass
 
 
@@ -112,5 +112,5 @@ class FreezeWatchdog:
             elif state == "recovered" and _file is not None:
                 try:
                     _file.write(f"--- {time.strftime('%H:%M:%S')} window responding again ---\n")
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 - as above: only the note about the freeze is missing
                     pass
