@@ -23,7 +23,7 @@ from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
-from looming import EVERY_S, Looming
+from looming import EVERY_S, Looming, Turning
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
@@ -36,7 +36,7 @@ from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, H
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
 from defence import MASH_S, Danger
-from traffic import ASK_S, LOOK_S, LOOK_STANDING_S, Detector, Traffic
+from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, RouteAhead, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
@@ -257,6 +257,8 @@ class Agent:
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
         self._looming = Looming()
+        self._turning = Turning(FOCAL)
+        self._heading: float | None = None  # where the camera looked in the picture of the road
         self._dodging = False
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
@@ -1280,7 +1282,7 @@ class Agent:
             done, self._looking = self._looking, None
             self._road_t = self._look_frame_t
             try:
-                self.traffic.see(done.result(), self.pad.state.lx, self._look_t)
+                self.traffic.see(done.result(), self.pad.state.lx, self._look_t, self._heading)
                 if self._growing is not None and self._growing.done():
                     growth, self._growing = self._growing.result(), None
                     # In a bend the house or tree straight ahead grows as well, but the way leads past it.
@@ -1297,7 +1299,7 @@ class Agent:
             self._look_t, self._look_frame_t = now, self._frame_t
             picture, own = frame.copy(), self.traffic.own
             self._looking = self._look_pool.submit(self._look_ahead, picture,
-                                                   reading.roi_px if self.gps.shown else None)
+                                                   reading.roi_px if self.gps.shown else None, self._frame_t or now)
             if self._wake is not None:
                 self._looking.add_done_callback(lambda _f, wake=self._wake: wake())
             if self._growing is None and now - self._grow_t >= EVERY_S and own is not None:
@@ -1335,7 +1337,8 @@ class Agent:
         at, speed = self._moving
         return speed * delay if now - at < 1.0 else 0.0  # unknown in a sharp turn: the last one holds for a moment
 
-    def _look_ahead(self, frame: np.ndarray, hide) -> list:
+    def _look_ahead(self, frame: np.ndarray, hide, at: float = 0.0) -> list:
+        self._heading = self._turning.see(frame, at)
         if self._eyes is None:
             self._eyes = Detector()
         return self._eyes(frame, hide)

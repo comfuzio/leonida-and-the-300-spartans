@@ -90,7 +90,10 @@ class Other:
             self.beside -= 1.4 * dt
             self.gone = self.beside < -9
             return
-        if self.plan == "parked":
+        if self.plan in ("parked", "waits"):
+            return
+        if self.plan == "pavement":
+            self.s += 1.4 * dt
             return
         if self.plan == "oncoming":
             self.s -= wish * dt
@@ -127,6 +130,8 @@ def others(rng: np.random.Generator, goal: float) -> list[tuple[float, str]]:
 def appear(plan: str, s: float, speed: float, rng: np.random.Generator) -> Other:
     if plan == "person":  # steps off the kerb while the car is this far away
         return Other(plan, s + rng.uniform(24, 45), 5.0, 1.4, rng, "person")
+    if plan in ("waits", "pavement"):  # stands at the kerb, or walks along the road: nothing to brake for
+        return Other(plan, s + rng.uniform(40, 60), rng.uniform(2.6, 4.5) * rng.choice((-1, 1)), 1.4, rng, "person")
     if plan == "parked":
         return Other(plan, s + 60, rng.uniform(3.0, 3.6), 0.0, rng)
     if plan == "oncoming":
