@@ -9,7 +9,7 @@ listens while the character stands still, and leaves out what lasts longer than 
 
 from __future__ import annotations
 
-from scan import FAR, HIDDEN, SETTLE_S, Pad, Scan
+from scan import FAR, HIDDEN, REFUSED, SETTLE_S, VEHICLES, Pad, Scan
 
 LISTEN_S = 5.2  # the pulses come every 3 to 4.5 s
 STILL_S = 0.8  # the last step and the phone being put away have ended
@@ -21,6 +21,7 @@ WALK_S = 6.0  # one leg, about 8 m
 LEGS = 8
 GAIN = 1.08  # a leg in the right direction makes it at least so much stronger
 HUNTS = 2  # so often it goes closer and scans again
+CLOSER = (FAR, HIDDEN, REFUSED, VEHICLES)  # vehicles near by can take the scan, so the place may still be there
 
 
 class Homing:
@@ -150,7 +151,7 @@ class Hunt:
         self._scan.log.clear()
         if self._scan.done:
             self.ok, self.why = self._scan.ok, self._scan.why
-            if not self.ok and self.why in (FAR, HIDDEN) and self._rumble is not None and self._hunts < HUNTS:
+            if not self.ok and self.why in CLOSER and self._rumble is not None and self._hunts < HUNTS:
                 self._hunts += 1
                 self._homing = Homing(self._rumble, now)
                 self.log.append("Scan: nothing yet. Feeling for the controller's vibration, which gets stronger "

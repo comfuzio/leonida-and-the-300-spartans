@@ -49,6 +49,7 @@ FAR = ("nothing that can be scanned is near enough, or it was scanned before (th
 HIDDEN = "no marker in sight all round: too far away, something is in the way, or it was scanned before"
 REFUSED = ("the game did not take the scan of what it offered (vehicles can be pointed at too); "
            "the place may have been scanned before")
+VEHICLES = "nothing with a marker could be scanned: vehicles carry one too, or the place is too far away or hidden"
 
 
 @dataclass
@@ -287,8 +288,7 @@ class Scan:
                 if self._refused:
                     return self._end(now, False, REFUSED)
                 if self._skipped:
-                    return self._end(now, False, "nothing with a marker could be scanned: vehicles carry one too, or the "
-                                                 "place is too far away or hidden")
+                    return self._end(now, False, VEHICLES)
                 return self._end(now, False, HIDDEN)
             return self._turn(now, TURN_S, TILTS[self._round])
         return self._turn(now, TURN_S, 0.0)
