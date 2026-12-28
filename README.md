@@ -1,19 +1,33 @@
-# Leonida and the 300 Spartans
+# Leonida and the 300 Spartans: an open-source AI autopilot for GTA VI
 
-**An AI autopilot for open-world driving games, built for GTA VI's state of Leonida.** It watches the screen, plays with a virtual controller, and uses Claude as its brain.
+**It drives, reads the GPS and plans its next move in GTA VI (GTA 6) and other open-world games, on PS5 or PC.** Leonida watches the screen, holds a virtual controller, and lets an AI model decide what to do next: Claude, GPT, Gemini or a local model. Free, MIT-licensed, written in Python.
 
-> **This is not a PC port of GTA VI.** Leonida contains no game files or game code and cannot run the game. You need your own legal copy, running on your own console or PC; Leonida only looks at the picture and presses controller buttons. It has nothing to do with other projects that have "Leonida" in their name.
-
-> ⚠️ **Early development.** It drives, reads the GPS and plans with Claude, but expect rough edges and calibration work. Pull requests are very welcome. See [Contributing](#contributing).
+> ⚠️ **Early development.** Expect rough edges and calibration work; [where it stands](#where-it-stands-december-2026) says what works and what does not yet.
 
 [![Build packages](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml/badge.svg)](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/comfuzio/leonida-and-the-300-spartans?include_prereleases&label=latest%20build)](https://github.com/comfuzio/leonida-and-the-300-spartans/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Pull requests welcome](https://img.shields.io/badge/pull%20requests-welcome-brightgreen)](CONTRIBUTING.md)
+
+![Leonida on real GTA VI footage from a PS5: the minimap route and the compass waypoint are tracked on the video](docs/screenshots/main.png)
+
+**[Download](#download-windows)** · **[First steps](#first-steps-windows-and-a-ps5)** · **[How it works](docs/architecture.md)** · **[Help build it](#help-build-it)** · **[Changelog](CHANGELOG.md)**
+
+> **This is not a PC port of GTA VI.** Leonida contains no game files or game code and cannot run the game. You need your own legal copy, running on your own console or PC; Leonida only looks at the picture and presses controller buttons. It has nothing to do with other projects that have "Leonida" in their name.
+
+## How it plays
+
+- **It sees what you see.** The picture comes from a capture card, a Remote Play window or the PC game's window. OpenCV follows the GPS line on the minimap and steers, on your own computer.
+- **It presses what you could press.** A virtual DualSense, DualShock 4 or Xbox 360 controller, and nothing else. No mods, no memory reading, no injection.
+- **It plans with the AI you choose.** Bring your own API key, or run a local model with Ollama or LM Studio. The log shows what each call costs.
+- **You stay in charge.** Dry run is on at every start, and F12 lets go of all controls at once.
 
 ## Where it stands (December 2026)
 
 | | Status |
 |---|---|
 | Following the GPS route on a motorbike | **Works.** 800 m through traffic on a PS5, with a right turn, without crashing |
+| Riding a motorbike on its back wheel | **Works.** 400 m wheelie on a PS5, done in two saved games |
 | Reading the minimap, always visible or dynamic | **Works** on recorded footage; driven so far only with the always-visible one |
 | Virtual controllers | **Work.** DualSense on a PS5 through Asobi; DualShock 4 and Xbox 360 checked on Windows |
 | Guides and target queue, with E-Arena guides | **Works** without an AI call for E-Arena guides |
@@ -22,9 +36,21 @@
 
 **Next:** trying the new slowing down before sharp turns on the road, walking to the cab icon without asking the AI at every step, and driving a car.
 
-## Screenshots
+## Help build it
 
-![Leonida on real GTA VI footage: the minimap route and the compass waypoint pin are tracked on the video](docs/screenshots/main.png)
+Leonida is young and made by very few people, so one contributor makes a real difference. You don't need GTA VI, a console or an API key to start: the tests run without any of them.
+
+| If you... | You could |
+|---|---|
+| have a PS5 and a few minutes | try the [latest build](https://github.com/comfuzio/leonida-and-the-300-spartans/releases) and [tell us what broke](https://github.com/comfuzio/leonida-and-the-300-spartans/issues/new/choose) |
+| know Python or OpenCV | improve driving, walking or reading the screen: see [how it works](docs/architecture.md) |
+| play another open-world game | add or test a profile for it |
+| use Linux | test the controller and window capture on your distribution |
+| have opinions | join [which emergency reflexes should it have?](https://github.com/comfuzio/leonida-and-the-300-spartans/issues/82) |
+
+Setup takes a few commands: [CONTRIBUTING.md](CONTRIBUTING.md). If you like the idea, a star helps other people find it.
+
+## Screenshots
 
 | AI providers and models | Behaviour | Footage lab | About |
 |---|---|---|---|
@@ -34,69 +60,7 @@
 
 The video in these screenshots is real PS5 footage of GTA VI, captured from the Asobi (Remote Play) window while Leonida's own steering was riding the bike with a virtual DualSense through VIIPER. The minimap box, route arrow and compass pin are Leonida's own detection on that frame; the queue and session numbers are example values. Regenerate them with `.venv\Scripts\python docs\make_screenshots.py --frames <folder of captured .png frames>` (without `--frames` a generated demo frame is used). Only the screenshots are in the repo, not raw game captures.
 
-The desktop app runs on Windows and Linux (see [Linux](#linux)) and has two parts:
-
-- A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
-- Claude vision, as a slow planner, picks the next high-level action every few seconds. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
-
-It reads nothing from the game itself: no game files, memory reading, injection or mods. It only sees what you see and presses what you could press. The same app works on a console through a capture card and PS Remote Play, and on a legit PC release through the game window.
-
-**Bring your own Claude API key.** The app runs on your own Anthropic account, and the log shows what each call costs. Nobody else pays for your tokens, and nobody sees your key.
-
-```
-capture card ─(MSMF, direct)─┐
-viewer / game window ─(WGC)──┴► frame (≤1024 px)
-                                   │
-              ┌──── 24 fps, local ─┴───────────────────────────────┐
-              │ vision_gps: minimap route + compass pin → PD steer │
-              │ stuck detector, button sequences (autodrive)       │
-              └───────────────┬────────────────────────────────────┘
-                              ▼
-                   controller.py (ViGEm) ─ DualShock 4 ─► PS Remote Play app ──► PS5/PS4
-                              ▲               └─ Xbox 360 ──► PC game
-JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-level action
-                              ▲
-                    ign_scraper: relevant guide excerpt
-```
-
-| File | Role |
-|---|---|
-| `capture_win.py`, `capture_x11.py` | Platform parts of capture: Win32 + Windows Graphics Capture + F12 hook; X11 window list + pynput F12 |
-| `paths.py` | Per-OS data folder (`%LOCALAPPDATA%\Leonida`, `~/.local/share/Leonida`) |
-| `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
-| `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
-| `controller.py` | Thread-safe virtual pad (DualShock 4, Xbox 360 or DualSense): non-blocking taps, `release_all()`, dry-run mode |
-| `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
-| `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
-| `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
-| `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
-| `homing.py` | Walks closer to a place to scan by the controller's vibration |
-| `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
-| `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
-| `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
-| `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
-| `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
-| `explore.py` | Buildings, number pads, air under water and animals: the rules for the AI and the parts that need no AI call |
-| `learned.py`, `notes_dialog.py` | Menu and map steps that worked before, repeated without an AI call, and notes about earlier goals (SQLite, on this PC only) |
-| `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
-| `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
-| `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
-| `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
-| `leonida_guides.py` | Reads and checks E-Arena's Leonida guides (JSON target lists), finds them in the site's index, and picks the targets a request covers. No AI calls |
-| `places.py` | GTA VI places by name, kind and area, from a built-in list (no guide search, no AI call); `tools/update_places.py` refreshes it, and a weekly GitHub job opens a pull request when there is new data |
-| `guide_sources.py` | The guide sites Leonida reads (E-Arena, IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
-| `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
-| `achievement_planner.py` | "Get me this achievement": finds guides, reads them, returns an ordered step list for the queue |
-| `missions.py` | The target queue the agent works through |
-| `progress.py` | Your collected/unlocked records (`%LOCALAPPDATA%\Leonida\progress.json`), used to skip what you already have |
-| `reports.py` | Session report (HTML + Markdown + screenshots of each find) and the all-time progress report |
-| `footage.py` | Records every planner call (frame, prompt context, decision) and stores your labels |
-| `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
-| `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
-| `app.py` | PySide6 GUI |
-| `about.py`, `version.py` | About box, version number and project links |
-| `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
-| `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
+The code, the two loops and what each file does: **[docs/architecture.md](docs/architecture.md)**.
 
 ## First steps (Windows and a PS5)
 
