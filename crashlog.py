@@ -23,6 +23,8 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 FREEZE_S = 10.0
+MAX_BYTES = 2_000_000  # of crash.log: an error in every tick of a timer would fill the disk overnight
+LOG_BYTES = 10_000_000  # of a session log; the part before is kept as well, everything older is dropped
 _file = None
 _path: Path | None = None
 
@@ -33,6 +35,8 @@ def install(log_dir: Path) -> Path | None:
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         _path = log_dir / "crash.log"
+        if _path.exists() and _path.stat().st_size > MAX_BYTES // 2:
+            _path.replace(log_dir / "crash.old.log")
         _file = open(_path, "a", encoding="utf-8", buffering=1)  # kept open: faulthandler writes on crash
         _file.write(f"\n=== Leonida started {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
         faulthandler.enable(file=_file, all_threads=True)
@@ -54,6 +58,8 @@ def _write_exc(where: str, exc_type, exc, tb) -> None:
     if _file is None or exc_type is None:
         return
     try:
+        if _file.tell() > MAX_BYTES:
+            return
         _file.write(f"\n--- {time.strftime('%H:%M:%S')} uncaught error in {where} ---\n")
         _file.write("".join(traceback.format_exception(exc_type, exc, tb)))
     except Exception:  # noqa: BLE001 - never let crash logging crash
@@ -65,11 +71,35 @@ def dump_threads(reason: str) -> None:
     if _file is None:
         return
     try:
+        if _file.tell() > MAX_BYTES:
+            return
         _file.write(f"\n--- {time.strftime('%H:%M:%S')} {reason} - what every thread was doing ---\n")
         faulthandler.dump_traceback(file=_file, all_threads=True)
         _file.flush()
     except Exception:  # noqa: BLE001 - the disk may be full; there is no other place to say it
         pass
+
+
+class SessionLog:
+    """The text file with everything the window's log says. At ``max_bytes`` it is renamed to ``*.1.log`` and
+    started anew, so a session never takes more than twice that."""
+
+    def __init__(self, path: Path, max_bytes: int = LOG_BYTES) -> None:
+        self.path, self.max_bytes = path, max_bytes
+        self._file = open(path, "a", encoding="utf-8", buffering=1)
+
+    def write(self, text: str) -> None:
+        if self._file.tell() > self.max_bytes:
+            self._file.close()
+            try:
+                self.path.replace(self.path.with_suffix(".1.log"))
+            except OSError:  # somebody reads it just now: go on in the same file, and try again much later
+                self.max_bytes *= 2
+            self._file = open(self.path, "a", encoding="utf-8", buffering=1)
+        self._file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+
+    def close(self) -> None:
+        self._file.close()
 
 
 class FreezeWatchdog:

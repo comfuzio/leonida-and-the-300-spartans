@@ -171,9 +171,14 @@ class LearnedSteps:
         return ep
 
     def _load(self, ep: Episode) -> list[tuple[Step, int, int]]:
-        with self._lock:
-            rows = self._db.execute("SELECT id, screen, decision, good, bad FROM steps WHERE scope = ? AND objective = ? "
-                                    "ORDER BY good - bad DESC, used DESC", (ep.scope, ep.objective)).fetchall()
+        try:
+            with self._lock:
+                rows = self._db.execute("SELECT id, screen, decision, good, bad FROM steps WHERE scope = ? AND "
+                                        "objective = ? ORDER BY good - bad DESC, used DESC",
+                                        (ep.scope, ep.objective)).fetchall()
+        except sqlite3.Error as exc:  # as in _write: the AI is asked instead
+            log.warning("Learned steps could not be read: %s", exc)
+            return []
         out = []
         for sid, screen, decision, good, bad in rows:
             try:

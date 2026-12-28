@@ -98,6 +98,7 @@ class AgentConfig:
     # "stuck" is only answered with a reverse, and an unchanged screen is not asked about again and again.
     save_calls: bool = True
     cruise_check_s: float = 30.0  # even then, look at least this often
+    max_cost: float = 0.0  # pause when the run has cost this much, in the AI provider's currency; 0 = no limit
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
@@ -127,6 +128,8 @@ class Callbacks:
 OFFER_S = 1.5  # after L2 is let go, the picture may still show the partner's Square sign
 BLACK_S = 1.5  # black for longer than a cut or a door: nothing can be seen, so nothing is pressed
 FROZEN_S = 2.0  # driving or walking, and not one new picture: the capture hangs
+STALE_S = 5.0  # no picture for this long: an answer about the last one is out of date
+FAIL_WAIT_S = 60.0  # the longest pause after AI calls that failed one after the other
 SHOW_S = 1 / 15  # the window gets a picture and the numbers this often
 NOT_HERE_CONFIRMATIONS = 2
 # Map moves in a row (opening it, pushing the cursor) without pressing anything or leaving the map.
@@ -174,6 +177,11 @@ class Agent:
         self._episode = None  # the current attempt, for ``learned``
         self.saved_calls = 0  # AI calls that were not needed (estimate)
         self._saved_t = 0.0
+        self._ai_fails, self._ai_next_t = 0, float("-inf")  # failed calls in a row; no new one before
+        self._cost_from = 0.0  # spent when the limit last began to count
+        self._over_budget = False  # paused because of it
+        self._read_shape: tuple | None = None  # size of the picture that the route was read from
+        self._no_pad = False  # the driver of the virtual controller fails
         self._auto_reverse_t = float("-inf")
         self._asked_screen: np.ndarray | None = None  # what the AI saw last
         self._said = True  # talk: the button was pressed
@@ -327,9 +335,13 @@ class Agent:
         self.pad.release_all()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=3.0)
+        if not self.running:  # else the loop hangs in a driver, and closes them itself when it ends
+            self._close_pools()
+        self.pad.release_all()
+
+    def _close_pools(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._look_pool.shutdown(wait=False, cancel_futures=True)
-        self.pad.release_all()
 
     def _cancel_macro(self) -> None:
         self._macro = []
@@ -346,6 +358,8 @@ class Agent:
             self._cancel_macro()
             self.pad.release_all()
         else:
+            if self._over_budget:  # Resume: the same amount again
+                self._over_budget, self._cost_from = False, self._spent()
             self._estop.clear()
             self._paused.clear()
 
@@ -373,6 +387,7 @@ class Agent:
         logged_window = None
         shown_t = 0.0
         in_background = False
+        gone_t: float | None = None  # no picture since
         try:
             cap, self._capture = self._capture, None
             if cap is None:
@@ -389,6 +404,8 @@ class Agent:
                 frame = cap.grab()
                 if frame is None:
                     self.pad.release_all()
+                    self._cancel_macro()  # its next button would come at a wrong moment
+                    gone_t = t0 if gone_t is None else gone_t
                     if not window_missing_logged:
                         why = getattr(cap, "error", None) or "window missing or minimised?"
                         self.cb.log(f"WARNING: No frames from {cap.source_name} ({why}) - controls released.")
@@ -402,6 +419,10 @@ class Agent:
                 fresh, self._frame_t = arrived is None or arrived != self._frame_t, arrived
                 if window_missing_logged:  # video just came back: old frames say nothing about motion
                     self._warm_up_stuck()
+                if gone_t is not None:
+                    if t0 - gone_t > STALE_S:
+                        self._pending = None
+                    gone_t = None
                 if cap.crop is not None and (window_missing_logged or (cap.source_name, cap.crop) != logged_window):
                     logged_window = (cap.source_name, cap.crop)
                     crop = ", ".join(f"{v:.3f}" for v in cap.crop)
@@ -412,6 +433,7 @@ class Agent:
                     reading = self.gps.analyze(frame) if fresh else self.gps.again(reading)
                     compass = (self.compass.analyze(frame) if fresh and self._needs_compass(reading)
                                else self.compass.again(compass))
+                    self._read_shape = frame.shape
                     self._collect_planner()
                 # A PC game in the background may ignore the pad: do not steer blindly or pay for plans.
                 behind = self.cfg.game_window and not self.pad.dry_run and not getattr(cap, "in_front", True)
@@ -420,9 +442,11 @@ class Agent:
                     self.cb.log(f"'{cap.source_name}' is not in front: controls released, no AI calls. "
                                 "Click the game to go on." if behind else "The game is in front again.")
 
+                self._watch_pad()
                 blind = self._watch_picture(frame, fresh, t0, cap.source_name)
                 quick = False  # wake up for every new picture
-                if self.copilot is not None and self.copilot.player_has_control:
+                players = self.copilot is not None and self.copilot.player_has_control
+                if players:
                     # The player is driving through the co-pilot (it writes the pad); the AI only watches.
                     if not self._player_drove:  # a plan asked for before the takeover is out of date
                         self._pending = None
@@ -447,6 +471,17 @@ class Agent:
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
+                elif self._no_pad:  # and no AI calls for buttons that nobody presses
+                    self.pad.release_all()
+                    self._cancel_macro()
+                    self._pending = None
+                    self.action, self._action_until, self.autodriving = "wait", 0.0, False
+                    self._wait_gap = 0.0
+                    self.steer.reset()
+                    self.turn_round.reset()
+                    self.look.reset()
+                    self._warm_up_stuck()
+                    label = "NO CONTROLLER"
                 elif behind:
                     self.pad.release_all()
                     self._cancel_macro()
@@ -461,6 +496,7 @@ class Agent:
                 elif blind == "black":
                     self.pad.release_all()
                     self._drop_task()
+                    self._cancel_macro()
                     self.steer.reset()
                     self.turn_round.reset()
                     self._warm_up_stuck()
@@ -513,6 +549,11 @@ class Agent:
                     if time.monotonic() < self._unstuck_until:
                         label = "unstuck_reverse (auto)" if self.action != "unstuck_reverse" else label
 
+                if not players and (self._paused.is_set() or self._stop.is_set()):
+                    # Paused or stopped from another thread during this round: it may have pressed something since.
+                    self._cancel_macro()
+                    self.pad.release_all()
+
                 fps_n += 1
                 if t0 - fps_t >= 1.0:
                     fps, fps_n, fps_t = fps_n / (t0 - fps_t), 0, t0
@@ -533,15 +574,30 @@ class Agent:
             log.exception("Reflex loop crashed")
             self.cb.log(f"ERROR in reflex loop: {exc!r} - controls released.")
         finally:
+            self._cancel_macro()
             self.pad.release_all()  # guaranteed neutral pad on every exit path
-            if cap is not None:
-                cap.close()
+            self._close_pools()  # after a crash nobody calls stop()
+            try:
+                if cap is not None:
+                    cap.close()
+            except Exception:
+                log.exception("The capture could not be closed")
             if self.recorder is not None:
                 self.recorder.calls = self.brain.usage.calls
                 self.recorder.saved_calls = self.saved_calls
                 self.recorder.cost_usd += self.brain.usage.cost_usd
             self.cb.log("Reflex loop stopped; controller released.")
             self.cb.stopped()
+
+    def _watch_pad(self) -> None:
+        lost = getattr(self.pad, "lost", False)
+        if lost != self._no_pad:
+            self._no_pad = lost
+            self.cb.log("WARNING: The virtual controller does not answer - no AI calls until it does. If it stays "
+                        "like this, press Stop and Start to plug in a new one." if lost else
+                        "The virtual controller is back.")
+            self._foot_event = None if lost else ("the controller was gone for a while and nobody was driving - look "
+                                                  "again")
 
     def _watch_picture(self, frame: np.ndarray, fresh: bool, now: float, name: str) -> str | None:
         """-> "black" or "still" when the picture says nothing about the game any more, else None."""
@@ -574,7 +630,9 @@ class Agent:
     def _show(self, frame: np.ndarray, reading, compass, fps: float, label: str) -> None:
         """The picture and the numbers for the window."""
         if self.cb.watched():
-            shown = draw_overlay(frame, reading, compass)
+            # Of another size when the window is resized during a wheelie, where the route is not read.
+            fits = self._read_shape in (None, frame.shape)
+            shown = draw_overlay(frame, reading, compass) if fits else frame.copy()
             if self.action == "approach":
                 draw_target(shown, self._approach_track)
             self.cb.frame(shown)
@@ -651,7 +709,7 @@ class Agent:
                 # Not an "interval" call, which is skipped while the game drives: this one must get through.
                 self._last_plan_t = max(self._last_plan_t, now - self.cfg.min_planner_gap_s - 0.01)
 
-        if self._pending is not None:
+        if self._pending is not None or now < self._ai_next_t:
             return
         gap = now - self._last_plan_t
         settled = now >= self._action_until + self.cfg.settle_s
@@ -685,10 +743,18 @@ class Agent:
                 self.saved_calls += 1
             return
         self._saved_t = now
-        self._foot_event = None
         self._last_plan_t = now
         if self._recall(frame):
+            self._foot_event = None
             return
+        spent = self._spent() - self._cost_from
+        if self.cfg.max_cost > 0 and spent >= self.cfg.max_cost:
+            self._over_budget = True
+            self.cb.log(f"Paused: this run has cost {getattr(self.brain, 'currency', '$')}{spent:.2f} (estimate), the limit "
+                        "in the AI tab is reached. Resume allows the same amount again.")
+            self.set_paused(True)
+            return
+        self._foot_event = None
 
         jpeg = encode_jpeg(frame, self.cfg.jpeg_quality)
         telemetry = (f"- trigger: {reason}\n- gps_route_visible: {reading.found} ({reading.color})\n"
@@ -738,6 +804,15 @@ class Agent:
         self._pending_jpeg = jpeg
         self._pending_frame = frame.copy()
         self._pending = self._pool.submit(self._decide, jpeg, self.cfg.objective, telemetry, list(self.history))
+
+    def _spent(self) -> float:
+        """What this run has cost so far, with the guides that were read by the AI."""
+        return self.brain.usage.cost_usd + (self.recorder.cost_usd if self.recorder is not None else 0.0)
+
+    def _ai_failed(self) -> None:
+        """No network, a wrong key, no credit: ask less and less often instead of every other second."""
+        self._ai_fails += 1
+        self._ai_next_t = time.monotonic() + min(FAIL_WAIT_S, 2.0 ** min(self._ai_fails, 10))
 
     def _not_needed(self, frame: np.ndarray, now: float, gap: float) -> bool:
         """Nothing happened since the last answer that the AI would have to look at."""
@@ -800,6 +875,8 @@ class Agent:
                     if other.guide is None and other.guide_urls == t.guide_urls:
                         other.guide = t.guide
         excerpt = self.guide_excerpt
+        if self._stop.is_set():  # while the guide was loading: nobody needs the answer any more
+            return BrainResult(None, 0.0, 0.0, 0, 0, "", "stopped")
         result = self.brain.decide(jpeg, objective, excerpt, telemetry, history)
         if self.footage is not None:
             try:
@@ -1001,13 +1078,16 @@ class Agent:
             res = fut.result()
         except Exception as exc:
             self.cb.log(f"Planner crashed: {exc!r}")
+            self._ai_failed()
             return
         cur = getattr(self.brain, "currency", "$")
         cost = f"{cur}{res.call_cost_usd:.4f} ({res.in_tokens} in / {res.out_tokens} out, {res.latency_s:.1f}s)"
         who = provider_label(self.brain)
         if res.decision is None:
             self.cb.log(f"[{who}] no decision - {res.error}  {cost}")
+            self._ai_failed()
             return
+        self._ai_fails = 0
         d = res.decision
         remembered = res.served_by == MEMORY
         if self._paused.is_set() or self._stop.is_set():
@@ -1139,6 +1219,7 @@ class Agent:
                     self._autodrive_want = time.monotonic()
                     self.cb.log("Autodrive: getting the vehicle rolling first.")
         elif d.action == "wheelie":
+            self.pad.release_all()
             self.ride, self._ride_n = Wheelie(time.monotonic()), 0
             self.cb.log("Wheelie: rolling off, then up on the back wheel. No AI calls until it is over.")
         elif d.action == "scan":
@@ -1219,7 +1300,8 @@ class Agent:
             return
         if act == "talk":
             self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=float(now < self._action_until), rt=0.0)
-            if not self._said and now - self._action_start >= TALK_PRESS:
+            # Not later: after a pause L2 is up, and the button would do something else.
+            if not self._said and TALK_PRESS <= now - self._action_start and now < self._action_until:
                 self._said = True
                 self.pad.tap(self.decision.button, 0.12)
             return

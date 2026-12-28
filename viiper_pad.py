@@ -237,7 +237,7 @@ class ViiperPad:
             self.dev = str(dev["devId"])
             sock = socket.create_connection((host, port), timeout=3.0)
             sock.sendall(f"bus/{self.bus}/{self.dev}\0".encode())
-            sock.settimeout(None)
+            sock.settimeout(SEND_TIMEOUT)  # without it a VIIPER that hangs would block Stop as well
             self._sock = sock
         except Exception:
             self._remove_bus()

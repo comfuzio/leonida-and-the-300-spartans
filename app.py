@@ -43,6 +43,7 @@ from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PR
                       platform_profile, window_titles_for)
 from controller import PAD_LABELS, Controller, PadState
 from copilot import Copilot
+from crashlog import SessionLog
 import capture
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai, find_leonida_guide
 from guide_sources import SOURCES
@@ -201,7 +202,7 @@ class MainWindow(QMainWindow):
     def _ensure_controller(self) -> Controller:
         want_dry = self.dry_run.isChecked()
         pad_type = self._pad_type()
-        if (self.controller is None or self.controller.dry_run != want_dry
+        if (self.controller is None or self.controller.dry_run != want_dry or self.controller.lost
                 or self.controller.pad_type != pad_type):
             if self.controller is not None:
                 self.controller.close()
@@ -696,6 +697,12 @@ class MainWindow(QMainWindow):
         self.save_calls.setToolTip("While the route is followed without trouble, or the screen does not change, "
                                    "Leonida goes on by itself and looks every 30 s instead of every few seconds")
         self.save_calls.setChecked(self.settings.value("save_calls", True, type=bool))
+        self.max_cost = QDoubleSpinBox()
+        self.max_cost.setRange(0.0, 1000.0)
+        self.max_cost.setSpecialValueText("no limit")
+        self.max_cost.setToolTip("Leonida pauses when one run has cost this much by its own estimate, in the currency of "
+                                 "the Spend tile. Resume allows the same amount again; 0 = no limit")
+        self.max_cost.setValue(float(self.settings.value("max_cost", 10.0)))
         self.use_learned = QCheckBox("Repeat what worked")
         self.use_learned.setToolTip("Menu and map steps that led to a finished objective are kept on this PC and "
                                     "repeated without the AI when the same screen comes back for the same objective")
@@ -749,6 +756,7 @@ class MainWindow(QMainWindow):
         af.addRow("Effort", self.effort)
         af.addRow("Plan every", self.interval)
         af.addRow("Fewer calls", self.save_calls)
+        af.addRow("Spend at most", self.max_cost)
         af.addRow("", learned_row)
         af.addRow("Your tips", self.notes_btn)
         self._ai_form = af
@@ -1211,7 +1219,7 @@ class MainWindow(QMainWindow):
         self.log_view.add(text)
         if self._logfile is not None:
             try:
-                self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+                self._logfile.write(text)
             except OSError:
                 self._logfile = None
 
@@ -1220,7 +1228,7 @@ class MainWindow(QMainWindow):
         self.log_view.clear()
         if self._logfile is not None:
             try:
-                self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  --- on-screen log cleared ---\n")
+                self._logfile.write("--- on-screen log cleared ---")
             except OSError:
                 self._logfile = None
 
@@ -1230,7 +1238,7 @@ class MainWindow(QMainWindow):
         try:
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             path = LOG_DIR / f"session-{time.strftime('%Y%m%d-%H%M%S')}.log"
-            self._logfile = open(path, "a", encoding="utf-8", buffering=1)
+            self._logfile = SessionLog(path)
             self._logpath = path
         except OSError as exc:
             log.warning("Could not create log file: %s", exc)
@@ -2521,7 +2529,7 @@ class MainWindow(QMainWindow):
                           autodrive_long=self.autodrive_long.isChecked(),
                           max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
-                          save_calls=self.save_calls.isChecked(),
+                          save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
@@ -2745,7 +2753,7 @@ class MainWindow(QMainWindow):
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
-                     ("save_calls", self.save_calls.isChecked()), ("use_learned", self.use_learned.isChecked()),
+                     ("save_calls", self.save_calls.isChecked()), ("max_cost", self.max_cost.value()), ("use_learned", self.use_learned.isChecked()),
                      (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
