@@ -2,11 +2,13 @@
 
 import time
 from concurrent.futures import Future
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 
+import foot
 from agent import look_stick
 from claude_brain import BrainResult, clamp_decision, system_rules
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
@@ -39,8 +41,8 @@ def test_tracker_follows_the_item_as_the_view_moves():
 def test_tracker_is_lost_when_the_item_leaves_and_ignores_far_lookalikes():
     t = TargetTracker(_scene(300, 150), 300 / W, 150 / H, max_misses=3)
     blank = _scene(-100, -100)  # item gone
-    for _ in range(3):
-        assert not t.update(blank).found
+    for i in range(3):
+        assert not t.lost and not t.update(blank, 100.0 + i / 24).found
     assert t.lost
     # a lookalike far outside the search window does not steal the track
     t2 = TargetTracker(_scene(150, 180), 150 / W, 180 / H, search=0.15, max_misses=2)
@@ -112,7 +114,9 @@ def test_agent_approach_centres_walks_and_asks_again_when_reached(tmp_path):
     a._pool.shutdown(wait=False)
 
 
-def test_agent_approach_lost_and_needs_the_frame(tmp_path):
+def test_agent_approach_lost_and_needs_the_frame(tmp_path, monkeypatch):
+    clock = iter(range(1000))
+    monkeypatch.setattr(foot, "time", SimpleNamespace(monotonic=lambda: next(clock) / 24))
     a, logs, *_ = make_agent(tmp_path)
     a.pad = AxesPad()
     _feed_with_frame(a, decision(action="approach", target_x=0.5, target_y=0.4, hold_seconds=6), _scene(320, 144))

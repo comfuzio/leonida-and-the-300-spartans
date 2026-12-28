@@ -15,6 +15,8 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
+TUNED_AT = 24.0  # pictures per second when the steering below was tuned; it works the same at any other rate
+
 HsvRange = tuple[tuple[int, int, int], tuple[int, int, int]]
 
 # Named route/pin colours (OpenCV HSV, H 0-179). Game profiles pick from these, so a new game is
@@ -68,7 +70,7 @@ class MinimapConfig:
     # arrow (white on a black disc, always at ``center``) to tell which size is on screen, or that
     # the game is hiding the minimap; ``roi``/``center`` above is the first candidate.
     alternatives: tuple[MinimapLayout, ...] = ()
-    hide_after: int = 10  # frames without the arrow before the minimap counts as hidden
+    hide_after_s: float = 0.4  # so long without the arrow before the minimap counts as hidden
 
 
 @dataclass
@@ -244,21 +246,23 @@ ARROW_CONTRAST = 140  # _disc_score on real footage: ~210 with the arrow there, 
 
 class _HudPresence:
     """Is this HUD part on screen? Judged by its arrow marker. An icon can cover the marker for a
-    moment, so it takes ``hide_after`` misses in a row; and if the marker was never found (unusual
+    moment, so it takes ``hide_after_s`` without it; and if the marker was never found (unusual
     HUD), its absence proves nothing and the part counts as visible."""
 
     def __init__(self) -> None:
         self.hidden = False
         self.seen = False  # ever
         self._misses = 0
+        self._seen_t = 0.0
 
-    def update(self, score: int, hide_after: int) -> bool:
+    def update(self, score: int, hide_after_s: float, now: float) -> bool:
         """Feed one frame's marker score; returns True when the marker is there now."""
         if score >= ARROW_CONTRAST:
-            self.seen, self._misses, self.hidden = True, 0, False
+            self.seen, self._misses, self.hidden, self._seen_t = True, 0, False, now
             return True
         self._misses += 1
-        self.hidden = self.seen and self._misses >= hide_after
+        # After a gap in the video one picture alone does not count.
+        self.hidden = self.seen and self._misses >= 3 and now - self._seen_t >= hide_after_s
         return False
 
 
@@ -282,7 +286,7 @@ class GpsTracker:
         the arrow was never found)."""
         return self._presence.seen and not self._presence.hidden
 
-    def _pick_layout(self, frame: np.ndarray) -> MinimapLayout:
+    def _pick_layout(self, frame: np.ndarray, now: float) -> MinimapLayout:
         self._heading = None
         layouts = (MinimapLayout(self.cfg.roi, self.cfg.center), *self.cfg.alternatives)
         if len(layouts) == 1:
@@ -290,7 +294,7 @@ class GpsTracker:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         scores = [_arrow_score(gray, lay) for lay in layouts]
         best = int(np.argmax(scores))
-        if self._presence.update(scores[best], self.cfg.hide_after):
+        if self._presence.update(scores[best], self.cfg.hide_after_s, now):
             self._heading = _arrow_heading(gray, layouts[best])
             if best != self.layout:
                 self.layout, self._weights = best, None
@@ -355,9 +359,9 @@ class GpsTracker:
         self._weights = weights
         return weights
 
-    def analyze(self, frame: np.ndarray) -> GpsReading:
+    def analyze(self, frame: np.ndarray, now: float | None = None) -> GpsReading:
         fh, fw = frame.shape[:2]
-        lay = self._pick_layout(frame)
+        lay = self._pick_layout(frame, time.monotonic() if now is None else now)
         x0, y0, x1, y1 = lay.roi
         rx0, ry0, rx1, ry1 = int(x0 * fw), int(y0 * fh), int(x1 * fw), int(y1 * fh)
         roi = frame[ry0:ry1, rx0:rx1]
@@ -418,7 +422,7 @@ class CompassConfig:
     min_area: float = 0.000012  # blob area as a fraction of the frame (~7 px at 1024x576)
     pin_y: tuple[float, float] = (0.045, 0.07)  # pins sit on one row: anything above/below is scenery
     heading: tuple[float, float] = (0.5, 0.034)  # the arrow in the middle of the bar, frame fractions
-    hide_after: int = 10  # frames without that arrow before the bar counts as hidden
+    hide_after_s: float = 0.4  # so long without that arrow before the bar counts as hidden
     ring: float = 0.055  # width (fraction of the frame height) of the selected pin with its ring
     # GTA VI: the destination is a drop with a hole (or any icon inside a ring). Other teal icons are the
     # player's own car and home. Close by, the drop leaves the bar and stands in the picture itself.
@@ -498,7 +502,7 @@ class CompassTracker:
                 groups.append([x, y, x + w, y + h, area])
         return [((g[0] + g[2]) / 2, (g[1] + g[3]) / 2, g[4]) for g in groups]
 
-    def analyze(self, frame: np.ndarray) -> CompassReading:
+    def analyze(self, frame: np.ndarray, now: float | None = None) -> CompassReading:
         fh, fw = frame.shape[:2]
         x0, y0, x1, y1 = self.cfg.roi
         rx0, ry0, rx1, ry1 = int(x0 * fw), int(y0 * fh), int(x1 * fw), int(y1 * fh)
@@ -509,7 +513,8 @@ class CompassTracker:
             return empty
         band = cv2.cvtColor(frame[:max(ry1, 1)], cv2.COLOR_BGR2GRAY)
         hx, hy = self.cfg.heading
-        self._presence.update(_disc_score(band, hx * fw, hy * fh, 0.0078 * fh), self.cfg.hide_after)
+        self._presence.update(_disc_score(band, hx * fw, hy * fh, 0.0078 * fh), self.cfg.hide_after_s,
+                              time.monotonic() if now is None else now)
         if self._presence.hidden:
             return empty
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
@@ -668,7 +673,10 @@ class TurnAround:
 
 class SteeringController:
     """PD steering with EMA smoothing; throttle backs off in sharp turns. ``dead_zone``: games ignore
-    the first part of the stick's travel, so small corrections start just past it."""
+    the first part of the stick's travel, so small corrections start just past it. ``smooth``: how much of
+    the way the stick goes in 1/24 s, however many pictures come in that time."""
+
+    RATE_S = 0.03  # the rate of change needs two readings at least so far apart
 
     def __init__(self, kp: float = 1.4, kd: float = 5.0, smooth: float = 0.35,
                  cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2,
@@ -684,12 +692,13 @@ class SteeringController:
         self._start_t = float("-inf")  # last firm press that starts the engine of a parked vehicle
         self._push = 0.0  # a little more gas after it, until the vehicle rolls
         self._brake_since: float | None = None
-        self._prev_err: float | None = None  # None: no reading just before, so no rate of change yet
+        self._errs: deque[tuple[float, float]] = deque()  # (time, error) lately; empty: no rate of change yet
         self._prev_t = time.monotonic()
         self._steer = 0.0
 
     def reset(self) -> None:
-        self._prev_err, self._steer = None, 0.0
+        self._errs.clear()
+        self._steer = 0.0
         self._brake_since = None
         self._turns.clear()
         self._turn_brake_until = 0.0
@@ -700,19 +709,23 @@ class SteeringController:
 
     def update(self, reading: GpsReading, speed_scale: float = 1.0) -> ReflexOutput:
         now = time.monotonic()
-        dt = max(1e-3, now - self._prev_t)
-        self._prev_t = now
+        dt, self._prev_t = now - self._prev_t, now
+        rounds = dt * TUNED_AT if 0.0 < dt < 0.25 else 1.0  # longer: it was not steering in between
         if not reading.found:
             # Lost the line: straighten out and coast slowly so the planner can re-assess.
-            self._steer *= 0.8
-            self._prev_err = None
+            self._steer *= 0.8 ** rounds
+            self._errs.clear()
             self._seen.clear()
             return ReflexOutput(self._stick(), self.search_throttle * speed_scale, 0.0)
         err = reading.error
-        d = 0.0 if self._prev_err is None else (err - self._prev_err) / dt
-        self._prev_err = err
+        # How fast the error changes, over about 1/24 s: between two pictures that follow each other more
+        # closely, the jitter of the reading would count for more than the change.
+        while len(self._errs) > 1 and now - self._errs[1][0] >= self.RATE_S:
+            self._errs.popleft()
+        d = (err - self._errs[0][1]) / max(self.RATE_S, now - self._errs[0][0]) if self._errs else 0.0
+        self._errs.append((now, err))
         raw = max(-1.0, min(1.0, self.kp * err + self.kd * d * 0.05))
-        self._steer += self.smooth * (raw - self._steer)
+        self._steer += (1.0 - (1.0 - self.smooth) ** rounds) * (raw - self._steer)
         a = abs(err)
         # The floor holds at any speed setting: less gas than this does not move a parked vehicle.
         throttle = max(self.min_throttle, self.cruise * (1.0 - 0.7 * a) * speed_scale) if speed_scale > 0 else 0.0

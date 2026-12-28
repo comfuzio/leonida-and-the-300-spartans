@@ -74,6 +74,7 @@ PROMPT = 0.72  # recorded: 0.73-0.92 with the prompt, at most 0.66 in the game w
 HELD_S = 0.6  # the prompt flickers while somebody moves in front of it
 MASH_S = 0.11  # one press of Square this often
 GIVE_UP_S = 15.0  # nobody holds on that long: it is something else, so stop pressing
+BARS, BARS_S = 3, 0.08  # so many pictures over so long show the bar: the police
 CALM_S = 4.0  # the bar is purple or hidden for a moment again and again
 
 
@@ -84,13 +85,15 @@ class Danger:
         self.held = self.wanted = False
         self._prompt_t = self._bar_t = float("-inf")
         self._held_since = float("-inf")
-        self._bars = 0
+        self._bars, self._bars_since = 0, 0.0
 
     def update(self, now: float, frame: np.ndarray, watch_prompt: bool = True) -> str | None:
         """-> "held", "free", "police", "calm" when that has just begun, else None. ``watch_prompt``: in quiet
         moments on foot a Square prompt is an offer (sleep, sit down), not a struggle."""
         if police_bar(frame):
-            self._bars = self._bars + 1 if now - self._bar_t < CALM_S else 1
+            if now - self._bar_t >= CALM_S:
+                self._bars, self._bars_since = 0, now
+            self._bars += 1
             self._bar_t = now
         again = now - self._prompt_t < 15.0  # who has just been shaken off may grab again
         if (watch_prompt or again or self.wanted) and struggle_prompt(frame) > PROMPT:
@@ -102,7 +105,8 @@ class Danger:
         if held != self.held:
             self.held = held
             return "held" if held else "free"
-        wanted = now - self._bar_t < CALM_S and (self.wanted or self._bars >= 3)
+        wanted = now - self._bar_t < CALM_S and (
+            self.wanted or (self._bars >= BARS and now - self._bars_since >= BARS_S))
         if wanted != self.wanted:
             self.wanted = wanted
             return "police" if wanted else "calm"
