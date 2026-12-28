@@ -160,6 +160,57 @@ def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0) -> Ahead |
     return min(found, key=lambda a: a.gap, default=None)
 
 
+WALK_S, WALK_LOOKS = 0.3, 5  # a person has to be followed for so long, and so often, before its way is known
+WALK_KEEP_S = 0.9  # so far back its way is measured
+WALKS = 0.5  # m/s towards the way of the vehicle; slower is standing
+HALF_M = 1.3  # metres: half of the own vehicle and of a person, and a little
+SPARE_S = 0.5  # seconds between the person and the vehicle at the same place; twice as much once it brakes
+
+
+class Walker:
+    """A person near the road, followed from look to look, to know whether its way crosses that of the vehicle."""
+
+    def __init__(self) -> None:
+        self.box: Box | None = None
+        self.crosses = False
+        self.seen: deque[tuple[float, float, float, float]] = deque()  # time, metres to the right, ahead, heading
+
+    def add(self, box: Box, own: Box, heading: float, now: float) -> None:
+        far = distance(box, own)
+        self.box = box
+        self.seen.append((now, ((box.cx - 0.5) * far - (own.cx - 0.5) * OWN_M) / FOCAL, far - OWN_M, heading))
+        while now - self.seen[0][0] > WALK_KEEP_S:
+            self.seen.popleft()
+
+    def fits(self, box: Box, now: float) -> bool:
+        dt, high = now - self.seen[-1][0], self.box.y1 - self.box.y0
+        return (abs(box.cx - self.box.cx) < 0.03 + 0.4 * dt and abs(math.log((box.y1 - box.y0) / max(high, 1e-3))) < 0.25 + dt)
+
+    def gaps(self) -> list[tuple[float, float]]:
+        return [(t, max(0.0, ahead - (OWN_FRONT_M - OWN_M))) for t, _, ahead, _ in self.seen]
+
+    def look(self) -> bool:
+        """Will it be in front of the vehicle when the vehicle gets there? Both are taken to go on as they do now."""
+        t, side, ahead, heading = np.array(self.seen).T
+        t, turn = t - t[-1], heading - heading[-1]
+        if len(t) < WALK_LOOKS or -t[0] < WALK_S:
+            return False
+        # As if the camera had looked the same way all the time: a turn of 1 degree moves somebody 30 m away by 0.5 m.
+        side, ahead = side * np.cos(turn) + ahead * np.sin(turn), ahead * np.cos(turn) - side * np.sin(turn)
+        (speed, at), (nearer, far) = np.polyfit(t, side, 1), np.polyfit(t, ahead, 1)
+        unsure = math.sqrt(np.sum((side - at - speed * t) ** 2) / (len(t) - 2) / np.sum((t - t.mean()) ** 2))
+        towards = -math.copysign(speed, at * speed) if at * speed > 0 else abs(speed)
+        self.crosses = self._crosses(abs(at), towards, unsure, far - (OWN_FRONT_M - OWN_M), max(3.0, -nearer))
+        return self.crosses
+
+    def _crosses(self, side: float, towards: float, unsure: float, gap: float, speed: float) -> bool:
+        if towards < max(WALKS, 2.5 * unsure) or not 0.0 < gap < 45.0:
+            return False
+        spare = 2 * SPARE_S if self.crosses else SPARE_S
+        return ((side - HALF_M) / towards < (gap + 2 * (OWN_FRONT_M - OWN_M)) / speed + spare  # there before it has passed
+                and (side + HALF_M) / towards > gap / speed - spare)  # and not gone yet
+
+
 LOOK_S = 0.045  # looks at the road are at least this far apart: about 20 a second ...
 LOOK_STANDING_S = 0.12  # ... and 8 while the vehicle stands
 ENOUGH = 11  # so many looks tell the closing speed as well as 0.9 s of fewer looks, and sooner:
@@ -194,12 +245,34 @@ class Traffic:
         self._seen: deque[tuple[float, float]] = deque()  # (time, gap)
         self._growth = (float("-inf"), 0.0)  # when, how fast something in front grows (looming.py)
         self._boxes: list[Box] = []
+        self._walkers: list[Walker] = []
         self._twice = False
         self._waiting: float | None = None
         self._asked = False
         self._ignore_until = float("-inf")
 
-    def see(self, boxes: list[Box], steer: float, now: float) -> None:
+    def _crossing(self, boxes: list[Box], heading: float | None, now: float) -> Walker | None:
+        """The nearest person who is walking into the way of the vehicle."""
+        own = self.own
+        if heading is None or own is None:  # without it a turn of the camera looks like people walking
+            self._walkers = []
+            return None
+        people = [b for b in boxes if b.kind == "person" and distance(b, own) > OWN_FRONT_M
+                  and not (own.kind in RIDER and _overlap(b, own) > 0)]
+        self._walkers = [w for w in self._walkers if now - w.seen[-1][0] < 0.35]
+        free = list(self._walkers)
+        for b in people:
+            same = min((w for w in free if w.fits(b, now)), key=lambda w: abs(w.box.cx - b.cx), default=None)
+            if same is None:
+                self._walkers.append(same := Walker())
+            else:
+                free.remove(same)
+            same.add(b, own, heading, now)
+        found = [w for w in self._walkers if w.seen[-1][0] == now and w.look()]
+        return min(found, key=lambda w: w.seen[-1][2], default=None)
+
+    def see(self, boxes: list[Box], steer: float, now: float, heading: float | None = None) -> None:
+        """``heading``: where the camera looked, in radians to the right of any fixed direction; None = not known."""
         self._boxes = boxes
         if self.own is not None and self.ahead is not None and self.ahead.gap < STOP_GAP + 1.0:
             o = self.own  # right behind a car the model often takes both for one: it is still there
@@ -220,6 +293,11 @@ class Traffic:
         elif now - self._own_t > OWN_KEEP_S:
             self.own = None
         ahead = in_the_way(boxes, self.own, steer)
+        walker = self._crossing(boxes, heading, now)
+        if walker is not None and (ahead is None or walker.gaps()[-1][1] < ahead.gap):
+            self._seen = deque(walker.gaps())  # it has been followed for a while: how fast it comes nearer is known
+            self.ahead = Ahead(walker.box, self._seen[-1][1])
+            return
         if ahead is None:
             # What was there for a moment and is gone at the next look was a mistake of the model.
             if self._seen and (now - self._seen[-1][0] > self._keep() or (self._new() and self._waiting is None)):

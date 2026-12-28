@@ -8,7 +8,8 @@ agent's own code, ``Agent._apply``). Every drive follows from its number, so two
 
 Where it differs from the game:
 - The car is a simple one: 80 km/h at full gas, one kind of grip, no drifting, no kerbs, no damage, no hills.
-- The car recognition is replaced by boxes with noise (3 % size, 10 % missed, 0.4 % ghosts, 12 ms). How well the
+- The car recognition is replaced by boxes with noise (3 % size, 10 % missed, 0.4 % ghosts, 12 ms), and so is the turning of
+  the camera, which Leonida reads from the background (``looming.Turning``). How well the
   real model sees GTA VI is not tested, and ``looming.py`` sees nothing.
 - Nobody drives behind or crosses the junctions, there are no traffic lights, walls or police.
 - The minimap is drawn cleanly: no icons, no fading, no video compression.
@@ -41,6 +42,8 @@ from picture import GAME, Picture, boxes  # noqa: E402
 from world import OwnCar, Route, appear, others, road, room  # noqa: E402
 
 MODEL_S = 0.012  # the car recognition needs this long
+TURN_ERROR = 0.002  # radians; how exactly looming.Turning measures a turn of the camera ...
+TURN_MOST = 0.35  # ... and up to how many radians per second
 NEAR_MISS = 0.6  # metres
 
 
@@ -82,12 +85,15 @@ class Look:
 
 
 def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None = None, speed: float = 0.8,
-          length: float = 280.0, traffic: bool = True) -> dict:
-    """One drive. ``delay``: seconds from the picture to the car; ``known``: what Leonida is told about it."""
+          length: float = 280.0, traffic: bool = True, only: list[str] | None = None) -> dict:
+    """One drive. ``delay``: seconds from the picture to the car; ``known``: what Leonida is told about it.
+    ``only``: these kinds of others, in turn, instead of any."""
     rng = np.random.default_rng(seed)
     points, parts = road(rng, length)
     route, clock = Route(points), NS(now=1000.0)
     plans = others(rng, route.goal) if traffic else []
+    if only:
+        plans = [(s, only[i % len(only)]) for i, (s, _) in enumerate(plans)]
     car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1))), Picture(rng)
     fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
     before = agent_mod.time, vision_gps.time
@@ -100,9 +106,15 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
                   PretendPad(), NS(usage=NS(calls=0, cost_usd=0.0), model="none"), None, Callbacks())
         a._look_pool.shutdown()
         there: list = []
+        before_way: deque = deque([(clock.now - 1, car.way)], maxlen=1)
 
         def look(what, *_):
-            return Look(clock, clock.now + MODEL_S, boxes(car, there, route, rng) if what == a._look_ahead else 0.0)
+            if what != a._look_ahead:
+                return Look(clock, clock.now + MODEL_S, 0.0)
+            slow = abs(car.way - before_way[-1][1]) < TURN_MOST * max(1e-6, clock.now - before_way[-1][0])
+            before_way.append((clock.now, car.way))
+            a._heading = car.way + rng.normal(0, TURN_ERROR) if slow else None
+            return Look(clock, clock.now + MODEL_S, boxes(car, there, route, rng))
 
         a._look_pool = NS(submit=look)
         a.action, a.decision = "follow_gps", NS(action="follow_gps", speed=speed, button="none")
@@ -110,6 +122,7 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         dt, step, near = 1 / rate / small, 0, 1
         late: deque = deque([(clock.now, 0.0, 0.0, 0.0)])
         off, stick, close, crashes, misses, reading, compass = [], [], {}, [], 0, None, None
+        braked = 0
         limit = clock.now + route.goal / 4  # on average 14 km/h, else it has given up
         while near < route.goal and clock.now < limit:
             if step % small == 0 or (a._looking is not None and a._looking.done()):
@@ -126,6 +139,7 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
                 late.popleft()
             _, steer, gas, brake = late[0]
             car.move(dt, steer, gas, brake, GAME.stick_dead_zone)
+            braked += brake > 0.3
             step, clock.now = step + 1, clock.now + dt
             first = max(0, near - 3)
             near = first + int(np.argmin(np.hypot(*(points[first:near + 12] - (car.x, car.y)).T)))
@@ -151,7 +165,7 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         used = step * dt
         moved = np.abs(np.diff(stick)).sum() / used
         return {"seed": seed, "road": parts, "off": float(np.sqrt(np.mean(np.square(off)))),
-                "most": float(np.abs(off).max()), "stick": float(moved), "crashes": crashes, "misses": misses,
+                "most": float(np.abs(off).max()), "stick": float(moved), "crashes": crashes, "misses": misses, "braked": braked * dt,
                 "time": used, "goal": near >= route.goal}
     finally:
         agent_mod.time, vision_gps.time = before
