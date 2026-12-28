@@ -286,6 +286,12 @@ class WindowCapture:
         screen copy, which is made on request, so nothing tells when the screen has changed."""
         return self._wgc.newest.wait(self.frame_t, timeout) if self._wgc is not None else None
 
+    def wake(self) -> None:
+        """End a ``wait_new`` early."""
+        stream = self._wgc
+        if stream is not None:
+            stream.newest.wake()
+
     DETECT_ATTEMPTS = 60  # ~2-3 s of frames before settling for the full window
 
     def _apply_detected(self, frame: np.ndarray) -> None:
@@ -403,6 +409,10 @@ class CardCapture:
     def wait_new(self, timeout: float) -> bool | None:
         """See WindowCapture."""
         return self._newest.wait(self.frame_t, timeout) if self._thread is not None else None
+
+    def wake(self) -> None:
+        """See WindowCapture."""
+        self._newest.wake()
 
     def close(self) -> None:
         self._stop.set()

@@ -141,12 +141,12 @@ def make(monkeypatch, boxes, growth=0.0, **cfg):
     a = Agent(AgentConfig(objective="go", **{"keep_distance": True, **cfg}), Pad(),
               NS(usage=NS(calls=0, cost_usd=0.0), model="m"), None, Callbacks(log=logs.append))
 
-    def submit(*_):
+    def submit(what, *_):
         f = Future()
         if isinstance(boxes, Exception):
             f.set_exception(boxes)
         else:
-            f.set_result((boxes, growth))
+            f.set_result(boxes if what == a._look_ahead else growth)
         return f
     a._look_pool = NS(submit=submit)
     a.action, a.decision = "follow_gps", decision(action="follow_gps", speed=0.9)

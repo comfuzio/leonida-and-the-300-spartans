@@ -99,7 +99,7 @@ def test_from_the_picture_of_a_car_to_the_brake(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_mod, "time", NS(monotonic=clock))
     a.cfg.keep_distance = True
     jobs = []
-    a._look_pool = NS(submit=lambda *_: jobs.append(NS(done=lambda: len(jobs) > 1, result=lambda: ([], 0.0))) or jobs[-1])
+    a._look_pool = NS(submit=lambda *_: jobs.append(NS(add_done_callback=lambda _: None, done=lambda: len(jobs) > 1, result=lambda: [])) or jobs[-1])
     reading = NS(roi_px=(0, 0, 1, 1))
     a._frame_t = 100.0
     clock.now = 100.02

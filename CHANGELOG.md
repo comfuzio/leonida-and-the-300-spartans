@@ -10,6 +10,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Steering no longer depends on how many pictures come per second.** Smoothing, the check whether the minimap and compass are hidden, following a target on foot and the police check counted pictures; they now count time. At 24 pictures/s nothing changes, at 60 the car would have steered more nervously and given up on targets sooner.
 - **Leonida reacts to every new picture at once** instead of looking 24 times a second, and takes up to 60 pictures/s from the window instead of 30. **React to** in the Controls tab lowers that limit on a slow PC. On Linux (X11) nothing tells of a new picture, so it still looks 24 times a second.
 - **Less load on the processor.** The picture recognition used every core of the PC, mostly for waiting. It now uses four at most and is quicker for it.
+- **Leonida brakes sooner for cars and people.** It looks at the road about 20 times a second while driving instead of 8, and uses each answer the moment it is there. In a simulation it brakes 0.1 s sooner, for a car that cuts in and when the car in front brakes hard. Something the recognition sees only for a moment no longer counts.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 

@@ -23,7 +23,7 @@ from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
-from looming import Looming
+from looming import EVERY_S, Looming
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
@@ -36,7 +36,7 @@ from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, H
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
 from defence import MASH_S, Danger
-from traffic import ASK_S, Detector, Traffic
+from traffic import ASK_S, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
@@ -255,6 +255,9 @@ class Agent:
         self._dodging = False
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
+        self._growing: Future | None = None  # looming.py works on a picture, less often
+        self._grow_t = 0.0
+        self._wake: Callable[[], None] | None = None  # ends the loop's waiting for a picture
         self._braking = False
         self.timing = ReflexTiming()  # how long a picture takes to become a pad command
         self._frame_t: float | None = None  # when the current picture arrived
@@ -352,6 +355,7 @@ class Agent:
                                    game=self.cfg.game_window, fps=self.cfg.max_fps)
             elif hasattr(cap, "set_fps"):  # the preview took fewer
                 cap.set_fps(self.cfg.max_fps)
+            self._wake = getattr(cap, "wake", None)
             self.cb.log("Reflex loop started.")
             while not self._stop.is_set():
                 t0 = time.monotonic()
@@ -1218,17 +1222,19 @@ class Agent:
             self.pad.tap("L3", 0.13)
 
     def _watch_traffic(self, frame: np.ndarray | None, reading, now: float) -> None:
-        """Let the model look at the road about eight times a second, beside the reflex loop."""
+        """Let the model look at the road up to 20 times a second, beside the reflex loop. The loop is woken up
+        when the answer is there."""
         if not self.cfg.keep_distance or self.pad.dry_run or frame is None:
             return
         if self._looking is not None and self._looking.done():
             done, self._looking = self._looking, None
             self._road_t = self._look_frame_t
             try:
-                boxes, growth = done.result()
-                self.traffic.see(boxes, self.pad.state.lx, self._look_t)
-                # In a bend the house or tree straight ahead grows as well, but the way leads past it.
-                self.traffic.grows(growth if abs(self.pad.state.lx) < 0.6 else 0.0, self._look_t)
+                self.traffic.see(done.result(), self.pad.state.lx, self._look_t)
+                if self._growing is not None and self._growing.done():
+                    growth, self._growing = self._growing.result(), None
+                    # In a bend the house or tree straight ahead grows as well, but the way leads past it.
+                    self.traffic.grows(growth if abs(self.pad.state.lx) < 0.6 else 0.0, self._grow_t)
             except Exception as exc:
                 self.cfg.keep_distance = False
                 self.traffic.reset()
@@ -1236,11 +1242,18 @@ class Agent:
                 return
         # The same picture again only once in a while: when the video stops, the car in front is still there.
         new = self._frame_t is None or self._frame_t != self._look_frame_t
-        if self._looking is None and now - self._look_t >= (0.12 if new else 0.4):
+        pause = 0.4 if not new else LOOK_STANDING_S if self.traffic.standing else LOOK_S
+        if self._looking is None and now - self._look_t >= pause:
             self._look_t, self._look_frame_t = now, self._frame_t
-            self._looking = self._look_pool.submit(self._look_ahead, frame.copy(),
-                                                   reading.roi_px if self.gps.shown else None,
-                                                   self.traffic.own, now)
+            picture, own = frame.copy(), self.traffic.own
+            self._looking = self._look_pool.submit(self._look_ahead, picture,
+                                                   reading.roi_px if self.gps.shown else None)
+            if self._wake is not None:
+                self._looking.add_done_callback(lambda _f, wake=self._wake: wake())
+            if self._growing is None and now - self._grow_t >= EVERY_S and own is not None:
+                self._grow_t = now
+                self._growing = self._look_pool.submit(self._looming.see, picture, own.cx, own.y0,
+                                                       self._frame_t or now)
         what = self.traffic.event(now)
         if what == "ask":
             self._foot_event = (f"standing behind a {self.traffic.ahead.box.kind} for {ASK_S:.0f} s: at a red light or "
@@ -1251,11 +1264,10 @@ class Agent:
             self._unstuck_until = now + 1.5
             self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
 
-    def _look_ahead(self, frame: np.ndarray, hide, own, now: float) -> tuple[list, float]:
+    def _look_ahead(self, frame: np.ndarray, hide) -> list:
         if self._eyes is None:
             self._eyes = Detector()
-        growth = self._looming.see(frame, own.cx, own.y0, now) if own is not None else 0.0
-        return self._eyes(frame, hide), growth
+        return self._eyes(frame, hide)
 
     def _turn_round(self, reading, compass, frame: np.ndarray | None, now: float):
         """Turn the vehicle when the route lies behind it; None = drive as usual."""

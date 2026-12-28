@@ -15,6 +15,7 @@ class Newest:
         self._frame: np.ndarray | None = None
         self._t = 0.0
         self._used_t = float("-inf")
+        self._woken = False
 
     def due(self, arrived: float) -> bool:
         """Should the picture that arrives now be used? With some tolerance: pictures never come evenly."""
@@ -34,6 +35,15 @@ class Newest:
             return self._frame, self._t
 
     def wait(self, seen_t: float, timeout: float) -> bool:
-        """Sleeps until there is another picture than the one from ``seen_t``; False: none came in time."""
+        """Sleeps until there is another picture than the one from ``seen_t``, or ``wake``; False: neither came
+        in time."""
         with self._changed:
-            return self._changed.wait_for(lambda: self._t != seen_t, timeout)
+            got = self._changed.wait_for(lambda: self._t != seen_t or self._woken, timeout)
+            self._woken = False
+            return got
+
+    def wake(self) -> None:
+        """Something else is ready that the waiting thread should look at."""
+        with self._changed:
+            self._woken = True
+            self._changed.notify_all()
