@@ -120,6 +120,8 @@ class Callbacks:
     queue_changed: Callable[[], None] = lambda: None
 
 
+BLACK_S = 1.5  # black for longer than a cut or a door: nothing can be seen, so nothing is pressed
+FROZEN_S = 2.0  # driving or walking, and not one new picture: the capture hangs
 SHOW_S = 1 / 15  # the window gets a picture and the numbers this often
 NOT_HERE_CONFIRMATIONS = 2
 # Map moves in a row (opening it, pushing the cursor) without pressing anything or leaving the map.
@@ -260,6 +262,9 @@ class Agent:
         self._look_t = 0.0
         self._ahead = RouteAhead()
         self._compass_turn = False
+        self._black_t: float | None = None  # since when the picture is black
+        self._new_t: float | None = None  # when the last new one came
+        self._blind: str | None = None  # "black" or "still": why nothing can be seen
         self._road_speed, self._speed_t = MapSpeed(), 0.0  # for the delay
         self._moving: tuple[float, float] = (float("-inf"), 0.0)  # when measured, minimap half-sizes per second
         self._growing: Future | None = None  # looming.py works on a picture, less often
@@ -401,6 +406,7 @@ class Agent:
                     self.cb.log(f"'{cap.source_name}' is not in front: controls released, no AI calls. "
                                 "Click the game to go on." if behind else "The game is in front again.")
 
+                blind = self._watch_picture(frame, fresh, t0, cap.source_name)
                 quick = False  # wake up for every new picture
                 if self.copilot is not None and self.copilot.player_has_control:
                     # The player is driving through the co-pilot (it writes the pad); the AI only watches.
@@ -438,6 +444,12 @@ class Agent:
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "GAME NOT IN FRONT"
+                elif blind == "black":
+                    self.pad.release_all()
+                    self.steer.reset()
+                    self.turn_round.reset()
+                    self._warm_up_stuck()
+                    label = "NO PICTURE"
                 elif self.ride is not None:
                     self._ride_on(frame)
                     self._frame_t = None  # the route was not read meanwhile: read it as soon as the ride is over
@@ -467,6 +479,10 @@ class Agent:
                         self._break_free()
                     elif self._macro or self._macro_held:
                         self._run_macro(reading)
+                    elif blind == "still":
+                        self.pad.release_all()
+                        self.steer.reset()
+                        self._warm_up_stuck()
                     else:
                         self._apply(reading, compass, is_stuck, frame)
                     self._measure(taken, fresh)
@@ -507,6 +523,25 @@ class Agent:
                 self.recorder.cost_usd += self.brain.usage.cost_usd
             self.cb.log("Reflex loop stopped; controller released.")
             self.cb.stopped()
+
+    def _watch_picture(self, frame: np.ndarray, fresh: bool, now: float, name: str) -> str | None:
+        """-> "black" or "still" when the picture says nothing about the game any more, else None."""
+        if fresh:
+            black = int(frame[::16, ::16].max()) <= 16
+            self._black_t = None if not black else self._black_t if self._black_t is not None else now
+        if fresh or self._new_t is None or self.action not in MOVING:
+            self._new_t = now  # a window sends nothing while nothing moves in it, such as in a menu
+        blind = ("black" if self._black_t is not None and now - self._black_t > BLACK_S
+                 else "still" if now - self._new_t > FROZEN_S else None)
+        if blind != self._blind:
+            self._blind = blind
+            self.cb.log({"black": f"WARNING: The picture from '{name}' is black - controls released. A loading screen "
+                                  "passes by itself. Otherwise: is the console on, and HDCP off (PS5: Settings, "
+                                  "System, HDMI)?",
+                         "still": f"WARNING: No new picture from '{name}' for {FROZEN_S:.0f} s while moving - controls "
+                                  "released until one comes.",
+                         None: "The picture is back."}[blind])
+        return blind
 
     @staticmethod
     def _no_event(_timeout: float) -> None:

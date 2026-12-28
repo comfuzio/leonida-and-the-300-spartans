@@ -204,6 +204,8 @@ class WindowCapture:
         self._wgc = None  # background window stream (Windows Graphics Capture), if available
         self._sct = None
         self.frame_t = 0.0  # when the picture that ``grab`` gave out last arrived (time.monotonic)
+        self.error: str | None = None  # why there is no picture, if that is known
+        self._shot_size: tuple[int, int] | None = None
 
     @property
     def source_name(self) -> str:
@@ -216,12 +218,13 @@ class WindowCapture:
             return False
         self.crop = self.fixed_crop  # re-detect after the window changed
         self.crop_detected = self.fixed_crop is not None
-        self._detect_failures = 0
+        self._detect_failures, self._shot_size = 0, None
         try:
             self._wgc = _plat.open_stream(self.window.hwnd, self.max_width, crop_frac, resize_max_width, self.max_fps)
             if self._wgc is not None:
                 self._fit_client()
                 self._wgc.crop, self._wgc.newest.fps = self.crop, self.fps
+                self._wgc.auto_crop = self.auto_crop
                 self.backend = self._wgc.name
         except Exception as exc:
             self._wgc = None
@@ -260,6 +263,8 @@ class WindowCapture:
             frame = self._wgc.latest()
             self.frame_t = self._wgc.frame_t
             if frame is not None and self.auto_crop and self._wgc.crop is None:
+                if self.crop is not None:  # the window got another size: look for the video area again
+                    self.crop, self._detect_failures = None, 0
                 self._apply_detected(frame)
                 # Later frames arrive cropped at full resolution; this one is cropped post-resize.
                 frame = resize_max_width(np.ascontiguousarray(crop_frac(frame, self.crop)), self.max_width)
@@ -268,8 +273,16 @@ class WindowCapture:
         if rect is None:
             return None
         left, top, width, height = rect
+        if self.auto_crop and self._shot_size not in (None, (width, height)):
+            self.crop, self._detect_failures = None, 0  # another size: look for the video area again
+        self._shot_size = width, height
         self.frame_t = time.monotonic()
-        shot = self._sct.grab({"left": left, "top": top, "width": width, "height": height})
+        try:
+            shot = self._sct.grab({"left": left, "top": top, "width": width, "height": height})
+        except Exception as exc:  # e.g. the screen is locked, or the window lies outside every screen
+            self.error = f"the screen cannot be copied: {exc}"
+            return None
+        self.error = None
         frame = np.asarray(shot, dtype=np.uint8)[:, :, :3]  # BGRA -> BGR (view)
         if self.auto_crop and self.crop is None:
             self._apply_detected(frame)
@@ -382,14 +395,28 @@ class CardCapture:
                       "- only one program can read it at a time.")
         return False
 
+    GONE = "Capture card stopped delivering frames (unplugged or taken by another app?)"
+    STALE_S = 1.0  # a card sends 60 pictures a second, also of a scene that stands still
+    REOPEN_S = 3.0  # without a picture for so long, it is opened again
+
     def _reader(self) -> None:
+        last = time.monotonic()
         while not self._stop.is_set():
-            ok, frame = self._cap.read()
+            ok, frame = self._cap.read() if self._cap is not None else (False, None)
             if not ok:
-                self.error = "Capture card stopped delivering frames (unplugged or taken by another app?)"
+                if self._cap is not None:  # else ``_open`` has said why
+                    self.error = self.GONE
                 self._stop.wait(0.5)
+                if time.monotonic() - last >= self.REOPEN_S and not self._stop.is_set():
+                    if self._cap is not None:
+                        self._cap.release()
+                        self._cap = None
+                    if self._open():
+                        log.info("The capture card '%s' is back.", self.device_name)
+                    last = time.monotonic()
                 continue
-            arrived = time.monotonic()
+            self.error = None
+            arrived = last = time.monotonic()
             if self._newest.due(arrived):
                 self._newest.put(resize_max_width(frame, self.max_width), arrived)
 
@@ -400,6 +427,9 @@ class CardCapture:
             self._thread = threading.Thread(target=self._reader, name="CardCapture", daemon=True)
             self._thread.start()
         frame, self.frame_t = self._newest.get()
+        if frame is not None and time.monotonic() - self.frame_t > self.STALE_S:
+            self.error = self.error or self.GONE  # the reader may hang in the driver
+            return None  # the last picture says nothing about now
         return frame
 
     def set_fps(self, fps: float) -> None:

@@ -136,6 +136,9 @@ class WgcStream:
         self.frame_t = 0.0  # when the picture that ``latest`` gave out last arrived
         self.closed = False
         self.crop = None  # applied at full resolution, before resizing
+        self.auto_crop = False  # the video area was looked for, and has to be again when the window changes
+        self._size: tuple[int, int] | None = None
+        self._failed = False
         cap = _WGC(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
                    # 2 ms less: at exactly the picture's own rhythm every other one would come too early
                    minimum_update_interval=max(1, int(1000 / fps) - 2))
@@ -145,9 +148,19 @@ class WgcStream:
             arrived = time.monotonic()
             if not self.newest.due(arrived):
                 return
-            bgr = cv2.cvtColor(crop_frac(frame.frame_buffer, self.crop), cv2.COLOR_BGRA2BGR)
-            bgr = resize_max_width(bgr, max_width)
-            self.newest.put(bgr, arrived)
+            try:
+                picture = frame.frame_buffer
+                resized = self._size not in (None, picture.shape[:2])
+                self._size = picture.shape[:2]
+                again = resized and self.auto_crop
+                bgr = cv2.cvtColor(crop_frac(picture, None if again else self.crop), cv2.COLOR_BGRA2BGR)
+                self.newest.put(resize_max_width(bgr, max_width), arrived)
+                if again:
+                    self.crop = None
+            except Exception:  # e.g. a window that is one pixel high for a moment: the next picture is better
+                if not self._failed:
+                    self._failed = True
+                    log.warning("A picture of the window could not be used", exc_info=True)
 
         @cap.event
         def on_closed():
