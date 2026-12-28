@@ -16,6 +16,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **A driving simulator** for developers (`python tools/sim/drive.py`): Leonida's own steering and braking drive a simple car over curves, junctions and roundabouts, with other cars and people, without the game.
 - **Leonida lets go of everything when the picture is lost.** A capture card that stops no longer leaves the last picture standing, and is opened again by itself when it is back. A black picture, or one that stands still while driving, releases the controller too, and the log says what is wrong. The video area is found again when the viewer's window changes its size.
 - **Your progress is not lost when its file is damaged.** Until now Leonida started empty and wrote over it. Now it keeps a copy, reads what it can, and says so in the log. The same goes for the Lab's labels. An API key that could not be deleted is reported.
+- **Scanning with WAiNK: bushes no longer end the search.** When something shakes the controller all the time, Leonida goes a few steps on and listens again. When it gives up it says why.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
