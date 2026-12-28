@@ -69,20 +69,21 @@ class Decision(BaseModel):
     observation: str = Field(description="What is on screen right now that matters, in at most 20 words.")
     reasoning: str = Field(description="Why this action, in at most 15 words.")
     action: AnyAction
-    button: Button = Field(description="Xbox button to tap for 'interact' or 'talk'; 'none' otherwise.")
+    button: Button = Field(description="Xbox button to press for 'interact' or 'talk', or to hold down during 'swim' "
+                                       "(dive, go up); 'none' otherwise.")
     hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
                                             "how long to push the stick; for autodrive: when to check again.")
     speed: float = Field(description="Throttle/sprint intensity multiplier 0.2-1.0.")
     stick_x: float = Field(description="map_cursor: cursor direction; look: camera turn; walk: direction when not "
-                                       "going to the pin. -1 (left) .. 1 (right); "
+                                       "going to the pin; swim: direction. -1 (left) .. 1 (right); "
                                        "else 0.")
     stick_y: float = Field(description="map_cursor: cursor direction; look: camera tilt; walk: direction when not "
-                                       "going to the pin, 1 = ahead. -1 (down) .. 1 (up); "
+                                       "going to the pin, 1 = ahead; swim: 1 = ahead. -1 (down) .. 1 (up); "
                                        "else 0.")
     zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
-    target_x: float = Field(description="approach only: horizontal position of the item in THIS frame, 0 (left "
+    target_x: float = Field(description="approach, study, defend: horizontal position of the item or animal in THIS frame, 0 (left "
                                         "edge) .. 1 (right edge); else 0.5.")
-    target_y: float = Field(description="approach only: vertical position of the item in THIS frame, 0 (top) .. "
+    target_y: float = Field(description="approach, study, defend: vertical position of the item or animal in THIS frame, 0 (top) .. "
                                         "1 (bottom); else 0.5.")
     progress_note: str = Field(description="Memory for your next turn, in at most 20 words: progress, "
                                            "landmarks, next step.")

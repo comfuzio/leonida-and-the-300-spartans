@@ -17,6 +17,7 @@ from foot import TrackResult
 
 KEYPAD = ("123", "456", "789", " 0 ")  # a phone's; the usual one in games
 MAX_CODE = 12
+MAX_CLUES = 8  # that the AI gets back
 
 RULES = """\
 Buildings, clues, water and animals. Fill in `scene` only when one of these is on screen, else null. The guide, \
@@ -27,11 +28,12 @@ you walk into them; others show a prompt (interact, hold it if the prompt asks f
 a lift and choose the floor in its menu. If the target seems to be right here but is not in view, it is probably on \
 another floor. Write the floor, the rooms you searched and the way out in progress_note.
 - Clues: walk up to notes, screens, writing on walls and things on desks that may matter, read them, and copy the \
-useful part (codes digit by digit) into scene.clue. You get the clues back in the telemetry. Close a note with \
-the prompt it shows.
+useful part (codes digit by digit) into scene.clue. You get the clues back in the telemetry, also for the next targets: \
+do not copy one again that is listed there. clues_from_earlier_sessions may come from another playthrough, where codes can \
+differ: read them again in the game if you can. Close a note with the prompt it shows.
 - Locks and safes: only when the objective needs it opened. Use enter_code with the digits in scene.code and the key that is \
 highlighted now in scene.key; it moves over a number pad (1 2 3 on top, 0 at the bottom) and presses each digit. Check \
-the display, then confirm with interact. A code read in this game is better than one from a guide, because some differ \
+the display, then confirm with interact. If telemetry says code_interrupted, clear the display first. A code read in this session is better than one from a guide, because some differ \
 between games. Never guess codes. If the lock works in another way (dial, drill, hacking), follow its prompts with interact, or \
 walk with stick_x to push the left stick.
 - swim: in the water, pushes stick_x/stick_y (0, 1 = ahead) while `button` is held down, for hold_seconds. Set \
@@ -88,13 +90,30 @@ class AirWatch:
         self._rate = 1.0 / self.BREATH_S
         self._bar: float | None = None
         self._bar_t = float("-inf")
+        self._rises = 0  # readings in a row above ``_bar``
+        self._sure = True  # False: somebody else had the controller since, see ``doubt``
 
     @property
     def underwater(self) -> bool:
         return self._air is not None
 
+    @property
+    def measured(self) -> bool:
+        """The meter was read during this dive; else the air is only a guess."""
+        return self._read
+
+    @property
+    def sure(self) -> bool:
+        return self._sure
+
+    def doubt(self) -> None:
+        """The player has the game (pause, co-pilot): the character may be out of the water by now. Nothing runs
+        low until the meter or the AI says that it is still below; the time in between counts then."""
+        self._sure = self._air is None
+
     def dive(self, now: float) -> None:
         """The dive button was pressed: count from here, whatever the next picture shows."""
+        self._sure = True
         if self._air is None:
             self._air, self._t = 1.0, now
 
@@ -116,11 +135,15 @@ class AirWatch:
         """The meter read from the picture (``read_air``). It only fills up at the surface."""
         if air is None:
             return
-        before, self._bar, self._bar_t = self._bar, air, now
+        before, self._bar_t = self._bar, now
         if before is not None and air > before + 0.02:
-            self.reset()
-            self._bar, self._bar_t = air, now
-        elif self.underwater or (before is not None and air < before):
+            self._rises += 1
+            if self._rises >= 2:  # one alone may be misread, and would end the way up
+                self.reset()
+                self._bar, self._bar_t = air, now
+            return
+        self._bar, self._rises = air, 0
+        if self.underwater or (before is not None and air < before):
             self.report(True, air, now)
 
     def sees_bar(self, now: float) -> bool:
@@ -128,7 +151,7 @@ class AirWatch:
         return now - self._bar_t < 3.0
 
     def left(self, now: float) -> float | None:
-        return None if self._air is None else max(0.0, self._air - self._rate * max(0.0, now - self._t))
+        return None if self._air is None or not self._sure else max(0.0, self._air - self._rate * max(0.0, now - self._t))
 
     def low(self, now: float) -> bool:
         left = self.left(now)
@@ -155,6 +178,25 @@ class Aim:
         self._on = self._on + 1 if near else 0
         turn = [0.0 if abs(v) <= self.close / 2 else max(-0.6, min(0.6, self.gain * v)) for v in (dx, dy)]
         return turn[0], turn[1], self._on >= self.steady
+
+
+def pick_clues(clues: list[str], limit: int = MAX_CLUES) -> list[str]:
+    """The clues worth telling the AI, in their order (oldest first). Only when there are too many, some are left
+    out: first what a newer one says in other words, then those without a number, then the oldest."""
+    def parts(text: str) -> tuple[list[str], set[str]]:
+        return re.findall(r"\d+", text), set(re.findall(r"[^\W\d]+", text.lower()))
+
+    def says_the_same(a: str, b: str) -> bool:
+        (na, wa), (nb, wb) = parts(a), parts(b)
+        return na == nb and len(wa & wb) >= 0.6 * min(len(wa), len(wb))
+
+    clues = list(dict.fromkeys(clues))
+    while len(clues) > limit:
+        drop = next((i for i, c in enumerate(clues) if any(says_the_same(c, n) for n in clues[i + 1:])), None)
+        if drop is None:
+            drop = next((i for i, c in enumerate(clues) if not re.search(r"\d", c)), 0)
+        del clues[drop]
+    return clues
 
 
 def clean_code(code: str) -> str:

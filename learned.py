@@ -174,6 +174,10 @@ class LearnedSteps:
         self._write("INSERT OR REPLACE INTO facts (game, kind, topic, text, updated) VALUES (?, ?, ?, ?, ?)",
                     (game, kind, " ".join(topic.lower().split()), text, time.time()))
 
+    def forget_facts(self, game: str, kind: str, topic: str) -> None:
+        self._write("DELETE FROM facts WHERE game = ? AND kind = ? AND topic = ?",
+                    (game, kind, " ".join(topic.lower().split())))
+
     def facts(self, game: str, kind: str, topic: str | None = None) -> list[tuple[str, str]]:
         """(topic, text), oldest first."""
         try:

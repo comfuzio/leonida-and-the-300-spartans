@@ -1,16 +1,20 @@
 """Buildings, number pads, air under water and animals. A simulated pad and drawn frames, no AI and no game."""
 
 import time
+from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import cv2
 import numpy as np
 import pytest
 
-from claude_brain import Decision, Scene, clamp_decision, system_rules
-from explore import KEYPAD, Aim, AirWatch, clean_code, code_steps, read_air
+import agent as agent_mod
+from claude_brain import BrainResult, Decision, Usage, Scene, clamp_decision, system_rules
+from explore import KEYPAD, Aim, AirWatch, clean_code, code_steps, pick_clues, read_air
 from foot import TrackResult
 from learned import LearnedSteps
+from missions import Target
 from profiles import GAME_PROFILES
 from test_agent_targets import decision, make_agent
 from test_foot import H, W, AxesPad, _feed_with_frame, _scene
@@ -103,6 +107,70 @@ def test_clues_come_back_in_the_next_session_for_this_goal_only(agent):
     assert "0212" not in agent._world_telemetry(0)
 
 
+def test_a_clue_from_one_target_helps_with_the_next(tmp_path):
+    a, *_ = make_agent(tmp_path, [Target("Read the note", "Read the note"), Target("Open the safe", "Open the safe")])
+    a.learned = LearnedSteps(":memory:")
+    feed(a, scene=scene(clue="Note: safe code 0212"))
+    feed(a, action="complete", target_status="collected_now")
+    assert a.target.name == "Open the safe" and "0212" in a._world_telemetry(0)
+
+
+def test_old_clues_are_told_apart_and_go_when_the_goal_is_done(agent):
+    feed(agent, scene=scene(clue="Note: 0212"))
+    assert "clues_read_in_the_game: Note: 0212" in agent._world_telemetry(0)
+    assert "earlier" not in agent._world_telemetry(0)
+    agent._clues = []  # a new session
+    for _ in range(2):  # the AI repeats what the telemetry says: that does not make it new
+        told = agent._world_telemetry(0)
+        assert "another playthrough): Note: 0212" in told and "clues_read_in_the_game" not in told
+        feed(agent, scene=scene(clue="Note: 0212"))
+    feed(agent, target_status="not_here")
+    assert agent.learned.facts(agent.cfg.game, "clue", "single")
+    feed(agent, action="complete", target_status="collected_now")
+    assert not agent.learned.facts(agent.cfg.game, "clue", "single")
+
+
+def test_a_dry_run_keeps_and_deletes_nothing(agent):
+    feed(agent, scene=scene(clue="Note: 0212"))
+    agent.pad.dry_run = True
+    feed(agent, scene=scene(clue="Wall: 99", studied=["Deer"]))
+    assert "Wall: 99" in agent._world_telemetry(0) and agent.studied == {"deer"}  # for this run only
+    feed(agent, action="complete", target_status="collected_now")
+    assert [t for _, t in agent.learned.facts("", "clue")] == ["Note: 0212"]
+    assert not agent.learned.facts("", "studied")
+
+
+def test_other_words_for_a_clue_do_not_push_out_a_code(agent):
+    feed(agent, scene=scene(clue="Desk note: safe 0212"))
+    for i in range(12):
+        feed(agent, scene=scene(clue="Poster: gym hours" + " today" * i))
+    assert "0212" in agent._world_telemetry(0)
+
+
+def test_clues_are_only_left_out_when_there_are_too_many():
+    few = ["left 3 right 2", "right 3 left 2", "red wire first", "blue wire first"]
+    assert pick_clues(few) == few
+    assert pick_clues(["a 1", "door is red", "b 2", "c 3"], 3) == ["a 1", "b 2", "c 3"]
+    assert pick_clues(["a 1", "b 2", "c 3"], 2) == ["b 2", "c 3"]
+    assert pick_clues(["safe code 0212", "safe code 0272", "the code of the safe: 0212"], 2) \
+        == ["safe code 0272", "the code of the safe: 0212"]
+
+
+@pytest.mark.parametrize("stop", ["pause", "other buttons"])
+def test_an_interrupted_code_does_not_count_as_typed(agent, stop):
+    code = dict(action="enter_code", scene=scene(code="0212", key="5"))
+    for _ in range(3):
+        feed(agent, **code)
+        assert agent._macro and "code_interrupted" not in agent._world_telemetry(0)
+        agent._run_macro()
+        if stop == "pause":
+            agent.set_paused(True), agent.set_paused(False)
+        else:
+            agent._press([("B", 0.1)], "leave")
+            agent._cancel_macro()
+        assert "code_interrupted: 0212" in agent._world_telemetry(0) and not agent._codes
+
+
 def test_studied_animals_are_remembered_and_not_studied_again(agent):
     agent.cfg.objective = "Study all animals"
     feed(agent, scene=scene(studied=["American Alligator", "Flamingo"]))
@@ -193,7 +261,10 @@ def test_something_above_blocks_the_way_up_the_ai_is_asked(agent):
     agent._apply(None, None, False, None)
     agent._surfacing -= 9
     agent._apply(None, None, False, None)
-    assert "find the way out" in agent._foot_event and not agent.pad.state.buttons
+    assert "find the way out" in agent._foot_event and agent.pad.state.buttons == {"A"}  # until the AI has looked
+    feed(agent, action="swim", stick_x=1, hold_seconds=5, scene=scene(underwater=True, air=0.1))
+    agent._apply(None, None, False, None)
+    assert agent.action == "swim" and agent.pad.state.lx == 1 and not agent.pad.state.buttons
 
 
 def test_unknown_surface_button_presses_nothing_but_warns(agent):
@@ -214,6 +285,14 @@ def test_answers_from_before_scene_still_load():
 def test_numbers_are_kept_in_range():
     d = clamp_decision(decision(scene=scene(air=7, clue="  a \n b  ", studied=["", "Cat "])))
     assert d.scene.air == 1 and d.scene.clue == "a b" and d.scene.studied == ["Cat"]
+
+
+def test_the_answer_format_agrees_with_the_rules():
+    """What the new actions need must not be described as being for other actions only."""
+    about = {k: v.get("description", "") for k, v in Decision.model_json_schema()["properties"].items()}
+    for action, fields in dict(swim=("button", "stick_x", "stick_y"), study=("target_x", "target_y"),
+                               defend=("target_x", "target_y")).items():
+        assert all(action in about[f] for f in fields), action
 
 
 def test_the_rules_name_every_new_action():
@@ -253,7 +332,7 @@ def test_filling_up_means_at_the_surface():
     for t, air in enumerate((.98, .60, .30)):
         w.see_bar(air, t)
     assert w.low(2) and w.sees_bar(2)
-    w.see_bar(.45, 3)
+    w.see_bar(.45, 3), w.see_bar(.50, 3.5)
     assert not w.underwater
     w.see_bar(.98, 4), w.see_bar(.98, 5), w.see_bar(None, 6)
     assert not w.underwater and not w.sees_bar(9)
@@ -270,5 +349,210 @@ def test_the_meter_on_screen_starts_the_way_up_without_the_ai(agent):
     agent._apply(None, None, False, _hud(2))
     assert agent.pad.state.buttons == {"A"}
     agent._air_look_t -= 1
-    agent._apply(None, None, False, _hud(4))  # it fills up: he is at the surface
+    agent._apply(None, None, False, _hud(4))  # it fills up ...
+    assert agent.pad.state.buttons == {"A"}
+    agent._air_look_t -= 1
+    agent._apply(None, None, False, _hud(4))  # ... twice: he is at the surface
     assert not agent.pad.state.buttons and not agent.air.underwater
+
+
+# ---------------------------------------------------------------- the way up, with a fake clock
+@pytest.fixture
+def clock(monkeypatch):
+    c = NS(t=1000.0)
+    monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: c.t, time=lambda: c.t))
+    return c
+
+
+def answer(a, clock, **kw):
+    a._last_plan_t = clock.t
+    _feed_with_frame(a, decision(**kw), None)
+
+
+def step(a, clock, seconds=0.1):
+    a._apply(None, None, False, None)
+    clock.t += seconds
+
+
+def climb(a, clock, air=0.3):
+    answer(a, clock, action="swim", hold_seconds=9, scene=scene(underwater=True, air=air))
+    step(a, clock)
+    assert a.pad.state.buttons == {"A"}
+
+
+@pytest.mark.parametrize("action", ["scan", "wheelie", "enter_code", "open_map", "interact", "follow_gps", "autodrive"])
+def test_no_answer_interrupts_the_way_up(agent, clock, action):
+    agent.cfg.scan = agent.cfg.wheelie = True
+    agent.pad.rumble = None
+    climb(agent, clock)
+    answer(agent, clock, action=action, button="B", scene=scene(underwater=True, air=0.3, code="0212", key="5"))
+    assert agent.scan is None and agent.ride is None and not agent._macro and not agent.pad.taps
+    step(agent, clock)
+    assert agent.pad.state.buttons == {"A"}
+
+
+def test_an_answer_for_the_moment_before_the_climb_is_dropped(agent, clock):
+    answer(agent, clock, action="swim", hold_seconds=9, scene=scene(underwater=True, air=0.36))
+    agent._pending = Future()
+    clock.t += 5
+    step(agent, clock)
+    assert agent._surfacing is not None and agent._pending is None
+
+
+def test_a_failed_call_on_the_way_up_is_made_again(agent, clock):
+    calls = []
+
+    def submit(*_):
+        calls.append(clock.t)
+        f = Future()
+        f.set_result(BrainResult(None, 0.0, 0.0, 0, 0, "m", "no connection"))
+        return f
+    agent._pool.shutdown(wait=False)
+    agent._pool = NS(submit=submit, shutdown=lambda **_: None)
+    nothing, frame = NS(found=False, color="", error=0.0), np.zeros((90, 160, 3), np.uint8)
+    climb(agent, clock)
+    start = clock.t
+    for i in range(150):
+        agent.air.see_bar(0.3 - i / 1000, clock.t)
+        agent._collect_planner()
+        agent._maybe_plan(frame, nothing, nothing, False)
+        step(agent, clock)
+    assert calls[0] - start > 7.5 and len(calls) >= 3  # the meter is enough before that
+
+
+def test_no_scan_under_water(agent, clock):
+    agent.cfg.scan, agent.pad.rumble = True, None
+    answer(agent, clock, action="scan", scene=scene(underwater=True, air=0.9))
+    assert agent.scan is None and agent.action == "wait"
+    answer(agent, clock, action="scan", scene=scene(underwater=False))
+    assert agent.scan is not None
+
+
+def test_low_air_stops_the_typing(agent, clock):
+    answer(agent, clock, action="enter_code", scene=scene(underwater=True, air=0.36, code="0212", key="5"))
+    assert agent._macro and not agent._watch_air(None, clock.t)
+    clock.t += 5
+    assert agent._watch_air(None, clock.t) and not agent._macro and agent.pad.state.buttons == {"A"}
+
+
+def test_a_deep_dive_goes_up_without_a_break(agent, clock):
+    climb(agent, clock)
+    for _ in range(200):  # 20 s, and the AI has not answered yet
+        step(agent, clock)
+        assert agent.pad.state.buttons == {"A"}
+    answer(agent, clock, action="wait", hold_seconds=9, scene=scene(underwater=True, air=0.1))
+    step(agent, clock)
+    assert agent.pad.state.buttons == {"A"}  # waiting is no way out
+
+
+def test_after_the_ais_try_it_goes_up_again(agent, clock):
+    climb(agent, clock)
+    while agent._climb_asked is None:
+        step(agent, clock)
+    answer(agent, clock, action="swim", stick_x=1, hold_seconds=3, scene=scene(underwater=True, air=0.15))
+    held = []
+    for _ in range(40):
+        step(agent, clock)
+        held.append("A" in agent.pad.state.buttons)
+    assert not any(held[:29]) and all(held[32:])
+
+
+def test_the_button_is_let_go_when_the_ai_never_answers(agent, clock):
+    climb(agent, clock)
+    for _ in range(310):
+        step(agent, clock)
+    assert not agent.pad.state.buttons and agent._surfacing is None
+
+
+def test_without_any_meter_it_goes_up_once_per_dive(agent, clock):
+    starts, was = 0, False
+    for i in range(1800):  # three minutes with scuba gear
+        if i % 60 == 0:
+            answer(agent, clock, action="swim", button="RB", hold_seconds=6, scene=scene(underwater=True))
+        step(agent, clock)
+        starts, was = starts + (agent._surfacing is not None and not was), agent._surfacing is not None
+    assert starts == 1 and agent.pad.state.buttons == {"RB"}
+    assert "scuba" in agent._world_telemetry(clock.t) and "LOW" not in agent._world_telemetry(clock.t)
+    answer(agent, clock, action="wait", scene=scene(underwater=False))
+    step(agent, clock)
+    answer(agent, clock, action="swim", button="RB", hold_seconds=6)
+    clock.t += 30
+    step(agent, clock)
+    assert agent.pad.state.buttons == {"A"}  # the next dive is watched again
+
+
+def test_one_misread_meter_does_not_end_the_way_up(agent, clock):
+    answer(agent, clock, action="swim", button="RB", hold_seconds=9)
+    for air in (.40, .34, .37, .33, .36, .32):
+        agent.air.see_bar(air, clock.t)
+        step(agent, clock, 0.5)
+        assert agent.pad.state.buttons == ({"RB"} if air == .40 else {"A"})
+    for air in (.38, .45):
+        agent.air.see_bar(air, clock.t)
+    step(agent, clock)
+    assert not agent.pad.state.buttons and not agent.air.underwater
+
+
+def test_a_forgotten_scene_does_not_refill_the_air(agent, clock):
+    for i in range(300):
+        if i % 60 == 0:
+            answer(agent, clock, action="swim", button="RB", hold_seconds=6)
+        step(agent, clock)
+    assert agent.pad.state.buttons == {"A"}
+
+
+def test_two_answers_without_water_end_the_dive(agent, clock):
+    answer(agent, clock, action="swim", button="RB")
+    answer(agent, clock, action="look", scene=scene(underwater=True))
+    answer(agent, clock, action="walk")
+    assert agent.air.underwater
+    answer(agent, clock, action="walk")
+    assert not agent.air.underwater
+
+
+def test_after_a_pause_the_old_dive_needs_proof():
+    w = AirWatch()
+    w.report(True, 0.5, 0)
+    w.doubt()
+    assert w.left(60) is None and not w.low(60)
+    w.report(True, -1, 60)
+    assert w.low(60)  # still below: the time in between counts
+    w.doubt(), w.see_bar(.30, 61)
+    assert w.low(61)
+
+
+@pytest.mark.parametrize("who", ["pause", "co-pilot"])
+def test_nothing_is_pressed_on_land_after_the_player_had_the_game(agent, who):
+    """The real loop: the player swam ashore in the meantime."""
+    frame = np.random.default_rng(1).integers(0, 255, (180, 320, 3), np.uint8)
+    cap = NS(grab=lambda: frame.copy(), source_name="test", crop=None, backend="test", close=lambda: None)
+    player = NS(player_has_control=who == "co-pilot")
+    agent.copilot, agent._capture = player, cap
+    agent.brain.usage = Usage()
+    agent.brain.decide = lambda *_: BrainResult(None, 0.0, 0.0, 0, 0, "m", "no answer")
+    agent.air.report(True, 0.0, time.monotonic())
+    pressed, ticks = set(), []
+    hold = agent.pad.hold
+    agent.pad.hold = lambda b: (pressed.add(b), hold(b))
+    agent.cb.stats = lambda s: ticks.append(s["action"])
+
+    def wait_for(cond):
+        end = time.monotonic() + 10
+        while not cond() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert cond()
+
+    agent.start()
+    if who == "pause":
+        agent.set_paused(True)
+    try:
+        theirs = "PAUSED" if who == "pause" else "YOU (co-pilot)"
+        wait_for(lambda: theirs in ticks)
+        pressed.clear()
+        agent.set_paused(False)
+        player.player_has_control = False
+        n = len(ticks)
+        wait_for(lambda: len(ticks) >= n + 8)
+    finally:
+        agent.stop()
+    assert ticks[-1] != theirs and not pressed
