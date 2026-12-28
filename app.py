@@ -36,7 +36,7 @@ from achievement_planner import PlanResult, plan_achievement, plan_from_guide, p
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, MAX_FPS, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
-from claude_brain import DEFAULT_MODEL, estimate_cost, system_rules
+from claude_brain import DEFAULT_MODEL, Action, estimate_cost, system_rules
 from controller import BUTTONS
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
@@ -1819,9 +1819,7 @@ class MainWindow(QMainWindow):
             return
         s = rec.samples[self._lab_index()]
         actions = split_list(self.lab_actions.text())
-        allowed = {"follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                   "interact", "talk", "reps", "unstuck_reverse",
-                   "wait", "complete"}
+        allowed = set(get_args(Action))
         bad = [a for a in actions if a not in allowed]
         if bad:
             QMessageBox.warning(self, "Label", f"Unknown action(s): {', '.join(bad)}\n\nUse: {', '.join(sorted(allowed))}")
@@ -2519,7 +2517,7 @@ class MainWindow(QMainWindow):
                           autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
                           autodrive_faster=game.autodrive_faster,
                           struggle_button=game.struggle_button, wheelie=game.wheelie,
-                          run_button=game.run_button, scan=game.scan,
+                          run_button=game.run_button, scan=game.scan, couple=game.couple,
                           autodrive_long=self.autodrive_long.isChecked(),
                           max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),

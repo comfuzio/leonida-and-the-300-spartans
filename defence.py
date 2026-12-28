@@ -15,7 +15,7 @@ W = 1024  # the prompt was measured in a picture this wide
 R = 11  # radius of its outer ring there
 
 
-def _icon() -> tuple[np.ndarray, np.ndarray]:
+def _icon(k: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
     """The Square button as the game draws it: a white disc with a dark square outline on it."""
     n = 2 * R + 3
     big, m = 8, np.full((n * 8, n * 8), 15, np.uint8)
@@ -25,7 +25,7 @@ def _icon() -> tuple[np.ndarray, np.ndarray]:
     for half, colour in ((4.6, 20), (3.0, 255)):
         a, b = int(mid[0] - half * big), int(mid[0] + half * big)
         cv2.rectangle(m, (a, a), (b, b), colour, -1)
-    return cv2.resize(m, (n, n), interpolation=cv2.INTER_AREA)
+    return cv2.resize(m, (round(n * k),) * 2, interpolation=cv2.INTER_AREA)
 
 
 _SQUARE = _icon()
@@ -87,16 +87,17 @@ class Danger:
         self._held_since = float("-inf")
         self._bars, self._bars_since = 0, 0.0
 
-    def update(self, now: float, frame: np.ndarray, watch_prompt: bool = True) -> str | None:
+    def update(self, now: float, frame: np.ndarray, watch_prompt: bool = True, offer: bool = False) -> str | None:
         """-> "held", "free", "police", "calm" when that has just begun, else None. ``watch_prompt``: in quiet
-        moments on foot a Square prompt is an offer (sleep, sit down), not a struggle."""
+        moments on foot a Square prompt is an offer (sleep, sit down), not a struggle. ``offer``: it certainly is one
+        now (couple.py), and pressing it quickly would be punches."""
         if police_bar(frame):
             if now - self._bar_t >= CALM_S:
                 self._bars, self._bars_since = 0, now
             self._bars += 1
             self._bar_t = now
         again = now - self._prompt_t < 15.0  # who has just been shaken off may grab again
-        if (watch_prompt or again or self.wanted) and struggle_prompt(frame) > PROMPT:
+        if not offer and (watch_prompt or again or self.wanted) and struggle_prompt(frame) > PROMPT:
             if now - self._prompt_t >= HELD_S:
                 self._held_since = now
             self._prompt_t = now

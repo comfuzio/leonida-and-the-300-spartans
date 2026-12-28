@@ -71,6 +71,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `homing.py` | Walks closer to a place to scan by the controller's vibration |
+| `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |
+| `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |

@@ -35,6 +35,7 @@ from homing import Hunt
 from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
+from couple import ACTIONS as COUPLE_ACTIONS, Couple
 from defence import MASH_S, Danger
 from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
@@ -49,7 +50,7 @@ cv2.setNumThreads(min(4, cv2.getNumberOfCPUs()))
 
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
-NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie", "scan"}
+NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie", "scan", *COUPLE_ACTIONS}
 LOOK_DEAD = 0.4  # GTA VI barely turns the camera below this (measured: 0.4 for 0.4 s moves the view by 7 px)
 
 
@@ -105,6 +106,7 @@ class AgentConfig:
     run_button: str = "A"  # how to run on foot: tapped all the time, or "L3" (clicked once or twice)
     wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
     scan: bool = False  # ... and how to scan a place with the phone (scan.py)
+    couple: bool = False  # ... and the partner menu, kisses and holding hands (couple.py)
     stream_delay_s: float = 0.0  # from the game to this PC and back: steer and brake for where the vehicle is then
     keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
@@ -120,6 +122,7 @@ class Callbacks:
     queue_changed: Callable[[], None] = lambda: None
 
 
+OFFER_S = 1.5  # after L2 is let go, the picture may still show the partner's Square sign
 BLACK_S = 1.5  # black for longer than a cut or a door: nothing can be seen, so nothing is pressed
 FROZEN_S = 2.0  # driving or walking, and not one new picture: the capture hangs
 SHOW_S = 1 / 15  # the window gets a picture and the numbers this often
@@ -254,6 +257,9 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
+        self.task: Couple | None = None  # a small state machine that has the pad for a moment
+        self._task_key = ""  # the button it keeps down
+        self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
         self._looming = Looming()
@@ -328,6 +334,9 @@ class Agent:
         self._macro_held = []
         self.ride = None
         self.scan = None
+        if self.task is not None:
+            self.task = None
+            self.action, self._action_until = "wait", 0.0  # not started again by itself
 
     def set_paused(self, paused: bool) -> None:
         if paused:
@@ -383,6 +392,7 @@ class Agent:
                         self.cb.log(f"WARNING: No frames from {cap.source_name} ({why}) - controls released.")
                         window_missing_logged = True
                     self._frame_t = None
+                    self._drop_task()
                     self._stop.wait(1.0)
                     continue
                 arrived, taken = getattr(cap, "frame_t", None), time.monotonic()
@@ -448,6 +458,7 @@ class Agent:
                     label = "GAME NOT IN FRONT"
                 elif blind == "black":
                     self.pad.release_all()
+                    self._drop_task()
                     self.steer.reset()
                     self.turn_round.reset()
                     self._warm_up_stuck()
@@ -460,6 +471,10 @@ class Agent:
                     quick = True
                     self._scan_on(frame)
                     label = "scan"
+                elif self.task is not None:
+                    quick = True
+                    self._task_on(frame, fresh, reading, compass)
+                    label = self.action
                 else:
                     if self._player_drove:  # control just came back: look again before acting
                         self._player_drove = False
@@ -689,6 +704,8 @@ class Agent:
             telemetry += "\n- wheelie_available: True"
         if self.cfg.scan:
             telemetry += "\n- scan_available: True"
+        if self.cfg.couple:
+            telemetry += "\n- partner_available: True"
         if self.pad.dry_run:
             telemetry += ("\n- dry_run: True (no input reaches the game; the screen will not react to your "
                           "actions - that is expected, not a failed press)")
@@ -1024,6 +1041,14 @@ class Agent:
             if why:
                 self.cb.log(f"No scan: {why}.")
                 d.action = "wait"
+        if d.action in COUPLE_ACTIONS:
+            why = ("not known for this game" if not self.cfg.couple
+                   else "not with the police around" if self.danger.wanted
+                   else "somebody is a danger here" if "hostile_npc" in d.hazards_seen
+                   else "something is in the way" if d.action == "partner_hands" and d.hazards_seen else "")
+            if why:
+                self.cb.log(f"No {d.action}: {why}.")
+                d.action = "wait"
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
         self._approach = self._approach_track = self._approach_start = None
@@ -1113,6 +1138,11 @@ class Agent:
             self.pad.release_all()
             self.scan = Hunt(time.monotonic(), self.pad.rumble)
             self.cb.log("Scan: opening the phone's scan camera. No AI calls until it is over.")
+        elif d.action in COUPLE_ACTIONS:
+            self.pad.release_all()
+            self.look.reset()
+            self._task_key = ""
+            self.task = Couple(d.action, time.monotonic(), d.hold_seconds, (d.stick_x, d.stick_y))
         elif d.action in ONE_SHOT:
             btn = (self.cfg.open_map_button if d.action == "open_map"
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
@@ -1476,7 +1506,8 @@ class Agent:
         if not self.cfg.struggle_button or self.pad.dry_run:
             return
         in_vehicle = self.action in ("follow_gps", "autodrive", "unstuck_reverse") or self.autodriving
-        event = self.danger.update(time.monotonic(), frame, in_vehicle or self.action == "fight")
+        now = time.monotonic()
+        event = self.danger.update(now, frame, in_vehicle or self.action == "fight", offer=now < self._offer_t)
         if event == "held":
             self.cb.log(f"Somebody is grabbing the character - pressing {self.cfg.struggle_button} to break free.")
             self._cancel_macro()
@@ -1552,6 +1583,57 @@ class Agent:
             self.action, self._action_until = "wait", 0.0
             self.cb.log(f"Scan {'done' if scan.ok else 'failed'}: {scan.why}.")
             self._foot_event = f"the scan {'worked' if scan.ok else 'did not work'}: {scan.why}"
+
+    # ------------------------------------------------------------- what couple.py does
+    def _drop_task(self) -> None:
+        """The picture is gone: whatever was held has been let go, and nothing goes on from here."""
+        if self.task is not None:
+            self.cb.log(f"{self.task.name}: stopped, the picture is gone.")
+            self._foot_event = f"{self.action} was stopped because the picture was gone - look again"
+            self.task = None
+            self.action, self._action_until = "wait", 0.0
+
+    def _task_on(self, frame: np.ndarray, fresh: bool, reading, compass) -> None:
+        """One step of it; when it is over, everything is let go and the AI goes on."""
+        task = self.task
+        if task is None:  # stopped just now
+            return
+        now = time.monotonic()
+        p = task.update(frame, now, fresh)
+        if getattr(task, "offer", False):
+            self._offer_t = now + OFFER_S
+        self._watch_danger(frame)  # somebody grabbing the character ends it
+        if self.danger.wanted and self.task is task:
+            self._cancel_macro()
+        if self.task is not task:
+            self.pad.release_all()
+            return
+        rx = 0.4 * self.look.update(steering_source(reading, compass, prefer_compass=True), 0.5).steer if p.follow else 0.0
+        self.pad.set_axes(lx=p.lx, ly=p.ly, rx=rx, ry=0.0, lt=p.lt, rt=p.rt)
+        if p.keep != self._task_key:
+            if self._task_key:
+                self.pad.release(self._task_key)
+            if p.keep:
+                self.pad.hold(p.keep)
+            self._task_key = p.keep
+        if p.press:
+            self.pad.tap(p.press, p.hold)
+        while task.log:
+            self.cb.log(task.log.pop(0))
+        if self.task is not task:  # stopped from another thread meanwhile
+            self.pad.release_all()
+        elif task.done:
+            self.task = None
+            self.pad.release_all()
+            self.look.reset()
+            self._warm_up_stuck()
+            what, self.action, self._action_until = self.action, "wait", 0.0
+            self.cb.log(f"{task.name}: {what} {'done' if task.ok else 'not done'}: {task.why}.")
+            if what == "partner_switch" and task.ok:
+                others = [c.name for c in self.behaviour.characters if c.name != self.behaviour.current_character]
+                if len(others) == 1 and len(self.behaviour.characters) == 2:
+                    self.behaviour.current_character = others[0]
+            self._foot_event = f"{what} {'is over' if task.ok else 'did not work'}: {task.why}"
 
     # ------------------------------------------------------------- autodrive
     @property
