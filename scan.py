@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from capture import middle_16_9
+
 SIZE = (1024, 576)  # the picture everything here was measured in
 MID = (512, 288)  # the frame of the scan camera
 
@@ -72,6 +74,8 @@ def _white(f: np.ndarray, box: tuple[int, int, int, int]) -> float:
 
 
 def fit(frame: np.ndarray) -> np.ndarray:
+    """The picture as it was measured. Of an ultrawide one the middle: squeezed together, nothing fits any more."""
+    frame = middle_16_9(frame)
     if (frame.shape[1], frame.shape[0]) == SIZE:
         return frame
     return cv2.resize(frame, SIZE, interpolation=cv2.INTER_AREA)

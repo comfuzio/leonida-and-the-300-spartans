@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from capture import middle_16_9
+
 SIZE = (1024, 576)  # the picture everything here was measured in
 CROP = (440, 340, 590, 520)  # x0, y0, x1, y1: the bike seen from behind
 SEEN = 0.75  # how plate-like the best spot has to be
@@ -197,6 +199,7 @@ class Wheelie:
         if self._end_t is not None:
             self.done = now - self._end_t >= STOP_S
             return Pad(brake=0.0 if self.done else 0.55)
+        frame = middle_16_9(frame)
         if (frame.shape[1], frame.shape[0]) != SIZE:
             frame = cv2.resize(frame, SIZE, interpolation=cv2.INTER_AREA)
         steer = now - self._steer_t >= (0.02 if self._up_t is None else 0.05)

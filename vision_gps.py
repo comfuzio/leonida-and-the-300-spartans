@@ -11,9 +11,12 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 import cv2
 import numpy as np
+
+from capture import width_16_9
 
 TUNED_AT = 24.0  # pictures per second when the steering below was tuned; it works the same at any other rate
 
@@ -167,6 +170,29 @@ def aim_point(way: list[tuple[float, float]], player: tuple[float, float], off: 
     return best
 
 
+@lru_cache(maxsize=8)
+def _wide_layouts(layouts: tuple[MinimapLayout, ...], part: float) -> tuple[MinimapLayout, ...]:
+    """Where the minimap can be in an ultrawide picture, of which 16:9 would be this ``part``: in the corner, or
+    where 16:9 has it. Nobody knows, so the player arrow has to tell."""
+    return tuple(MinimapLayout((left + lay.roi[0] * part, lay.roi[1], left + lay.roi[2] * part, lay.roi[3]), lay.center)
+                 for left in (0.0, (1.0 - part) / 2) for lay in layouts)
+
+
+def _washed_out(gray: np.ndarray) -> tuple[float, float] | None:
+    """(black, white) of a part of the picture with a HUD arrow in it, when neither is what it should be: HDR
+    that is shown without being converted. None for a normal picture: the arrow and its disc are black and white."""
+    lo, hi, _, _ = cv2.minMaxLoc(gray)
+    return (lo, hi) if lo > 36 and 60 < hi - lo and hi < 225 else None
+
+
+def _restored(picture: np.ndarray, levels: tuple[float, float] | None) -> np.ndarray:
+    """The picture with its black and white where they belong, so that the measured colours hold again."""
+    if levels is None:
+        return picture
+    lo, hi = levels
+    return cv2.LUT(picture, np.uint8(np.clip(15 + (np.arange(256) - lo) * min(1.7, 235 / (hi - lo)), 0, 255)))
+
+
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
 
 
@@ -234,7 +260,7 @@ _ARROW = _arrow_picture()
 _ANGLES = np.deg2rad(np.arange(0, 360, 5)).astype(np.float32)
 
 
-def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
+def _arrow_heading(gray: np.ndarray, lay: MinimapLayout, least: float = 0.8) -> float | None:
     """Which way the player arrow points: radians, 0 = minimap up, + = right. Compares the arrow with
     a picture of it at every angle; it is only ~6 pixels tall, too few to look for its tip."""
     h, w = gray.shape[:2]
@@ -282,7 +308,7 @@ def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
     seen = seen - seen.mean()
     score = want @ seen / (np.linalg.norm(want, axis=1) * float(np.linalg.norm(seen)) + 1e-6)
     i = int(np.argmax(score))
-    if score[i] < 0.8:
+    if score[i] < least:
         return None
     a, b, c = float(score[i - 1]), float(score[i]), float(score[(i + 1) % len(score)])
     bend = a - 2 * b + c
@@ -291,6 +317,8 @@ def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
 
 
 ARROW_CONTRAST = 140  # _disc_score on real footage: ~210 with the arrow there, under 100 without
+ARROW_WEAK = 100  # from here on it counts too if it has the arrow's shape: small and pointing sideways, or pale
+ARROW_SURE = 0.9  # how much like it: drawn arrows 0.97 and more, round specks in the scenery up to 0.83
 
 
 class _HudPresence:
@@ -323,6 +351,8 @@ class GpsTracker:
         self.layout = 0  # which of cfg.roi + cfg.alternatives is on screen
         self._presence = _HudPresence()
         self._heading: float | None = None  # of the arrow in the current frame
+        self._levels: tuple[float, float] | None = None  # its black and white when it is washed out
+        self._wide = False  # ultrawide: the arrow has to say in every picture where the minimap is
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self._weights: np.ndarray | None = None
 
@@ -339,17 +369,32 @@ class GpsTracker:
 
     def _pick_layout(self, frame: np.ndarray, now: float) -> MinimapLayout:
         self._heading = None
+        self._levels, self._wide = None, False
         layouts = (MinimapLayout(self.cfg.roi, self.cfg.center), *self.cfg.alternatives)
         if len(layouts) == 1:
             return layouts[0]
+        width = width_16_9(frame)
+        if width != frame.shape[1]:
+            self._wide, layouts = True, _wide_layouts(layouts, width / frame.shape[1])
         gray = _gray_around(frame, layouts)
         scores = [_arrow_score(gray, lay) for lay in layouts]
         best = int(np.argmax(scores))
-        if self._presence.update(scores[best], self.cfg.hide_after_s, now):
-            self._heading = _arrow_heading(gray, layouts[best])
+        score = scores[best]
+        if ARROW_WEAK <= score < ARROW_CONTRAST:
+            self._heading = _arrow_heading(gray, layouts[best], ARROW_SURE)
+            if self._heading is not None:
+                score = ARROW_CONTRAST
+        if self._presence.update(score, self.cfg.hide_after_s, now):
+            if self._heading is None:
+                self._heading = _arrow_heading(gray, layouts[best])
             if best != self.layout:
                 self.layout, self._weights = best, None
-        return layouts[self.layout]
+        self.layout = min(self.layout, len(layouts) - 1)
+        lay = layouts[self.layout]
+        if self.shown:
+            h, w = gray.shape
+            self._levels = _washed_out(gray[int(lay.roi[1] * h):int(lay.roi[3] * h), int(lay.roi[0] * w):int(lay.roi[2] * w)])
+        return lay
 
     def again(self, last: GpsReading) -> GpsReading:
         """No new picture has come: the last reading still holds, but the time without a minimap goes on."""
@@ -436,10 +481,10 @@ class GpsTracker:
         cx, cy = int(lay.center[0] * w), int(lay.center[1] * h)
         center_px = (rx0 + cx, ry0 + cy)
         empty = GpsReading(False, 0.0, 0.0, 0, (rx0, ry0, rx1, ry1), center_px)
-        if h < 8 or w < 8 or self.hidden:
+        if h < 8 or w < 8 or self.hidden or self._wide and self._heading is None:
             return empty
 
-        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(_restored(roi, self._levels), cv2.COLOR_BGR2HSV)
         weights = self._annulus_weights(h, w, lay.center)
         # "name~1" ranges belong to "name" (a sampled colour whose hue wraps around red).
         masks: dict[str, np.ndarray] = {}
@@ -575,19 +620,27 @@ class CompassTracker:
     def analyze(self, frame: np.ndarray, now: float | None = None) -> CompassReading:
         fh, fw = frame.shape[:2]
         x0, y0, x1, y1 = self.cfg.roi
-        rx0, ry0, rx1, ry1 = int(x0 * fw), int(y0 * fh), int(x1 * fw), int(y1 * fh)
-        cx = int(self.cfg.center_x * fw)
+        # The bar is in the middle, as large as in 16:9. About a game that somebody else described, nothing is known.
+        wide = width_16_9(frame) if self.cfg.drop_pin else fw
+        left = (fw - wide) / 2
+        rx0, ry0, rx1, ry1 = int(left + x0 * wide), int(y0 * fh), int(left + x1 * wide), int(y1 * fh)
+        cx = int(left + self.cfg.center_x * wide)
         empty = CompassReading(False, 0.0, None, (rx0, ry0, rx1, ry1), cx)
         roi = frame[ry0:ry1, rx0:rx1]
         if not self.cfg.enabled or roi.size == 0:
             return empty
         band = cv2.cvtColor(frame[:max(ry1, 1)], cv2.COLOR_BGR2GRAY)
         hx, hy = self.cfg.heading
-        self._presence.update(_disc_score(band, hx * fw, hy * fh, 0.0078 * fh), self.cfg.hide_after_s,
-                              time.monotonic() if now is None else now)
-        if self._presence.hidden:
+        score = _disc_score(band, left + hx * wide, hy * fh, 0.0078 * fh)
+        levels = _washed_out(band[ry0:ry1, rx0:rx1])
+        if levels is not None and score >= ARROW_WEAK:
+            score = int(score * 235 / (levels[1] - levels[0]))
+        self._presence.update(score, self.cfg.hide_after_s, time.monotonic() if now is None else now)
+        if self._presence.hidden or wide != fw and not self._presence.seen:
             return empty
-        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        if not self._presence.seen:
+            levels = None
+        hsv = cv2.cvtColor(_restored(roi, levels), cv2.COLOR_BGR2HSV)
         min_area = self.cfg.min_area * fw * fh
         best: tuple[float, float, float, str] | None = None  # area, x, y, colour
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
@@ -601,14 +654,14 @@ class CompassTracker:
                         and (best is None or area > best[0])):
                     best = (area, x, y, name)
         if self.cfg.drop_pin and (best is None or best[3] != "teal"):
-            near = self._in_picture(frame, empty)
+            near = self._in_picture(frame, empty, levels)
             if near is not None:
                 return near
         if best is None:
             return empty
         _, mx, my, color = best
         mx_px, my_px = int(rx0 + mx), int(ry0 + my)
-        err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * fw)))
+        err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * wide)))
         return CompassReading(True, err, (mx_px, my_px), empty.roi_px, cx, color)
 
     def again(self, last: CompassReading) -> CompassReading:
@@ -617,7 +670,8 @@ class CompassTracker:
             self._presence.update(self._presence.score, self.cfg.hide_after_s, time.monotonic())
         return CompassReading(False, 0.0, None, last.roi_px, last.center_x_px) if self._presence.hidden else last
 
-    def _in_picture(self, frame: np.ndarray, empty: CompassReading) -> CompassReading | None:
+    def _in_picture(self, frame: np.ndarray, empty: CompassReading,
+                    levels: tuple[float, float] | None = None) -> CompassReading | None:
         """The destination's drop in the picture, with the distance below it. When the destination is out
         of view, the drop waits at the left or right edge."""
         if "teal" not in self.cfg.hsv_ranges or not self._presence.seen:
@@ -629,7 +683,7 @@ class CompassTracker:
         top = int(0.10 * h)  # below the bar, above the minimap
         view = img[top:int(0.75 * h)]
         lo, hi = self.cfg.hsv_ranges["teal"]
-        hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(_restored(view, levels), cv2.COLOR_BGR2HSV)
         found = None
         for x, y, _, like in _drops(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)), h):
             at_edge = min(x, w - x) < 0.03 * w
@@ -644,7 +698,7 @@ class CompassTracker:
         x, y, _, at_edge = found
         side = x / w - self.cfg.center_x
         # The bar shows about 83 degrees to each side; bring the angle in the picture to that scale.
-        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side / self.cfg.focal)) / 83
+        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side * fw / width_16_9(frame) / self.cfg.focal)) / 83
         return CompassReading(True, err, (int(x / scale), int((y + top) / scale)), empty.roi_px, empty.center_x_px, "teal")
 
 
@@ -687,6 +741,7 @@ def _minimap_drops(frame: np.ndarray, reading: GpsReading) -> list[tuple[float, 
     chart = frame[y0:y1, x0:x1]
     if chart.size == 0:
         return []
+    chart = _restored(chart, _washed_out(cv2.cvtColor(chart, cv2.COLOR_BGR2GRAY)))
     lo, hi = ROUTE_COLORS["teal"]
     mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
     return [(x, y) for x, y, *_ in _drops(mask, frame.shape[0])]
