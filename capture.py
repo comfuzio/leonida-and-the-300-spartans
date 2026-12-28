@@ -119,6 +119,23 @@ def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarra
     return cv2.resize(frame, (max_width, round(h * scale)), interpolation=cv2.INTER_AREA)
 
 
+WIDE = 1.85  # wider than this for its height: an ultrawide PC game, not 16:9 with a few rows cut off
+
+
+def width_16_9(frame: np.ndarray) -> int:
+    """How wide the picture would be in 16:9. Everything was measured there. Nobody has seen GTA VI at 21:9 yet;
+    as in other games, the picture is expected to show more at the sides, with everything as large as before."""
+    h, w = frame.shape[:2]
+    return round(h * 16 / 9) if w > WIDE * h else w
+
+
+def middle_16_9(frame: np.ndarray) -> np.ndarray:
+    """The part of an ultrawide picture that 16:9 would show; any other picture as it is."""
+    w = width_16_9(frame)
+    x0 = (frame.shape[1] - w) // 2
+    return frame[:, x0:x0 + w] if x0 else frame
+
+
 Rect = tuple[float, float, float, float]  # x0, y0, x1, y1 as fractions of the window
 
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from capture import middle_16_9, width_16_9
+
 W = 1024  # the prompt was measured in a picture this wide
 R = 11  # radius of its outer ring there
 
@@ -35,10 +37,11 @@ def struggle_prompt(frame: np.ndarray) -> float:
     """How surely a Square prompt hangs in the middle of the scene (0..1): somebody is pulling the
     character out of the vehicle or holding them."""
     h, w = frame.shape[:2]
+    wide = width_16_9(frame)
     part = frame[int(0.15 * h):int(0.85 * h), int(0.15 * w):int(0.85 * w)]
     g = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
-    if w != W:
-        g = cv2.resize(g, None, fx=W / w, fy=W / w, interpolation=cv2.INTER_AREA)
+    if wide != W:
+        g = cv2.resize(g, None, fx=W / wide, fy=W / wide, interpolation=cv2.INTER_AREA)
     if int(g.max()) < 200:
         return 0.0
     return max(0.0, float(cv2.minMaxLoc(cv2.matchTemplate(g, _SQUARE, cv2.TM_CCOEFF_NORMED))[1]))
@@ -50,6 +53,7 @@ WANTED_BAR = (0.352, 0.0295, 0.646, 0.0365)  # GTA VI's compass bar, as fraction
 def police_bar(frame: np.ndarray, bar=WANTED_BAR) -> bool:
     """The police are after the character: the thin grey compass bar turns thick and flashes red and blue.
     False for the moment in between, when it is purple: see ``Police``."""
+    frame = middle_16_9(frame)
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = bar
     top, low = int(y0 * h), max(int(y0 * h) + 2, int(y1 * h))
