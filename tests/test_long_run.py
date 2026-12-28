@@ -19,6 +19,9 @@ from controller import Controller, PadState  # noqa: E402
 from copilot import Copilot, PadInfo  # noqa: E402
 from learned import LearnedSteps  # noqa: E402
 from long_run import ACTIONS, Sim, decision, long_run  # noqa: E402
+from claude_brain import Decision  # noqa: E402
+from test_couple import LIST, picture  # noqa: E402
+from test_signs import paste, scenery  # noqa: E402
 from test_viiper import FakeViiper  # noqa: E402
 
 # What the AI says so that something is pressed for a while.
@@ -26,6 +29,14 @@ SAY = {"interact": dict(button="A", hold_seconds=2), "talk": dict(button="Y"), "
        "map_cursor": dict(stick_x=0.7, zoom=0.5), "look": dict(stick_x=0.6, stick_y=0.4), "walk": dict(stick_y=1),
        "unstuck_reverse": dict(hold_seconds=3)}
 NOTHING = {"wait", "complete"}  # these press nothing
+PARTNER, WORKOUTS = ("partner_kiss", "partner_chat", "partner_hands"), ("bench_press", "kettlebell")
+
+
+def gym():
+    f = scenery()
+    paste(f, "Y", 760, 476)
+    paste(f, "heart", 792, 473)
+    return f
 
 
 @pytest.fixture
@@ -33,10 +44,14 @@ def sim(tmp_path):
     made = []
 
     def make(answer="follow_gps", each=lambda s: None, **kw):
+        said = None
         if isinstance(answer, str):
             said = decision(**{"action": answer, "hold_seconds": 6, **SAY.get(answer, {})})
             answer = lambda _b: said.model_copy(deep=True)  # noqa: E731
         made.append(Sim(tmp_path, answer, each, **kw))
+        if isinstance(said, Decision) and said.action in PARTNER + WORKOUTS:  # these press nothing without their signs
+            made[-1].pictures = {**made[-1].pictures, "signs": [gym() if said.action in WORKOUTS else picture(*LIST)]}
+            made[-1].shown = "signs"
         return made[-1]
     yield make
     for s in made:

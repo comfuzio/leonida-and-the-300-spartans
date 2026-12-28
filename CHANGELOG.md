@@ -23,6 +23,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **GTA VI: workouts.** Leonida starts the bench press or the kettlebell, lifts at the right pace, reads "REPS 8/14" and stops when it is full. It rests when the stamina bar is nearly empty. Not yet checked in the game.
 - **Reading the phone's Fitness app** (GTA VI): level, ring, goal and workout window from a tilted phone, without an AI call, and which exercise is due. Tried on drawn pictures only and not switched on yet.
 - **Washed-out HDR pictures, ultrawide PC pictures and a minimap that stays north up are read better.** When Leonida cannot tell, it now says "no route" instead of steering by a wrong one, and it no longer brakes because the cinematic camera's black bars look grey. Tried on drawn pictures only.
+- **Eight hours without a break**, simulated. Buttons are let go even when the controller's driver fails and comes back, a VIIPER that hangs no longer blocks Stop, and nothing is pressed late after a pause or a lost picture. After failed AI calls Leonida asks less and less often. Log files have a size limit. New: **Spend at most** (AI tab, 10 per run) pauses Leonida when the AI has cost that much; 0 = no limit.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 

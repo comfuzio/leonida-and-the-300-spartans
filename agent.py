@@ -404,7 +404,6 @@ class Agent:
                 frame = cap.grab()
                 if frame is None:
                     self.pad.release_all()
-                    self._cancel_macro()  # its next button would come at a wrong moment
                     gone_t = t0 if gone_t is None else gone_t
                     if not window_missing_logged:
                         why = getattr(cap, "error", None) or "window missing or minimised?"
@@ -412,6 +411,7 @@ class Agent:
                         window_missing_logged = True
                     self._frame_t = None
                     self._drop_task()
+                    self._cancel_macro()  # its next button would come at a wrong moment
                     self._stop.wait(1.0)
                     continue
                 arrived, taken = getattr(cap, "frame_t", None), time.monotonic()

@@ -226,6 +226,8 @@ def pictures(seed: int) -> dict:
     for i in range(16):
         car = OwnCar(*route.at(1.0 + 3 * i, 0.0))
         f = pic.draw(car, route, 1 + 3 * i).copy()
+        sky = f[:200]
+        sky[(sky == 70).all(2)] = (190, 160, 140)  # else all is one grey, like washed-out black bars
         f[200:400, 100:900] = cv2.resize(rng.integers(40, 200, (10, 40, 3), np.uint8), (800, 200))
         road.append(cv2.resize(f, (640, 360), interpolation=cv2.INTER_AREA))
     h, w = road[0].shape[:2]
@@ -276,7 +278,7 @@ class Sim:
         self.vision = GAME.vision()
         config = dict(objective="drive around", game=GAME.search_name, game_window=True, minimap=self.vision[0],
                       compass=self.vision[1], stick_dead_zone=GAME.stick_dead_zone, struggle_button="X",
-                      run_button=GAME.run_button, autodrive_bars=True, autodrive_faster=2, wheelie=True, scan=True,
+                      run_button=GAME.run_button, autodrive_bars=True, autodrive_faster=2, wheelie=True, scan=True, couple=True, workout=True,
                       keep_distance=True, stream_delay_s=0.1)
         self.a = a = Agent(AgentConfig(**{**config, **cfg}), self.pad, self.brain, None,
                            Callbacks(log=self.say), capture=self, store=self.store, recorder=self.recorder,
