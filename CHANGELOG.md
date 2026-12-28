@@ -13,6 +13,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Leonida brakes sooner for cars and people.** It looks at the road about 20 times a second while driving instead of 8, and uses each answer the moment it is there. In a simulation it brakes 0.1 s sooner, for a car that cuts in and when the car in front brakes hard. Something the recognition sees only for a moment no longer counts.
 - **Leonida steers and brakes for where the car will be**, because the picture is always a little late (Capture tab, "Picture is": 100 ms for Remote Play, 0 for a game on this PC, where it is off). In a simulation with 50 to 150 ms delay it stays 5 to 28 % closer to the route in bends and corners.
 - **Less work per picture.** Reading the minimap with a route on it takes less than half the time, with the same results. The compass is read every second picture while the minimap shows the route. The window shows 15 pictures a second, and none while it is minimised.
+- **A driving simulator** for developers (`python tools/sim/drive.py`): Leonida's own steering and braking drive a simple car over curves, junctions and roundabouts, with other cars and people, without the game.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
