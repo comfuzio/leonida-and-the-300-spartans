@@ -19,7 +19,7 @@ import time
 import anthropic
 import cv2
 import numpy as np
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QSpinBox, QFileDialog, QFormLayout, QFrame,
@@ -145,6 +145,7 @@ class MainWindow(QMainWindow):
         self.footage: FootageRecorder | None = None
         self._last_report = None
         self._last_preview = 0.0
+        self._watched = True  # the window is on the screen; the agent's thread reads it
         self._state = "idle"
 
         self._preview_cap: WindowCapture | None = None
@@ -2250,7 +2251,14 @@ class MainWindow(QMainWindow):
             self._preview_cap.close()
             self._preview_cap = None
 
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._watched = not self.isMinimized()
+
     def _preview_tick(self) -> None:
+        if not self._watched:
+            return
         if self.tabs.currentWidget() is self.lab_tab:
             return  # the Lab shows recorded frames in the video view
         cap = self._preview_cap
@@ -2563,7 +2571,7 @@ class MainWindow(QMainWindow):
         if not pad.dry_run:
             self._focus_input_window()
         self.dry_run.setEnabled(False)  # mode is fixed while the agent runs
-        cb = Callbacks(frame=self._emit_frame, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
+        cb = Callbacks(frame=self._emit_frame, watched=lambda: self._watched, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
                        stopped=self.bridge.stopped.emit, queue_changed=self.bridge.queue_changed.emit)
         self.store.load()
         self._fetch_client = self._claude_client()

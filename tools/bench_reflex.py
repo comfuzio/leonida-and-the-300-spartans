@@ -125,6 +125,9 @@ class PretendCapture:
     def wait_new(self, timeout: float) -> bool:
         return self._newest.wait(self.frame_t, timeout)
 
+    def wake(self) -> None:
+        self._newest.wake()
+
     def close(self) -> None:
         self._stop.set()
 
