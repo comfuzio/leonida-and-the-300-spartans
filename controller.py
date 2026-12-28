@@ -158,6 +158,11 @@ class Controller:
 
     # ---------------------------------------------------------------- state
     @property
+    def rumble(self):
+        """The vibration the game sends (viiper_pad.Rumble); None when the controller cannot tell."""
+        return self._viiper.rumble if self._viiper is not None else None
+
+    @property
     def state(self) -> PadState:
         with self._lock:
             return self._state.copy()

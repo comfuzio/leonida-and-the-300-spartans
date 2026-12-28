@@ -251,7 +251,7 @@ def test_other_picture_sizes():
 def scanning_agent(tmp_path):
     a, logs, *_ = make_agent(tmp_path)
     a.cfg.scan = True
-    a.pad.axes, a.pad.taps = [], []
+    a.pad.axes, a.pad.taps, a.pad.rumble = [], [], None
     a.pad.set_axes = lambda **kw: a.pad.axes.append(kw)
     a.pad.tap = lambda b, d=0.12: a.pad.taps.append((b, d))
     return a, logs

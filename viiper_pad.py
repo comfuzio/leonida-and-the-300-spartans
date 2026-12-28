@@ -7,12 +7,12 @@ code. Install it with winget (``winget install Alia5.VIIPER``, VIIPER 0.10+), it
 (``viiper-windows-amd64.exe install``); restart Windows when it asks, to finish the usbip-win2 driver. Keep it
 running (tray icon, or ``viiper server``).
 
-Protocol (VIIPER 0.9 and 0.10; 0.10 changed only the DualSense feedback packets, which we ignore):
+Protocol (VIIPER 0.9 and 0.10; 0.10 changed only the DualSense feedback packets, which we read from 0.10 on):
 * API requests on 127.0.0.1:3242, one per TCP connection: ``<path> [payload]\\0``; the reply is one
   JSON value, ended by the server closing the connection. Errors are ``{"status", "title", "detail"}``.
 * ``bus/create`` -> ``{"busId"}``; ``bus/{bus}/add {"type": ...}`` -> ``{"devId", ...}``.
 * Within 5 s a second, long-lived connection sends ``bus/{bus}/{dev}\\0`` and then raw little-endian
-  input packets; the server sends feedback (rumble, LEDs) back, which we read and ignore.
+  input packets; the server sends feedback (rumble, LEDs) back: we keep the rumble (``Rumble``).
 * ``bus/remove {bus}`` unplugs the bus with its devices.
 
 The rest of the app uses Xbox button names and "positive Y = up" sticks; the PlayStation encoders
@@ -27,6 +27,7 @@ import socket
 import struct
 import threading
 import time
+from collections import deque
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +118,65 @@ class _Neutral:
     buttons: frozenset = frozenset()
 
 
+FEEDBACK_SIZE = {"xbox": 2, "ds4": 8, "dualsense": 31}  # bytes a packet
+
+
+def decode_rumble(kind: str, p: bytes) -> float | None:
+    """How strong a feedback packet makes the controller vibrate (0 to 1); None: it says nothing about that."""
+    if kind == "xbox":
+        return max(p[0], p[1]) / 255
+    if kind == "ds4":
+        return max(p[1], p[2]) / 255 if p[0] & 0x01 else None
+    if not p[0] & 0x03:  # DualSense: neither rumble bit means it is off
+        return 0.0
+    return min(1.0, max(p[3], p[4]) / 255 * (1 if p[2] & 0x04 else 2))  # without "improved rumble": half scale
+
+
+class Rumble:
+    """The vibration the game sent in the last seconds, from any thread."""
+
+    def __init__(self, keep_s: float = 30.0) -> None:
+        self._keep = keep_s
+        self._lock = threading.Lock()
+        self._changes: deque[tuple[float, float]] = deque([(float("-inf"), 0.0)])  # since when, how strong
+
+    def add(self, strength: float, now: float) -> None:
+        with self._lock:
+            if strength != self._changes[-1][1]:
+                self._changes.append((now, strength))
+            while len(self._changes) > 1 and self._changes[1][0] < now - self._keep:
+                self._changes.popleft()
+
+    def mean(self, start: float, end: float) -> float:
+        """Average strength between two times (time.monotonic)."""
+        if end <= start:
+            return 0.0
+        with self._lock:
+            steps = list(self._changes)
+        total = 0.0
+        for (since, strength), until in zip(steps, [t for t, _ in steps[1:]] + [end]):
+            total += strength * max(0.0, min(until, end) - max(since, start))
+        return total / (end - start)
+
+    def pulses(self, now: float, gap: float = 0.35) -> list[tuple[float, float, float]]:
+        """Begin, end and highest strength of each pulse; breaks shorter than ``gap`` belong to it."""
+        with self._lock:
+            steps = list(self._changes)
+        found: list[tuple[float, float, float]] = []
+        for (begin, strength), end in zip(steps, [t for t, _ in steps[1:]] + [now]):
+            if strength <= 0:
+                continue
+            if found and begin - found[-1][1] < gap:
+                found[-1] = (found[-1][0], end, max(found[-1][2], strength))
+            else:
+                found.append((begin, end, strength))
+        return found
+
+    def since(self, start: float) -> list[tuple[float, float]]:
+        with self._lock:
+            return [c for c in self._changes if c[0] >= start]
+
+
 ENCODERS = {"xbox": encode_xbox360, "ds4": encode_ds4, "dualsense": encode_dualsense}
 
 
@@ -170,6 +230,7 @@ class ViiperPad:
         self._lock = threading.Lock()
         self._sock: socket.socket | None = None
         self.version = version(host, port)
+        self.rumble = Rumble()
         self.bus = int(request("bus/create", host=host, port=port)["busId"])
         try:
             dev = request(f"bus/{self.bus}/add", {"type": KINDS[kind]}, host=host, port=port)
@@ -188,16 +249,30 @@ class ViiperPad:
         log.info("VIIPER %s: %s on bus %s, device %s", self.version, KINDS[kind], self.bus, self.dev)
 
     def _drain(self) -> None:
-        """Read and drop rumble/LED feedback so the server never blocks on a full socket."""
+        """Read the feedback, so the server never blocks on a full socket, and keep the rumble."""
         sock = self._sock
+        size, buf = FEEDBACK_SIZE[self.kind], b""
+        # before 0.10 the DualSense packets were different
+        known = self.kind != "dualsense" or not self.version.lstrip("v").startswith("0.9")
         while sock is not None:
             try:
-                if not sock.recv(4096):
+                data = sock.recv(4096)
+                if not data:
+                    self.rumble.add(0.0, time.monotonic())
                     return  # VIIPER closed the stream
             except TimeoutError:
                 continue  # no feedback for a while: normal
             except OSError:
+                self.rumble.add(0.0, time.monotonic())
                 return
+            if not known:
+                continue
+            buf += data
+            while len(buf) >= size:
+                packet, buf = buf[:size], buf[size:]
+                strength = decode_rumble(self.kind, packet)
+                if strength is not None:
+                    self.rumble.add(strength, time.monotonic())
 
     def send(self, state) -> None:
         packet = self._encode(state)

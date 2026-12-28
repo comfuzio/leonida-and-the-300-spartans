@@ -2,6 +2,10 @@
 
 All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the in-app updater installs published releases.
 
+## Unreleased
+
+- **WAiNK scans: Leonida feels its way closer** (GTA VI). Near a place you have not scanned yet, the game makes the controller vibrate about every 4 seconds, stronger the closer you are and the better you look towards it. If a scan finds nothing, Leonida now stands still, listens on all four sides, walks towards the strongest and scans again. Bumps, footsteps and passing trains are left out. It needs a VIIPER controller, and vibration switched on in the Remote Play app (in Asobi it was off). Tried on a PS5: from about 30 m, facing the wrong way, it walked right up to a monument in 56 seconds and then scanned it. The AI in the app has not used it yet.
+
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
 A test build: only offered to people who tick **Include test builds (pre-releases)** in About.

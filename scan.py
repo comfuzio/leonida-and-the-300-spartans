@@ -46,6 +46,7 @@ MAX_S = 110.0
 
 FAR = ("nothing that can be scanned is near enough, or it was scanned before (the game does not even show "
        "\"WAiNK IT\"): go closer first")
+HIDDEN = "no marker in sight all round: too far away, something is in the way, or it was scanned before"
 REFUSED = ("the game did not take the scan of what it offered (vehicles can be pointed at too); "
            "the place may have been scanned before")
 
@@ -54,6 +55,7 @@ REFUSED = ("the game did not take the scan of what it offered (vehicles can be p
 class Pad:
     rx: float = 0.0
     ry: float = 0.0
+    ly: float = 0.0  # walking (homing.py)
     press: str = ""  # tap this button now
     hold: float = 0.15  # for so long
 
@@ -287,8 +289,7 @@ class Scan:
                 if self._skipped:
                     return self._end(now, False, "nothing with a marker could be scanned: vehicles carry one too, or the "
                                                  "place is too far away or hidden")
-                return self._end(now, False, "no marker in sight all round: too far away, something is in the way, "
-                                             "or it was scanned before")
+                return self._end(now, False, HIDDEN)
             return self._turn(now, TURN_S, TILTS[self._round])
         return self._turn(now, TURN_S, 0.0)
 
