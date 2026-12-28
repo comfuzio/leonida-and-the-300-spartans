@@ -39,7 +39,7 @@ from defence import MASH_S, Danger
 from traffic import ASK_S, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
-                        ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
+                        ReflexOutput, RouteAhead, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +105,7 @@ class AgentConfig:
     run_button: str = "A"  # how to run on foot: tapped all the time, or "L3" (clicked once or twice)
     wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
     scan: bool = False  # ... and how to scan a place with the phone (scan.py)
+    stream_delay_s: float = 0.0  # from the game to this PC and back: steer and brake for where the vehicle is then
     keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
 
@@ -255,6 +256,9 @@ class Agent:
         self._dodging = False
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
+        self._ahead = RouteAhead()
+        self._road_speed, self._speed_t = MapSpeed(), 0.0  # for the delay
+        self._moving: tuple[float, float] = (float("-inf"), 0.0)  # when measured, minimap half-sizes per second
         self._growing: Future | None = None  # looming.py works on a picture, less often
         self._grow_t = 0.0
         self._wake: Callable[[], None] | None = None  # ends the loop's waiting for a picture
@@ -1158,7 +1162,8 @@ class Agent:
         # Driving follows the minimap route (it knows the roads) and falls back to the compass;
         # on foot the compass bearing comes first.
         # In a vehicle the error counts from its nose, not from the camera that lags behind it.
-        route = reading.for_vehicle() if act == "follow_gps" else reading
+        route = (self._ahead.see(reading, self._driven_since(frame, reading, now), now).for_vehicle()
+                 if act == "follow_gps" else reading)
         if act != "follow_gps":
             self.turn_round.reset()
             self.traffic.reset()
@@ -1263,6 +1268,27 @@ class Agent:
             self.cb.log("The way has been blocked for a long time: backing up and trying to get past.")
             self._unstuck_until = now + 1.5
             self._unstuck_dir = -1.0 if self.pad.state.lx >= 0 else 1.0
+
+    @property
+    def delay(self) -> float:
+        """Seconds from the game's picture to the vehicle's reaction, as far as it is known."""
+        return self.cfg.stream_delay_s + self.timing.latest.get("pad", (0.0,))[0] if self.cfg.stream_delay_s else 0.0
+
+    def _driven_since(self, frame: np.ndarray | None, reading, now: float) -> float:
+        """How far the vehicle gets during the delay, in half-sizes of the minimap."""
+        delay = self.traffic.delay = self.delay
+        if not delay or frame is None or not self.gps.shown:
+            return 0.0
+        if now - self._speed_t >= 0.1:
+            if now - self._speed_t > 1.0:
+                self._road_speed.reset()
+            self._speed_t = now
+            speed = self._road_speed.update(now, frame, reading.roi_px, reading.center_px)
+            if speed is not None:
+                x0, y0, x1, y1 = reading.roi_px
+                self._moving = now, speed * (y1 - y0) / MapSpeed.SIZE[1] / (0.5 * min(x1 - x0, y1 - y0))
+        at, speed = self._moving
+        return speed * delay if now - at < 1.0 else 0.0  # unknown in a sharp turn: the last one holds for a moment
 
     def _look_ahead(self, frame: np.ndarray, hide) -> list:
         if self._eyes is None:
