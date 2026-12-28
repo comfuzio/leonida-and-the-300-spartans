@@ -170,6 +170,21 @@ def aim_point(way: list[tuple[float, float]], player: tuple[float, float], off: 
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
 
 
+def _gray_around(frame: np.ndarray, layouts: tuple[MinimapLayout, ...]) -> np.ndarray:
+    """A grey picture as large as the frame, but only filled in where the minimap can be: the rest is not
+    needed and takes most of the time."""
+    h, w = frame.shape[:2]
+    gray = np.zeros((h, w), np.uint8)
+    for lay in layouts:
+        x0, y0, x1, y1 = lay.roi
+        room = 0.15 * (y1 - y0) * h + 4  # an arrow at the edge of the box
+        ax, bx = max(0, int(x0 * w - room)), min(w, int(x1 * w + room))
+        ay, by = max(0, int(y0 * h - room)), min(h, int(y1 * h + room))
+        if ax < bx and ay < by:
+            gray[ay:by, ax:bx] = cv2.cvtColor(frame[ay:by, ax:bx], cv2.COLOR_BGR2GRAY)
+    return gray
+
+
 def _arrow_score(gray: np.ndarray, lay: MinimapLayout) -> int:
     """``_disc_score`` at the spot this layout puts the player arrow."""
     h, w = gray.shape[:2]
@@ -187,16 +202,14 @@ def _disc_score(gray: np.ndarray, cx: float, cy: float, radius: float) -> int:
     if not (pad < cx < w - pad - 1 and pad < cy < h - pad - 1):
         return 0
     core = max(1, round(radius / 2.2))
-    best = 0
-    for dx in (-1, 0, 1):
-        for dy in (-1, 0, 1):
-            px, py = round(cx) + dx, round(cy) + dy
-            ring = gray[np.rint(py + radius * np.sin(_RING)).astype(int),
-                        np.rint(px + radius * np.cos(_RING)).astype(int)]
-            centre = gray[py - core:py + core + 1, px - core:px + core + 1]
-            best = max(best, int(centre.max()) - int(np.percentile(ring, 80)),
-                       int(np.percentile(ring, 20)) - int(centre.min()))
-    return best
+    # All nine places at once: one call for each of them takes three times as long.
+    px = (round(cx) + np.array([-1, -1, -1, 0, 0, 0, 1, 1, 1]))[:, None]
+    py = (round(cy) + np.array([-1, 0, 1, -1, 0, 1, -1, 0, 1]))[:, None]
+    rings = gray[np.rint(py + radius * np.sin(_RING)).astype(int), np.rint(px + radius * np.cos(_RING)).astype(int)]
+    low, high = np.percentile(rings, (20, 80), axis=1).astype(int)
+    yy, xx = np.mgrid[-core:core + 1, -core:core + 1].reshape(2, 1, -1)
+    centres = gray[py + yy, px + xx].astype(int)
+    return max(0, int((centres.max(axis=1) - high).max()), int((low - centres.min(axis=1)).max()))
 
 
 _ARROW_N = 96  # side of the arrow picture below
@@ -329,7 +342,7 @@ class GpsTracker:
         layouts = (MinimapLayout(self.cfg.roi, self.cfg.center), *self.cfg.alternatives)
         if len(layouts) == 1:
             return layouts[0]
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = _gray_around(frame, layouts)
         scores = [_arrow_score(gray, lay) for lay in layouts]
         best = int(np.argmax(scores))
         if self._presence.update(scores[best], self.cfg.hide_after_s, now):
@@ -357,7 +370,10 @@ class GpsTracker:
     def _points_ahead(self, mask: np.ndarray, cx: int, cy: int, reaches: list[float]) -> list[tuple[float, float]]:
         """The points this many pixels (ascending) along the route, walking along the line from the player.
         Averaging the whole visible route instead would cut across bends and react to turns that come
-        later. The route's end is the last point, however far it was meant to be."""
+        later. The route's end is the last point, however far it was meant to be.
+        Each step only looks at the few pixels around the last one: on the whole minimap this walk took most of
+        the time of a picture."""
+        h, w = mask.shape[:2]
         road = cv2.dilate(mask, self._kernel)  # bridges one-pixel breaks
         ys, xs = np.nonzero(road)
         if xs.size == 0:
@@ -365,23 +381,30 @@ class GpsTracker:
         d = np.hypot(xs - cx, ys - cy)
         i = int(np.argmin(d))
         gap = float(d[i])  # the line starts a little ahead of the arrow
-        front = np.zeros_like(road)
-        front[ys[i], xs[i]] = 255
-        seen, edge = front, front
+        x0, y0 = int(xs[i]), int(ys[i])  # the box that ``edge`` lies in
+        edge = np.full((1, 1), 255, np.uint8)
+        road[y0, x0] = 0  # what was walked over is taken out
         steps, points = 0.0, []
         for reach in reaches:
             while steps < reach - gap:
-                grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
-                new = cv2.subtract(grown, seen)
-                if not new.any():  # the visible route ends here: aim at its end
-                    return [*points, self._middle(edge)]
-                seen, edge = grown, new
+                left, up = min(1, x0), min(1, y0)
+                right, down = min(1, w - x0 - edge.shape[1]), min(1, h - y0 - edge.shape[0])
+                here = road[y0 - up:y0 + edge.shape[0] + down, x0 - left:x0 + edge.shape[1] + right]
+                new = cv2.bitwise_and(cv2.dilate(cv2.copyMakeBorder(edge, up, down, left, right, cv2.BORDER_CONSTANT,
+                                                                    value=0), self._kernel), here)
+                bx, by, bw, bh = cv2.boundingRect(new)
+                if not bw:  # the visible route ends here: aim at its end
+                    return [*points, self._middle(edge, x0, y0)]
+                here[new > 0] = 0
+                edge = new[by:by + bh, bx:bx + bw]
+                x0, y0 = x0 - left + bx, y0 - up + by
                 steps += 1.0
-            points.append(self._middle(edge))
+            points.append(self._middle(edge, x0, y0))
         return points
 
     @staticmethod
-    def _middle(edge: np.ndarray) -> tuple[float, float]:
+    def _middle(edge: np.ndarray, x0: int = 0, y0: int = 0) -> tuple[float, float]:
+        """``x0``, ``y0``: where the piece ``edge`` starts."""
         ey, ex = np.nonzero(edge)
         # Near a fork or with the player mid-line the front has two ends: take the one further ahead.
         n, labels = cv2.connectedComponents(edge, connectivity=8)
@@ -389,7 +412,7 @@ class GpsTracker:
             of = labels[ey, ex]
             k = min(range(1, n), key=lambda c: float(ey[of == c].mean()))
             ey, ex = ey[of == k], ex[of == k]
-        return float(ex.mean()), float(ey.mean())
+        return float((ex + x0).mean()), float((ey + y0).mean())
 
     def _annulus_weights(self, h: int, w: int, center: tuple[float, float]) -> np.ndarray:
         if self._weights is not None and self._weights.shape == (h, w):

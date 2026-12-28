@@ -162,3 +162,14 @@ def test_a_hidden_minimap_is_noticed_without_new_pictures(monkeypatch):
         assert tracker.again(last).found
         clock.now = 100.6
         assert not tracker.again(last).found and tracker._presence.hidden
+
+
+def test_an_answer_about_the_road_ends_the_wait():
+    n = Newest()
+    n.put(PICTURE, 7.0)
+    threading.Timer(0.05, n.wake).start()
+    t0 = time.monotonic()
+    assert n.wait(7.0, 5.0) and time.monotonic() - t0 < 1.0
+    assert not n.wait(7.0, 0.02)  # once only
+    n.wake()  # it came while the loop was still busy
+    assert n.wait(7.0, 0.0)

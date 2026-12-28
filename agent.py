@@ -113,12 +113,14 @@ class AgentConfig:
 @dataclass
 class Callbacks:
     frame: Callable[[np.ndarray], None] = lambda f: None
+    watched: Callable[[], bool] = lambda: True  # False: nobody can see the window, so no pictures are drawn
     log: Callable[[str], None] = lambda s: None
     stats: Callable[[dict], None] = lambda d: None
     stopped: Callable[[], None] = lambda: None
     queue_changed: Callable[[], None] = lambda: None
 
 
+SHOW_S = 1 / 15  # the window gets a picture and the numbers this often
 NOT_HERE_CONFIRMATIONS = 2
 # Map moves in a row (opening it, pushing the cursor) without pressing anything or leaving the map.
 MAP_WARN = 6  # tell the AI to settle for a place
@@ -257,6 +259,7 @@ class Agent:
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
         self._ahead = RouteAhead()
+        self._compass_turn = False
         self._road_speed, self._speed_t = MapSpeed(), 0.0  # for the delay
         self._moving: tuple[float, float] = (float("-inf"), 0.0)  # when measured, minimap half-sizes per second
         self._growing: Future | None = None  # looming.py works on a picture, less often
@@ -388,7 +391,8 @@ class Agent:
 
                 if self.ride is None:  # else every millisecond counts, and the route does not matter
                     reading = self.gps.analyze(frame) if fresh else self.gps.again(reading)
-                    compass = self.compass.analyze(frame) if fresh else self.compass.again(compass)
+                    compass = (self.compass.analyze(frame) if fresh and self._needs_compass(reading)
+                               else self.compass.again(compass))
                     self._collect_planner()
                 # A PC game in the background may ignore the pad: do not steer blindly or pay for plans.
                 behind = self.cfg.game_window and not self.pad.dry_run and not getattr(cap, "in_front", True)
@@ -482,7 +486,7 @@ class Agent:
                     if self._ride_n % 8:  # the preview can wait
                         self._stop.wait(0.004)
                         continue
-                if t0 - shown_t >= 0.9 * period:  # nobody can watch it faster
+                if t0 - shown_t >= 0.95 * SHOW_S:
                     shown_t = t0
                     self._show(frame, reading, compass, fps, label)
                 rest = max(0.0, period - (time.monotonic() - t0))
@@ -508,12 +512,18 @@ class Agent:
     def _no_event(_timeout: float) -> None:
         """For a capture that cannot tell when a new picture comes: keep the even rhythm."""
 
+    def _needs_compass(self, reading) -> bool:
+        """While it drives along the route on the minimap, every second picture is enough for the compass."""
+        self._compass_turn = not self._compass_turn
+        return self._compass_turn or not reading.found or self.action != "follow_gps" or self.turn_round.active
+
     def _show(self, frame: np.ndarray, reading, compass, fps: float, label: str) -> None:
         """The picture and the numbers for the window."""
-        shown = draw_overlay(frame, reading, compass)
-        if self.action == "approach":
-            draw_target(shown, self._approach_track)
-        self.cb.frame(shown)
+        if self.cb.watched():
+            shown = draw_overlay(frame, reading, compass)
+            if self.action == "approach":
+                draw_target(shown, self._approach_track)
+            self.cb.frame(shown)
         u = self.brain.usage
         self.cb.stats({"fps": fps, "gps": reading.found, "gps_color": reading.color,
                        "err": reading.error, "compass": compass.found,
