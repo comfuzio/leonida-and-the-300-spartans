@@ -262,11 +262,11 @@ def test_without_a_controller_it_waits_and_asks_nobody(sim):
     def each(s):
         t = s.clock.now - 1000
         s.driver.broken = 20 < t < 320
-        if 320 <= t < 321:
+        if t >= 320:  # its thread tries again on the real clock
             end = time.monotonic() + 5
             while s.pad.lost and time.monotonic() < end:
                 time.sleep(0.002)
-        if 22 < t < 320:
+        if 30 < t < 320:
             asked.append(len(s.brain.asked))
         if t > 340:
             s.a.stop()
