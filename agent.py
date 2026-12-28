@@ -29,7 +29,7 @@ from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
 from reports import SessionRecorder
-from scan import Scan
+from homing import Hunt
 from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
                        WANT_S, cinematic, combo_text, press_plan, prompt_shown)
@@ -237,7 +237,7 @@ class Agent:
         self._mash_t, self._punches = 0.0, 0
         self.ride: Wheelie | None = None  # on the back wheel: nothing else is looked at meanwhile
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
-        self.scan: Scan | None = None  # scanning a place with the phone
+        self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
@@ -1001,7 +1001,7 @@ class Agent:
             self.cb.log("Wheelie: rolling off, then up on the back wheel. No AI calls until it is over.")
         elif d.action == "scan":
             self.pad.release_all()
-            self.scan = Scan(time.monotonic())
+            self.scan = Hunt(time.monotonic(), self.pad.rumble)
             self.cb.log("Scan: opening the phone's scan camera. No AI calls until it is over.")
         elif d.action in ONE_SHOT:
             btn = (self.cfg.open_map_button if d.action == "open_map"
@@ -1380,7 +1380,7 @@ class Agent:
         if scan is None:  # stopped just now
             return
         p = scan.update(frame, time.monotonic())
-        self.pad.set_axes(lx=0.0, ly=0.0, rx=p.rx, ry=p.ry, lt=0.0, rt=0.0)
+        self.pad.set_axes(lx=0.0, ly=p.ly, rx=p.rx, ry=p.ry, lt=0.0, rt=0.0)
         if p.press:
             self.pad.tap(p.press, p.hold)
         while scan.log:

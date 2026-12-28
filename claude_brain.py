@@ -139,7 +139,9 @@ with people or vehicles on the road ahead.
 - scan: only if telemetry says scan_available: True and the objective asks for scans. On foot, standing still on the verge or pavement (not in the road: drivers get out and hit you; not on private \
 property or by a front door: people attack or call the police), \
 within about 50 m of the place and with a free view of it: the reflex loop opens the phone's scan camera, looks \
-round for the marker, scans it and closes the camera, then tells you whether it worked. If it did not, go \
+round for the marker, scans it and closes the camera, then tells you whether it worked. If the place is too far \
+away, it may walk up to 70 m by the controller's vibration, without looking out for traffic: start it with no road \
+between you and the place. If it did not work, go \
 closer or to another side before you try again.
 - wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.
