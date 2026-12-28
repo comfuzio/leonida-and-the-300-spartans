@@ -10,6 +10,7 @@ import pytest
 
 import agent as agent_mod
 import capture
+from newest import Newest
 from claude_brain import Usage
 from reflex_timing import ReflexTiming
 from test_agent_targets import make_agent
@@ -58,7 +59,7 @@ class Card(capture.CardCapture):
 
 
 def window(monkeypatch, clock):
-    stream = NS(name="fake", closed=False, crop=None, frame_t=0.0, stop=lambda: None)
+    stream = NS(name="fake", closed=False, crop=None, frame_t=0.0, stop=lambda: None, newest=Newest())
     stream.latest = lambda: (setattr(stream, "frame_t", 100.0), PICTURE)[1]
     monkeypatch.setattr(capture._plat, "list_windows", lambda: [(1, "Asobi")])
     monkeypatch.setattr(capture._plat, "open_stream", lambda *a: stream)

@@ -12,6 +12,8 @@ from ctypes import wintypes
 import cv2
 import numpy as np
 
+from newest import Newest
+
 log = logging.getLogger(__name__)
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -129,23 +131,23 @@ class WgcStream:
 
     name = "Windows Graphics Capture"
 
-    def __init__(self, hwnd: int, max_width: int, crop_frac, resize_max_width, fps: int = 30) -> None:
-        self._lock = threading.Lock()
-        self._latest: np.ndarray | None = None
-        self._latest_t = 0.0
+    def __init__(self, hwnd: int, max_width: int, crop_frac, resize_max_width, fps: float = 60) -> None:
+        self.newest = Newest(fps)
         self.frame_t = 0.0  # when the picture that ``latest`` gave out last arrived
         self.closed = False
         self.crop = None  # applied at full resolution, before resizing
         cap = _WGC(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
-                   minimum_update_interval=max(1, 1000 // fps))
+                   # 2 ms less: at exactly the picture's own rhythm every other one would come too early
+                   minimum_update_interval=max(1, int(1000 / fps) - 2))
 
         @cap.event
         def on_frame_arrived(frame, control):  # buffer is only valid inside this callback
             arrived = time.monotonic()
+            if not self.newest.due(arrived):
+                return
             bgr = cv2.cvtColor(crop_frac(frame.frame_buffer, self.crop), cv2.COLOR_BGRA2BGR)
             bgr = resize_max_width(bgr, max_width)
-            with self._lock:
-                self._latest, self._latest_t = bgr, arrived
+            self.newest.put(bgr, arrived)
 
         @cap.event
         def on_closed():
@@ -154,9 +156,8 @@ class WgcStream:
         self._control = cap.start_free_threaded()
 
     def latest(self) -> np.ndarray | None:
-        with self._lock:
-            self.frame_t = self._latest_t
-            return self._latest
+        frame, self.frame_t = self.newest.get()
+        return frame
 
     def stop(self) -> None:
         try:
@@ -165,11 +166,11 @@ class WgcStream:
             pass
 
 
-def open_stream(hwnd: int, max_width: int, crop_frac, resize_max_width):
+def open_stream(hwnd: int, max_width: int, crop_frac, resize_max_width, fps: float = 60):
     """A background capture stream for the window, or None to fall back to screen copies."""
     if _WGC is None:
         return None
-    return WgcStream(hwnd, max_width, crop_frac, resize_max_width)
+    return WgcStream(hwnd, max_width, crop_frac, resize_max_width, fps)
 
 
 # ---------------------------------------------------------------------- hotkey

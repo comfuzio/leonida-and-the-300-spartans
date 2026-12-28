@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import capture
+from newest import Newest
 from profiles import window_titles_for
 from test_agent_targets import make_agent
 
@@ -51,7 +52,7 @@ class FakeStream:
     name, closed, crop, frame_t = "fake", False, None, 0.0
 
     def __init__(self, frame):
-        self.frame = frame
+        self.frame, self.newest = frame, Newest()
 
     def latest(self):
         return capture.crop_frac(self.frame, self.crop)

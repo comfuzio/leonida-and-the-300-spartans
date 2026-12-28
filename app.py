@@ -22,7 +22,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QSpinBox, QFileDialog, QFormLayout, QFrame,
     QGridLayout,
     QScrollArea, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
@@ -34,7 +34,7 @@ import ui
 from autodrive import GTA_VI_COMBO, OLD_COMBO, ROLL_GAS, combo_text, press_plan
 from achievement_planner import PlanResult, plan_achievement, plan_from_guide, plan_without_ai
 from agent import Agent, AgentConfig, Callbacks
-from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
+from capture import CARD_PREFIX, KEY_STORE_NAME, MAX_FPS, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
 from claude_brain import DEFAULT_MODEL, estimate_cost, system_rules
 from controller import BUTTONS
@@ -92,6 +92,9 @@ class Bridge(QObject):
     update_staged = Signal(object, str, str)  # release, staged folder, error
     plan_progress = Signal(str)
     queue_changed = Signal()
+
+
+PREVIEW_FPS = 20  # pictures per second while the agent does not run
 
 
 class QtLogHandler(logging.Handler):
@@ -476,6 +479,13 @@ class MainWindow(QMainWindow):
                                       "them. No AI calls.")
         self.keep_distance.setChecked(self.settings.value("keep_distance", True, type=bool))
         cf.addRow("", self.keep_distance)
+        self.max_fps = QSpinBox()
+        self.max_fps.setRange(15, 120)
+        self.max_fps.setSuffix(" pictures/s")
+        self.max_fps.setToolTip("Leonida reacts to every new picture of the game, up to so many per second. A lower "
+                                "limit takes load off a slow PC, but Leonida then steers and brakes later.")
+        self.max_fps.setValue(self.settings.value("max_fps", MAX_FPS, type=int))
+        cf.addRow("React to", self.max_fps)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
         self.test_btn_pick = QComboBox()
@@ -2219,7 +2229,8 @@ class MainWindow(QMainWindow):
             self._log(str(exc))
             return
         self._preview_cap = make_capture(self._source(), self._titles(), crop=crop,
-                                         game=self._profile().captures_game_window)
+                                         game=self._profile().captures_game_window, fps=self.max_fps.value())
+        self._preview_cap.set_fps(PREVIEW_FPS)
         self._preview_logged = None
         self._preview_timer.start(50)
 
@@ -2486,7 +2497,7 @@ class MainWindow(QMainWindow):
                           struggle_button=game.struggle_button, wheelie=game.wheelie,
                           run_button=game.run_button, scan=game.scan,
                           autodrive_long=self.autodrive_long.isChecked(),
-                          keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
+                          max_fps=self.max_fps.value(), keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
@@ -2716,7 +2727,7 @@ class MainWindow(QMainWindow):
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
-                     ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
+                     ("max_fps", self.max_fps.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 

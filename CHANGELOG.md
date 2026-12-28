@@ -8,6 +8,8 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **GTA VI: the character really runs.** Leonida tapped the cross button, which only makes the character jump. It now clicks the left stick once for a steady run, and twice for full speed when the police are after you, because full speed uses up stamina.
 - **How quick Leonida reacts is measured.** The Action tile shows how long a picture takes to become a controller command, and the log shows it once per second, with the time from a picture of the road to the brake. `python tools/bench_reflex.py` measures your computer in about 40 seconds. What the console and the stream add before the picture reaches your PC is not in these numbers.
 - **Steering no longer depends on how many pictures come per second.** Smoothing, the check whether the minimap and compass are hidden, following a target on foot and the police check counted pictures; they now count time. At 24 pictures/s nothing changes, at 60 the car would have steered more nervously and given up on targets sooner.
+- **Leonida reacts to every new picture at once** instead of looking 24 times a second, and takes up to 60 pictures/s from the window instead of 30. **React to** in the Controls tab lowers that limit on a slow PC. On Linux (X11) nothing tells of a new picture, so it still looks 24 times a second.
+- **Less load on the processor.** The picture recognition used every core of the PC, mostly for waiting. It now uses four at most and is quicker for it.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 

@@ -15,9 +15,10 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
-from capture import encode_jpeg, make_capture
+from capture import MAX_FPS, encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
 from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
@@ -41,6 +42,10 @@ from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, Min
                         ReflexOutput, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
 log = logging.getLogger(__name__)
+
+# OpenCV takes a thread per processor, and they wait busily for each other. Measured on 16 processors with
+# 60 pictures/s: 7.6 cores in use with all of them, 1.3 with four, and the answers come sooner.
+cv2.setNumThreads(min(4, cv2.getNumberOfCPUs()))
 
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
@@ -73,7 +78,8 @@ class AgentConfig:
     autodrive_combo: tuple[tuple[str, float], ...] = (("DPAD_DOWN", 0.7), ("+START", 0.15), ("B", 1.5))
     combo_gap_s: float = 0.6  # pause between buttons of a sequence
     video_crop: tuple[float, float, float, float] | None = None  # None = auto-detect
-    fps: float = 24.0
+    fps: float = 24.0  # rounds per second while no new picture comes, and where nothing tells of one
+    max_fps: float = MAX_FPS  # pictures per second at most
     planner_interval_s: float = 6.0  # 4-8 s recommended
     min_planner_gap_s: float = 1.5  # floor for event-triggered calls
     # After a press or a push, wait this long before taking the next picture: the stream is late and
@@ -337,12 +343,15 @@ class Agent:
         fps_t, fps_n, fps = time.monotonic(), 0, 0.0
         window_missing_logged = False
         logged_window = None
+        shown_t = 0.0
         in_background = False
         try:
             cap, self._capture = self._capture, None
             if cap is None:
                 cap = make_capture(self.cfg.source, self.cfg.window_titles, crop=self.cfg.video_crop,
-                                   game=self.cfg.game_window)
+                                   game=self.cfg.game_window, fps=self.cfg.max_fps)
+            elif hasattr(cap, "set_fps"):  # the preview took fewer
+                cap.set_fps(self.cfg.max_fps)
             self.cb.log("Reflex loop started.")
             while not self._stop.is_set():
                 t0 = time.monotonic()
@@ -355,10 +364,12 @@ class Agent:
                         why = getattr(cap, "error", None) or "window missing or minimised?"
                         self.cb.log(f"WARNING: No frames from {cap.source_name} ({why}) - controls released.")
                         window_missing_logged = True
+                    self._frame_t = None
                     self._stop.wait(1.0)
                     continue
                 arrived, taken = getattr(cap, "frame_t", None), time.monotonic()
-                fresh, self._frame_t = arrived != self._frame_t, arrived
+                # The same picture is not read twice; timers, button sequences and the pad go on without it.
+                fresh, self._frame_t = arrived is None or arrived != self._frame_t, arrived
                 if window_missing_logged:  # video just came back: old frames say nothing about motion
                     self._warm_up_stuck()
                 if cap.crop is not None and (window_missing_logged or (cap.source_name, cap.crop) != logged_window):
@@ -368,8 +379,8 @@ class Agent:
                     window_missing_logged = False
 
                 if self.ride is None:  # else every millisecond counts, and the route does not matter
-                    reading = self.gps.analyze(frame)
-                    compass = self.compass.analyze(frame)
+                    reading = self.gps.analyze(frame) if fresh else self.gps.again(reading)
+                    compass = self.compass.analyze(frame) if fresh else self.compass.again(compass)
                     self._collect_planner()
                 # A PC game in the background may ignore the pad: do not steer blindly or pay for plans.
                 behind = self.cfg.game_window and not self.pad.dry_run and not getattr(cap, "in_front", True)
@@ -378,6 +389,7 @@ class Agent:
                     self.cb.log(f"'{cap.source_name}' is not in front: controls released, no AI calls. "
                                 "Click the game to go on." if behind else "The game is in front again.")
 
+                quick = False  # wake up for every new picture
                 if self.copilot is not None and self.copilot.player_has_control:
                     # The player is driving through the co-pilot (it writes the pad); the AI only watches.
                     if not self._player_drove:  # a plan asked for before the takeover is out of date
@@ -416,8 +428,10 @@ class Agent:
                     label = "GAME NOT IN FRONT"
                 elif self.ride is not None:
                     self._ride_on(frame)
+                    self._frame_t = None  # the route was not read meanwhile: read it as soon as the ride is over
                     label = "wheelie"
                 elif self.scan is not None:
+                    quick = True
                     self._scan_on(frame)
                     label = "scan"
                 else:
@@ -444,6 +458,7 @@ class Agent:
                     else:
                         self._apply(reading, compass, is_stuck, frame)
                     self._measure(taken, fresh)
+                    quick = self.action not in NEUTRAL or self.danger.held
                     self._check_care_timers()
                     label = "autodriving" if self.autodriving and self.action == "autodrive" else self.action
                     if self.danger.held:
@@ -459,21 +474,14 @@ class Agent:
                     if self._ride_n % 8:  # the preview can wait
                         self._stop.wait(0.004)
                         continue
-                shown = draw_overlay(frame, reading, compass)
-                if self.action == "approach":
-                    draw_target(shown, self._approach_track)
-                self.cb.frame(shown)
-                u = self.brain.usage
-                self.cb.stats({"fps": fps, "gps": reading.found, "gps_color": reading.color,
-                               "err": reading.error, "compass": compass.found,
-                               "compass_err": compass.error, "action": label, "pad": self.pad.state,
-                               "stuck_diff": self.stuck.last_diff,
-                               "calls": u.calls, "saved": self.saved_calls, "cost": u.cost_usd, "in": u.input_tokens,
-                               "currency": getattr(self.brain, "currency", "$"),
-                               "out": u.output_tokens, "cache_read": u.cache_read,
-                               "planner_busy": self._pending is not None, "autodriving": self.autodriving,
-                               "delay": self.timing.latest.get("pad", (None,))[0]})
-                self._stop.wait(0.004 if self.ride is not None else max(0.0, period - (time.monotonic() - t0)))
+                if t0 - shown_t >= 0.9 * period:  # nobody can watch it faster
+                    shown_t = t0
+                    self._show(frame, reading, compass, fps, label)
+                rest = max(0.0, period - (time.monotonic() - t0))
+                if self.ride is not None:
+                    self._stop.wait(0.004)
+                elif not quick or getattr(cap, "wait_new", self._no_event)(rest) is None:
+                    self._stop.wait(rest)
         except Exception as exc:
             log.exception("Reflex loop crashed")
             self.cb.log(f"ERROR in reflex loop: {exc!r} - controls released.")
@@ -487,6 +495,27 @@ class Agent:
                 self.recorder.cost_usd += self.brain.usage.cost_usd
             self.cb.log("Reflex loop stopped; controller released.")
             self.cb.stopped()
+
+    @staticmethod
+    def _no_event(_timeout: float) -> None:
+        """For a capture that cannot tell when a new picture comes: keep the even rhythm."""
+
+    def _show(self, frame: np.ndarray, reading, compass, fps: float, label: str) -> None:
+        """The picture and the numbers for the window."""
+        shown = draw_overlay(frame, reading, compass)
+        if self.action == "approach":
+            draw_target(shown, self._approach_track)
+        self.cb.frame(shown)
+        u = self.brain.usage
+        self.cb.stats({"fps": fps, "gps": reading.found, "gps_color": reading.color,
+                       "err": reading.error, "compass": compass.found,
+                       "compass_err": compass.error, "action": label, "pad": self.pad.state,
+                       "stuck_diff": self.stuck.last_diff,
+                       "calls": u.calls, "saved": self.saved_calls, "cost": u.cost_usd, "in": u.input_tokens,
+                       "currency": getattr(self.brain, "currency", "$"),
+                       "out": u.output_tokens, "cache_read": u.cache_read,
+                       "planner_busy": self._pending is not None, "autodriving": self.autodriving,
+                       "delay": self.timing.latest.get("pad", (None,))[0]})
 
     def _measure(self, taken: float, fresh: bool) -> None:
         """The pad has just been set: note how long that took since the picture arrived."""
@@ -1205,7 +1234,9 @@ class Agent:
                 self.traffic.reset()
                 self.cb.log(f"Keeping distance is off, the car recognition failed: {exc!r}")
                 return
-        if self._looking is None and now - self._look_t >= 0.12:
+        # The same picture again only once in a while: when the video stops, the car in front is still there.
+        new = self._frame_t is None or self._frame_t != self._look_frame_t
+        if self._looking is None and now - self._look_t >= (0.12 if new else 0.4):
             self._look_t, self._look_frame_t = now, self._frame_t
             self._looking = self._look_pool.submit(self._look_ahead, frame.copy(),
                                                    reading.roi_px if self.gps.shown else None,
@@ -1265,7 +1296,6 @@ class Agent:
             seen, x, y = self._approach_start
             self._approach_start = None
             if seen.shape[:2] != frame.shape[:2]:
-                import cv2
                 seen = cv2.resize(seen, (frame.shape[1], frame.shape[0]))
             # wide first search: the camera kept moving while the AI was thinking
             self._approach = TargetTracker(seen, x, y, search=0.35)
