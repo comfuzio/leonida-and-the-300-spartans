@@ -486,6 +486,15 @@ class MainWindow(QMainWindow):
                                 "limit takes load off a slow PC, but Leonida then steers and brakes later.")
         self.max_fps.setValue(self.settings.value("max_fps", MAX_FPS, type=int))
         cf.addRow("React to", self.max_fps)
+        self.stream_delay = QSpinBox()
+        self.stream_delay.setRange(0, 400)
+        self.stream_delay.setSingleStep(10)
+        self.stream_delay.setSuffix(" ms late")
+        self.stream_delay.setToolTip("How long the game's picture is on its way to this PC, and a button press back. Leonida "
+                                     "steers and brakes for where the car will be by then. Remote Play: about 100. "
+                                     "A game on this PC: 0. Too much makes the car turn in too early.")
+        self.stream_delay.setValue(self.settings.value("stream_delay", plat.stream_delay_ms, type=int))
+        cf.addRow("Picture is", self.stream_delay)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
         self.test_btn_pick = QComboBox()
@@ -2177,6 +2186,7 @@ class MainWindow(QMainWindow):
         prof = self._profile()
         self.windows.setText(", ".join(window_titles_for(prof.key, self._game().key)))
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(prof.pad_type)))
+        self.stream_delay.setValue(prof.stream_delay_ms)
         if prof.captures_game_window:
             self.source.setCurrentIndex(0)  # PC: capture the game window itself
         self._log(f"Platform: {prof.name}. {prof.note}")
@@ -2497,7 +2507,8 @@ class MainWindow(QMainWindow):
                           struggle_button=game.struggle_button, wheelie=game.wheelie,
                           run_button=game.run_button, scan=game.scan,
                           autodrive_long=self.autodrive_long.isChecked(),
-                          max_fps=self.max_fps.value(), keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
+                          max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
+                          keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
@@ -2727,7 +2738,7 @@ class MainWindow(QMainWindow):
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
-                     ("max_fps", self.max_fps.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
+                     ("max_fps", self.max_fps.value()), ("stream_delay", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 

@@ -90,6 +90,40 @@ class GpsReading:
     # far along the route (fractions of the minimap half-size; about 40 m each on GTA VI's big minimap).
     turn: float = 0.0
     turn_at: float = math.inf
+    # The route's points in pixels from the player's arrow, AIM_STEP apart, and what is needed to aim at them.
+    way: tuple[tuple[float, float], ...] = ()
+    half: float = 1.0  # the minimap's half-size in pixels
+    aim_off: float = 3.0  # pixels
+
+    def after(self, lead: float) -> "GpsReading":
+        """The same route as it will look when the vehicle has followed it for another ``lead`` (minimap
+        half-sizes). The picture is late: by the time the stick moves, the vehicle is there already. It keeps
+        its distance from the line on the way, and turns as much as the road does."""
+        lead = min(lead, MOST_LEAD)
+        steps = lead / AIM_STEP
+        if not self.found or lead <= 0.0 or len(self.way) <= BEND + 1:
+            return self
+        way, last = self.way, len(self.way) - 1
+
+        def at(i: float) -> tuple[float, float]:
+            a, part = min(int(i), last), i % 1
+            b = min(a + 1, last)
+            return way[a][0] * (1 - part) + way[b][0] * part, way[a][1] * (1 - part) + way[b][1] * part
+
+        def direction(i: float) -> float:
+            (x0, y0), (x1, y1) = at(i), at(min(i + BEND, last))
+            return math.atan2(x1 - x0, y0 - y1)
+
+        (x0, y0), (x1, y1) = way[0], at(steps)
+        bend = math.remainder(direction(steps) - direction(0), math.tau)
+        px, py, c, s = x1 - x0, y1 - y0, math.cos(bend), math.sin(bend)
+        first = round(steps)
+        most = len(way) - round(MOST_LEAD / AIM_STEP)  # as far beyond the vehicle as without a delay
+        x, y = aim_point([((x - px) * c + (y - py) * s, (y - py) * c - (x - px) * s)
+                          for x, y in way[first:first + max(1, most)]], (0.0, 0.0), self.aim_off)
+        angle = math.atan2(x, -y)
+        return replace(self, angle=angle, error=max(-1.0, min(1.0, angle / (math.pi / 2))),
+                       turn_at=max(0.0, self.turn_at - lead))
 
     def for_vehicle(self) -> "GpsReading":
         """The same route with the error measured from the vehicle's nose instead of the camera."""
@@ -99,6 +133,8 @@ class GpsReading:
         return replace(self, error=max(-1.0, min(1.0, turn / (math.pi / 2))))
 
 
+BEND = 6  # steps over which the road's direction is measured
+AIM_STEP, MOST_LEAD = 0.05, 0.3  # minimap half-sizes; 0.3 is 0.4 s at 100 km/h on GTA VI's big minimap
 TURN_STEP, TURN_REACH = 0.15, 1.65  # the route is measured every step up to there (minimap half-sizes)
 SHARP_TURN = math.radians(45)  # gentler bends need no braking
 
@@ -403,9 +439,12 @@ class GpsTracker:
         route = np.where(weights > 0, mask, 0).astype(np.uint8)
         half = 0.5 * min(h, w)
         near, far = min(self.cfg.aim_nearest, self.cfg.look_ahead), self.cfg.look_ahead
-        steps = max(1, round((far - near) / 0.05))
-        way = self._points_ahead(route, cx, cy, [half * (near + (far - near) * i / steps) for i in range(steps + 1)])
-        px, py = aim_point(way, (cx, cy), max(3.0, self.cfg.aim_off * half)) if way else (cx, cy - 1)
+        steps = max(1, round((far - near) / AIM_STEP))
+        more = round(MOST_LEAD / AIM_STEP)  # for ``GpsReading.after``
+        way = self._points_ahead(route, cx, cy,
+                                 [half * (near + (far - near) * i / steps) for i in range(steps + 1 + more)])
+        off = max(3.0, self.cfg.aim_off * half)
+        px, py = aim_point(way[:steps + 1], (cx, cy), off) if way else (cx, cy - 1)
         reaches = [half * (0.3 + TURN_STEP * i) for i in range(round((TURN_REACH - 0.3) / TURN_STEP) + 1)]
         k = 2 if h >= 150 else 1  # half the size is plenty for this, and about 8 times faster
         small = mask if k == 1 else np.where(cv2.resize(mask, (w // k, h // k), interpolation=cv2.INTER_AREA) > 90,
@@ -415,7 +454,7 @@ class GpsTracker:
         angle = math.atan2(mx, -my)  # 0 = up, +right
         error = max(-1.0, min(1.0, angle / (math.pi / 2)))
         return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading,
-                          turn, turn_at)
+                          turn, turn_at, tuple((x - cx, y - cy) for x, y in way), half, off)
 
 
 @dataclass
@@ -822,6 +861,30 @@ def _map_motion(old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]):
     if fit is None or inliers.sum() < 8 or inliers.mean() < 0.35:
         return None
     return fit
+
+
+class RouteAhead:
+    """The route as it will look when the stick moves the car (``GpsReading.after``). The difference is smoothed
+    over ``SMOOTH_S``: straight from the picture it makes the stick restless."""
+
+    SMOOTH_S = 0.1
+
+    def __init__(self) -> None:
+        self._shift, self._t = 0.0, float("-inf")
+
+    def see(self, reading: GpsReading, lead: float, now: float) -> GpsReading:
+        """``lead``: how far the vehicle gets during the delay, in half-sizes of the minimap."""
+        if not reading.found or lead <= 0.0:
+            self._shift, self._t = 0.0, now
+            return reading
+        later = reading.after(lead)
+        if now - self._t > 0.5:  # a new route
+            self._shift = 0.0
+        self._shift += (1 - math.exp(-max(0.0, min(0.5, now - self._t)) / self.SMOOTH_S)) * (
+            later.error - reading.error - self._shift)
+        self._t = now
+        error = max(-1.0, min(1.0, reading.error + self._shift))
+        return replace(later, error=error, angle=error * math.pi / 2)
 
 
 class MapSpeed:

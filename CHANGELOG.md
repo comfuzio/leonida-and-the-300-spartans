@@ -11,6 +11,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Leonida reacts to every new picture at once** instead of looking 24 times a second, and takes up to 60 pictures/s from the window instead of 30. **React to** in the Controls tab lowers that limit on a slow PC. On Linux (X11) nothing tells of a new picture, so it still looks 24 times a second.
 - **Less load on the processor.** The picture recognition used every core of the PC, mostly for waiting. It now uses four at most and is quicker for it.
 - **Leonida brakes sooner for cars and people.** It looks at the road about 20 times a second while driving instead of 8, and uses each answer the moment it is there. In a simulation it brakes 0.1 s sooner, for a car that cuts in and when the car in front brakes hard. Something the recognition sees only for a moment no longer counts.
+- **Leonida steers and brakes for where the car will be**, because the picture is always a little late (Capture tab, "Picture is": 100 ms for Remote Play, 0 for a game on this PC, where it is off). In a simulation with 50 to 150 ms delay it stays 5 to 28 % closer to the route in bends and corners.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 

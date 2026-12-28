@@ -182,6 +182,7 @@ class Traffic:
     """What to do about the vehicle or person in front."""
 
     def __init__(self) -> None:
+        self.delay = 0.0  # seconds from the game to the brake: so much nearer is the car in front by then
         self.own: Box | None = None
         self._own_t = float("-inf")
         self._speed = 0.0  # its own, m/s, guessed from the gas
@@ -291,7 +292,8 @@ class Traffic:
             return throttle, brake
         last = [g for t, g in self._seen if self._seen[-1][0] - t < GAP_S]
         last = last if len(last) > 2 else [g for _, g in list(self._seen)[-3:]]
-        gap, closing = float(np.median(last)), self.closing()
+        closing = self.closing()
+        gap = max(0.0, float(np.median(last)) - max(0.0, closing) * self.delay)
         left = (gap - STOP_GAP / 2) / closing if closing > 0.5 else math.inf  # seconds
         if gap < STOP_GAP:
             self._waiting = self._waiting if self._waiting is not None else now

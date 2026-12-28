@@ -29,6 +29,7 @@ class PlatformProfile:
     button_legend: str  # explained to the AI so it can read on-screen prompts
     pad_type: str  # default virtual pad: "ds4" or "xbox"; the user can override it
     note: str
+    stream_delay_ms: int = 100  # from the game to this PC; the user can change it
 
 
 def _same_box(a, b) -> bool:
@@ -131,6 +132,7 @@ PLATFORM_PROFILES: dict[str, PlatformProfile] = {
         name="PC (native game window)",
         viewer_window_titles=(),
         captures_game_window=True,
+        stream_delay_ms=0,
         button_legend=("Video comes from the native game window. Native virtual Xbox controller: A, B, X, Y, LB, "
                        "RB, LT, RT, BACK=View, START=Menu. On-screen prompts show Xbox symbols."),
         pad_type="xbox",
