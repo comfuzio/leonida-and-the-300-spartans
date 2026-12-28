@@ -41,7 +41,9 @@ _FALLBACK_MODELS = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5",
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                 "interact", "talk", "reps", "unstuck_reverse", "fight", "wheelie", "scan", "wait", "complete"]
+                 "interact", "talk", "reps", "unstuck_reverse", "fight", "wheelie", "scan", "partner_message",
+                 "partner_meet", "partner_drive", "partner_split", "partner_switch", "partner_kiss", "partner_chat",
+                 "partner_hands", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -143,6 +145,14 @@ round for the marker, scans it and closes the camera, then tells you whether it 
 away, it may walk up to 70 m by the controller's vibration, without looking out for traffic: start it with no road \
 between you and the place. If it did not work, go \
 closer or to another side before you try again.
+- partner_message, partner_meet (while your partner is somewhere else), partner_drive ("You drive"), partner_split \
+(while they are with you), partner_switch (play the other one): only if telemetry says partner_available: True. The \
+reflex loop opens the partner menu, checks its signs in the picture and presses the button.
+- partner_kiss, partner_chat, partner_hands: only if partner_available, standing right beside your partner with the \
+camera on them, so that a sign with L2 is on the screen. The reflex loop holds L2 and presses only what the list \
+really shows. partner_hands then walks on hand in hand for hold_seconds (up to 15), towards the pin or along \
+stick_x/stick_y. If a partner action did not work, the trigger says why: fix that first (closer, turn the camera) and do \
+not press the button with interact instead.
 - wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.
 

@@ -62,6 +62,7 @@ class GameProfile:
     run_button: str = "A"  # tapped to run on foot; "L3" = one click of the left stick starts it, two full speed
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
     scan: bool = False  # scanning places with the phone was worked out for this game (scan.py)
+    couple: bool = False  # the partner menu of Jason and Lucia was tried in this game (couple.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
@@ -158,6 +159,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         run_button="L3",  # Cross only makes the character jump
         wheelie=True,
         scan=True,
+        couple=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
@@ -193,6 +195,11 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "but often shows no prompt: do not wait for one. The driver inside is normal. 7) During the ride choose wait with "
             "hold_seconds 10-15 (ignore the DRIVER L2 menu, its extras cost money): the driver steers, although the route line stays visible (not follow_gps). "
             "You are dropped off next to the pin.\n"
+            "- Jason and Lucia are a couple. The partner actions do what the partner menu (hold D-pad right) and L2 beside "
+            "the partner offer. To meet: partner_meet calls them, then their place is on the map: go there. Together: "
+            "partner_kiss, partner_chat, partner_hands (a walk hand in hand; a narrow door ends it), partner_drive to let "
+            "them drive, partner_split to part. Never use interact or talk with X near the partner: without the L2 sign "
+            "on the screen X is a punch.\n"
             "- The phone's Scooter Bros app lists your own vehicles, for when yours is lost.\n"
             "- Crouching (after pressing B on foot) makes the character slow: press B once more to stand up.\n"
             "- Eat at a restaurant or snack bar (fork and knife on the map): walk in through the door. Inside, the "
