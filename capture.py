@@ -329,7 +329,7 @@ class WindowCapture:
             try:
                 self._sct.close()
             except Exception:
-                pass
+                pass  # nothing is copied with it any more
             self._sct = None
 
 

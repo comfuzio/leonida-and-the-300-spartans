@@ -402,7 +402,7 @@ def _wait_for_exit(pid: int, timeout: float = 60.0) -> bool:
             except ProcessLookupError:
                 return True
             except PermissionError:
-                pass
+                pass  # it exists and belongs to somebody else: go on waiting
             time.sleep(0.25)
         return False
     import ctypes
@@ -465,7 +465,7 @@ def helper_main(plan_path: str) -> int:
         try:
             Path(plan_path).unlink()
         except OSError:
-            pass
+            pass  # only a small leftover file; the next update writes its own
     app_dir = Path(plan["app_dir"])
     subprocess.Popen([plan["python"], str(app_dir / "app.py")], cwd=str(app_dir), close_fds=True,
                      creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), start_new_session=os.name != "nt")

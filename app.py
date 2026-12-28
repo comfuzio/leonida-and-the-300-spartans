@@ -1174,7 +1174,12 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Remove API key", f"Remove the saved {name} key from this computer?") \
                 != QMessageBox.StandardButton.Yes:
             return
-        secrets_store.delete_key(self._prov())
+        try:
+            secrets_store.delete_key(self._prov())
+        except Exception as exc:  # noqa: BLE001 - each vault raises its own errors
+            log.warning("The %s key could not be removed from %s: %r. Remove it there by hand.", name, KEY_STORE_NAME, exc)
+            self._refresh_key_status()
+            return
         self._refresh_key_status()
         self._log(f"{name} key removed from {KEY_STORE_NAME}.")
 
@@ -1723,7 +1728,8 @@ class MainWindow(QMainWindow):
         for path in list_recordings():
             try:
                 rec = Recording.load(path)
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                log.warning("The recording %s cannot be read and is left out: %r", path, exc)
                 continue
             self.lab_rec.addItem(rec.summary(), str(path))
         idx = self.lab_rec.findData(current) if current else -1

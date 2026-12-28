@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import logging
 import re
 import sys
 import threading
@@ -29,6 +30,8 @@ from pathlib import Path
 from ai_providers import PROVIDERS, estimate
 from footage import FOOTAGE_DIR, Recording, list_recordings
 from progress import normalize
+
+log = logging.getLogger(__name__)
 
 RECORDED = "recorded"
 
@@ -68,7 +71,8 @@ def load_runs(rec: Recording) -> list[Run]:
             continue
         try:
             head = json.loads(lines[0])["run"]
-        except (ValueError, KeyError):
+        except (ValueError, KeyError) as exc:
+            log.warning("Lab: the run %s cannot be read and is left out: %r", p.name, exc)
             continue
         run = Run(p.stem, head["provider"], head["model"], head.get("effort", ""), head.get("created", ""),
                   currency=head.get("currency", "$"))
@@ -77,7 +81,7 @@ def load_runs(rec: Recording) -> list[Run]:
                 d = json.loads(raw)
                 run.results[int(d["id"])] = d
             except (ValueError, KeyError):
-                continue
+                continue  # a line cut off by a crash
         runs.append(run)
     return runs
 

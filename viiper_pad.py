@@ -301,7 +301,7 @@ class ViiperPad:
         try:
             sock.shutdown(socket.SHUT_WR)
         except OSError:
-            pass
+            pass  # the other side has closed it already
         self._drainer.join(timeout=1.0)
         try:
             sock.close()

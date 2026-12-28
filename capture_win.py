@@ -22,8 +22,8 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 # Per-monitor DPI awareness v2 so window rects are in physical pixels (matches mss).
 try:
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-except Exception:  # pragma: no cover
-    pass
+except Exception:  # pragma: no cover - older Windows: positions are only wrong with scaled screens
+    log.info("Screen scaling cannot be asked for", exc_info=True)
 
 DEFAULT_WINDOW_TITLES = ("Elgato Studio", "4K Capture Utility", "PS Remote Play", "Asobi")
 CARD_BACKEND = cv2.CAP_MSMF
@@ -176,7 +176,7 @@ class WgcStream:
         try:
             self._control.stop()
         except Exception:
-            pass
+            pass  # it has stopped already, e.g. because the window was closed
 
 
 def open_stream(hwnd: int, max_width: int, crop_frac, resize_max_width, fps: float = 60):
