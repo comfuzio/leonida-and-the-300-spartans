@@ -16,6 +16,7 @@ WIDTH = 960  # pixels the picture is shrunk to
 TOP, HORIZON = 0.36, 0.43  # parts of the height; sign gantries are above TOP when they come near
 HALF = 0.11  # width of the window to each side of the vehicle's middle
 POINTS = 8  # a group needs this many
+EVERY_S = 0.115  # between two pictures: closer together, too little has grown to be measured
 MAX_GAP_S = 0.5  # older pictures differ too much
 
 

@@ -160,6 +160,12 @@ def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0) -> Ahead |
     return min(found, key=lambda a: a.gap, default=None)
 
 
+LOOK_S = 0.045  # looks at the road are at least this far apart: about 20 a second ...
+LOOK_STANDING_S = 0.12  # ... and 8 while the vehicle stands
+ENOUGH = 11  # so many looks tell the closing speed as well as 0.9 s of fewer looks, and sooner:
+SPEED_S = 0.75  # with 0.55 it braked for the noise when it followed a car closely
+GAP_S = 0.15  # the distance is the middle one of so many seconds
+SURE_S = 0.08  # something has to be seen for so long, and at least twice, before it counts
 STOP_GAP = 4.0  # metres: stand still behind it
 NEW_M = 15.0  # metres: something this near that has only just appeared is taken for standing, until it is measured
 EASE_S, BRAKE_S = 5.0, 3.0  # seconds until they would touch: gas off, brake
@@ -207,13 +213,15 @@ class Traffic:
             if self.own is not None and _overlap(own, self.own) > 0.3 * _area(own):  # now and then the model sees only half of it, and the cab as another car
                 boxes = [b for b in boxes if b != own and not _part_of(b, self.own)]
                 new = 0.12 if _area(own) > 0.8 * _area(self.own) else 0.05  # slower while half of it is missing
+                new = 1 - (1 - new) ** min(1.0, (now - self._own_t) / 0.12)  # so much in 0.12 s
                 own = Box(own.kind, own.score, *((1 - new) * a + new * b for a, b in zip(self.own[2:], own[2:])))
             self.own, self._own_t = own, now
         elif now - self._own_t > OWN_KEEP_S:
             self.own = None
         ahead = in_the_way(boxes, self.own, steer)
         if ahead is None:
-            if self._seen and now - self._seen[-1][0] > self._keep():
+            # What was there for a moment and is gone at the next look was a mistake of the model.
+            if self._seen and (now - self._seen[-1][0] > self._keep() or (self._new() and self._waiting is None)):
                 self._seen.clear()
                 self.ahead = None
             return
@@ -227,12 +235,20 @@ class Traffic:
 
     def _remember(self, now: float, gap: float) -> None:
         self._seen.append((now, gap))
-        while now - self._seen[0][0] > 0.9:
+        while now - self._seen[0][0] > 0.9 or (len(self._seen) > ENOUGH and now - self._seen[1][0] > SPEED_S):
             self._seen.popleft()
 
     def _keep(self) -> float:
         """How long something counts that is no longer seen: longer while standing right behind it."""
         return KEEP_NEAR_S if self._waiting is not None else KEEP_S
+
+    def _new(self) -> bool:
+        """Has it only just come into view? The model is wrong now and then, but hardly for so long."""
+        return len(self._seen) < 2 or self._seen[-1][0] - self._seen[0][0] < SURE_S
+
+    @property
+    def standing(self) -> bool:
+        return self.waiting or self._speed < 0.5
 
     def grows(self, rate: float, now: float) -> None:
         """What looming.py measured: 1 / rate is the time until the camera reaches the thing in front."""
@@ -269,11 +285,13 @@ class Traffic:
         return gas, stop
 
     def _limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
-        if self.ahead is None or now < self._ignore_until or (len(self._seen) < 2 and self._waiting is None) or now - self._seen[-1][0] > self._keep():
+        if self.ahead is None or now < self._ignore_until or (self._new() and self._waiting is None) or now - self._seen[-1][0] > self._keep():
             self._waiting = None
             self._asked = False
             return throttle, brake
-        gap, closing = float(np.median([g for _, g in list(self._seen)[-3:]])), self.closing()
+        last = [g for t, g in self._seen if self._seen[-1][0] - t < GAP_S]
+        last = last if len(last) > 2 else [g for _, g in list(self._seen)[-3:]]
+        gap, closing = float(np.median(last)), self.closing()
         left = (gap - STOP_GAP / 2) / closing if closing > 0.5 else math.inf  # seconds
         if gap < STOP_GAP:
             self._waiting = self._waiting if self._waiting is not None else now
