@@ -95,6 +95,7 @@ class AgentConfig:
     autodrive_faster: int = 0  # R2 presses once the game drives: a faster autodrive
     autodrive_bars: bool = False  # the game's autodrive shows black bars: every step of it can be checked
     struggle_button: str = ""  # breaks free when somebody grabs the character; "" = not known for this game
+    run_button: str = "A"  # how to run on foot: tapped all the time, or "L3" (clicked once or twice)
     wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
     scan: bool = False  # ... and how to scan a place with the phone (scan.py)
     keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
@@ -207,6 +208,8 @@ class Agent:
         self._last_plan_t = 0.0
         self._route_lost_since: float | None = None
         self._sprint_tap_t = 0.0
+        self._run_clicks = 0  # clicks of the left stick in this run
+        self._run_t = 0.0  # when it last ran
         self.history: list[str] = []
         # Button sequences (autodrive combo) as a ``press_plan``, run step by step in the loop.
         self._macro: list[tuple[str, str, float]] = []
@@ -1134,9 +1137,7 @@ class Agent:
         elif act == "sprint":
             # On foot the minimap follows the camera: turn the camera toward the route, run forward.
             self.pad.set_axes(lx=0.0, ly=speed, rx=out.steer * 0.6, ry=0.0, lt=0.0, rt=0.0)
-            if now - self._sprint_tap_t > 0.25:
-                self._sprint_tap_t = now
-                self.pad.tap("A", 0.08)
+            self._press_run(now)
         elif act == "walk":
             d = self.decision
             if d is not None and math.hypot(d.stick_x, d.stick_y) > 0.2:  # a direction instead of the pin
@@ -1146,6 +1147,23 @@ class Agent:
                 return
             # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
             self.pad.set_axes(lx=0.0, ly=max(MIN_WALK, 0.7 * speed), rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
+
+    def _press_run(self, now: float) -> None:
+        """Press what makes the character run; the stick is already pushed forward."""
+        if self.cfg.run_button != "L3":
+            if now - self._sprint_tap_t > 0.25:
+                self._sprint_tap_t = now
+                self.pad.tap(self.cfg.run_button, 0.08)
+            return
+        if now - self._run_t > 0.5:  # a new run: the character stood or walked in between
+            self._run_clicks, self._sprint_tap_t = 0, now
+        self._run_t = now
+        # One click is a steady run. The second is full speed, which uses up stamina: only to get away.
+        clicks = 2 if self.danger.wanted else 1
+        if self._run_clicks < clicks and now - self._sprint_tap_t > 0.3:
+            self._run_clicks += 1
+            self._sprint_tap_t = now
+            self.pad.tap("L3", 0.13)
 
     def _watch_traffic(self, frame: np.ndarray | None, reading, now: float) -> None:
         """Let the model look at the road about eight times a second, beside the reflex loop."""

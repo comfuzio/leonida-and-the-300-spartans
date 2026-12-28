@@ -95,7 +95,7 @@ open-world game, through a virtual controller. {legend}
 A fast local reflex loop handles moment-to-moment control. Your actions:
 - follow_gps: steers along the GPS route line on the minimap, falling back to the waypoint pin on the \
 top compass bar when no route line is visible (vehicle: RT throttle; scale with `speed`).
-- sprint: on foot, runs forward and turns the camera toward the compass waypoint pin while tapping A. \
+- sprint: on foot, runs forward and turns the camera toward the compass waypoint pin. \
 For distance only: it overshoots small targets.
 - walk: on foot, moves without sprinting and turns the camera gently toward the pin/route (`speed` \
 0.3-0.7). Use it for the last 20-30 metres. To walk somewhere other than the pin (a cab, a door, \

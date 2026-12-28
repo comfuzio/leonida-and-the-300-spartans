@@ -58,6 +58,7 @@ class GameProfile:
     autodrive_faster: int = 0  # presses of R2 for its fastest speed once it drives
     autodrive_bars: bool = False  # its autodrive runs in a cinematic camera with black bars (autodrive.py)
     struggle_button: str = ""  # pressed quickly to break free when somebody grabs the character (defence.py)
+    run_button: str = "A"  # tapped to run on foot; "L3" = one click of the left stick starts it, two full speed
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
     scan: bool = False  # scanning places with the phone was worked out for this game (scan.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
@@ -152,6 +153,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         autodrive_bars=True,
         autodrive_faster=1,  # speed 1 / 2 / 3, L2 and R2 change it; it starts at 2
         struggle_button="X",  # Square; used on a PS5 against a car's owner and a police officer
+        run_button="L3",  # Cross only makes the character jump
         wheelie=True,
         scan=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
