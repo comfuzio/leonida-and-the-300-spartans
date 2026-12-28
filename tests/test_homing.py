@@ -6,7 +6,7 @@ import pytest
 
 import homing
 from homing import Homing, Hunt
-from scan import FAR, REFUSED, Pad
+from scan import FAR, HIDDEN, REFUSED, VEHICLES, Pad
 from viiper_pad import Rumble
 
 
@@ -116,15 +116,16 @@ def hunt(w, rumble):
     return h
 
 
-def test_the_hunt_goes_closer_and_scans_again(monkeypatch):
-    left = fake_scans(monkeypatch, FAR, "found")
+@pytest.mark.parametrize("why", (FAR, HIDDEN, REFUSED, VEHICLES))
+def test_the_hunt_goes_closer_and_scans_again(monkeypatch, why):
+    left = fake_scans(monkeypatch, why, "found")
     w = World((15, 15))
     h = hunt(w, w.rumble)
     assert h.ok and h.why == "found" and not left and w.distance < 16
     assert any("strongest" in s for s in h.log)
 
 
-@pytest.mark.parametrize("why, feels", ((FAR, False), (REFUSED, True)))
+@pytest.mark.parametrize("why, feels", ((FAR, False), ("the phone rang", True)))
 def test_when_it_does_not_walk(monkeypatch, why, feels):
     fake_scans(monkeypatch, why)
     w = World((15, 15))
