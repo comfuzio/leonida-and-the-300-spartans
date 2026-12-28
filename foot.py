@@ -11,6 +11,7 @@ Pure OpenCV/numpy so it can be tested on synthetic frames.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 import cv2
@@ -35,8 +36,12 @@ class TargetTracker:
     ``size`` is the patch side as a fraction of the frame height. The search window is limited to
     ``search`` (fraction of the frame) around the last position, so a similar object elsewhere
     cannot steal the track. The template is refreshed while the match is strong, which follows the
-    slow growth of an object you walk toward.
+    slow growth of an object you walk toward. ``max_misses``: it is lost after so many misses in a row at 24
+    pictures a second; at other rates after the same time.
     """
+
+    RATE = 24.0
+    REFRESH_S = 0.15
 
     def __init__(self, frame: np.ndarray, x: float, y: float, size: float = 0.09, search: float = 0.22,
                  min_score: float = 0.5, max_misses: int = 4) -> None:
@@ -44,6 +49,7 @@ class TargetTracker:
         self.x, self.y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
         self.misses = 0
         self.hits = 0
+        self._now = self._hit_t = self._tmpl_t = float("nan")  # set by the first picture
         self.score = 1.0
         self._tmpl = self._patch(self._gray(frame), self.x, self.y)
 
@@ -63,9 +69,13 @@ class TargetTracker:
 
     @property
     def lost(self) -> bool:
-        return self.misses >= self.max_misses
+        gone = self._now - self._hit_t
+        return self.misses >= min(2, self.max_misses) and gone >= (self.max_misses - 0.5) / self.RATE
 
-    def update(self, frame: np.ndarray) -> TrackResult:
+    def update(self, frame: np.ndarray, now: float | None = None) -> TrackResult:
+        self._now = now = time.monotonic() if now is None else now
+        if self._hit_t != self._hit_t:  # nan: the first picture
+            self._hit_t, self._tmpl_t = now - 1.0 / self.RATE, now - 1.0 / self.RATE
         gray = self._gray(frame)
         h, w = gray.shape[:2]
         half = self._half(h)
@@ -85,12 +95,12 @@ class TargetTracker:
         if score < self.min_score:
             self.misses += 1
             return TrackResult(False, self.x, self.y, self.score, box)
-        self.misses = 0
+        self.misses, self._hit_t = 0, now
         self.hits += 1
         mx, my = x0 + loc[0] + tw // 2, y0 + loc[1] + th // 2
         self.x, self.y = mx / w, my / h
-        if score > 0.8 and self.hits % 4 == 0:
-            self._tmpl = self._patch(gray, self.x, self.y)  # follow slow changes in size and light
+        if score > 0.8 and now - self._tmpl_t >= self.REFRESH_S:
+            self._tmpl, self._tmpl_t = self._patch(gray, self.x, self.y), now  # follow slow changes in size and light
         return TrackResult(True, self.x, self.y, self.score, (mx - tw // 2, my - th // 2, mx + tw // 2, my + th // 2))
 
 
