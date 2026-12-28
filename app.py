@@ -2517,7 +2517,7 @@ class MainWindow(QMainWindow):
                           autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
                           autodrive_faster=game.autodrive_faster,
                           struggle_button=game.struggle_button, wheelie=game.wheelie,
-                          run_button=game.run_button, scan=game.scan, couple=game.couple,
+                          run_button=game.run_button, scan=game.scan, couple=game.couple, workout=game.workout,
                           autodrive_long=self.autodrive_long.isChecked(),
                           max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),

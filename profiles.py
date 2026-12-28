@@ -63,6 +63,7 @@ class GameProfile:
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
     scan: bool = False  # scanning places with the phone was worked out for this game (scan.py)
     couple: bool = False  # the partner menu of Jason and Lucia was tried in this game (couple.py)
+    workout: bool = False  # the exercises and their counter were tried in this game (workout.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
@@ -160,6 +161,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         wheelie=True,
         scan=True,
         couple=True,
+        workout=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
@@ -218,7 +220,10 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "walk around to the other. Y to lie down, X for sleep, DPAD_UP changes when to wake up (choose "
             "morning, for daylight), A to sleep. The character wakes up in underwear: go to the wardrobe and "
             "press X (Dress) to put the last clothes back on. Y opens the full wardrobe; hold B to leave it.\n"
-            "- Gym: Y at the equipment (for the bench press A confirms the weight), then reps until the counter is full. "
+            "- Gym: stand at the equipment until its Triangle prompt shows, then choose bench_press or kettlebell: it starts "
+            "the exercise and lifts until the counter (REPS 8/14, the goal is another one for each character) is full. A heart "
+            "in the prompt means that it does something for the body, a padlock that it is over for now: do another one. For any "
+            "other exercise press Y, confirm a weight with A (not one with a padlock), then use reps. "
             "If the exercise shows a meter with a marked zone instead, tap A (cross) to bring it into the zone. With the "
             "game's assist setting one tap is enough, and another every few seconds when it drifts, until 100%; without "
             "it, keep tapping A to stay inside the zone. A lock "

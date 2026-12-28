@@ -20,6 +20,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Leonida brakes for people who step off the kerb.** It used to brake only once they were in its way. Now it follows people beside the road and brakes when their way will cross its own. In sharp bends it still brakes later.
 - Tools to train a small recognition model of our own for button prompts, phone, hearts, padlocks, wanted stars and health (`tools/model`): drawn practice pictures, a window to mark your own recordings, training and a check. The app does not use a model from it yet.
 - **GTA VI: Jason and Lucia as a couple.** Leonida can use the partner menu (send a message, meet up, let the partner drive, split up, change character), and kiss, chat and hold hands. It presses a button only when it recognises its sign, above all Square, which would be a punch. The signs are drawn from a description and not yet checked in the game.
+- **GTA VI: workouts.** Leonida starts the bench press or the kettlebell, lifts at the right pace, reads "REPS 8/14" and stops when it is full. It rests when the stamina bar is nearly empty. Not yet checked in the game.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
