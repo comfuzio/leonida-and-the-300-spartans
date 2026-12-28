@@ -39,6 +39,7 @@ from couple import ACTIONS as COUPLE_ACTIONS, Couple
 from defence import MASH_S, Danger
 from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
+from workout import ACTIONS as WORKOUT_ACTIONS, Workout
 from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, RouteAhead, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
@@ -50,7 +51,7 @@ cv2.setNumThreads(min(4, cv2.getNumberOfCPUs()))
 
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
-NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie", "scan", *COUPLE_ACTIONS}
+NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie", "scan", *COUPLE_ACTIONS, *WORKOUT_ACTIONS}
 LOOK_DEAD = 0.4  # GTA VI barely turns the camera below this (measured: 0.4 for 0.4 s moves the view by 7 px)
 
 
@@ -107,6 +108,7 @@ class AgentConfig:
     wheelie: bool = False  # Leonida knows how to ride on the back wheel in this game (wheelie.py)
     scan: bool = False  # ... and how to scan a place with the phone (scan.py)
     couple: bool = False  # ... and the partner menu, kisses and holding hands (couple.py)
+    workout: bool = False  # ... and to lift until the game's counter is full (workout.py)
     stream_delay_s: float = 0.0  # from the game to this PC and back: steer and brake for where the vehicle is then
     keep_distance: bool = False  # brake for vehicles and people in front (traffic.py)
     autodrive_long: bool = True  # hand long trips to the game's autodrive without asking the AI
@@ -257,7 +259,7 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
-        self.task: Couple | None = None  # a small state machine that has the pad for a moment
+        self.task: Couple | Workout | None = None  # a small state machine that has the pad for a moment
         self._task_key = ""  # the button it keeps down
         self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
@@ -706,6 +708,8 @@ class Agent:
             telemetry += "\n- scan_available: True"
         if self.cfg.couple:
             telemetry += "\n- partner_available: True"
+        if self.cfg.workout:
+            telemetry += "\n- workout_available: True"
         if self.pad.dry_run:
             telemetry += ("\n- dry_run: True (no input reaches the game; the screen will not react to your "
                           "actions - that is expected, not a failed press)")
@@ -1049,6 +1053,9 @@ class Agent:
             if why:
                 self.cb.log(f"No {d.action}: {why}.")
                 d.action = "wait"
+        if d.action in WORKOUT_ACTIONS and (not self.cfg.workout or self.danger.wanted):
+            self.cb.log(f"No {d.action}: {'not with the police around' if self.cfg.workout else 'not known for this game'}.")
+            d.action = "wait"
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
         self._approach = self._approach_track = self._approach_start = None
@@ -1143,6 +1150,10 @@ class Agent:
             self.look.reset()
             self._task_key = ""
             self.task = Couple(d.action, time.monotonic(), d.hold_seconds, (d.stick_x, d.stick_y))
+        elif d.action in WORKOUT_ACTIONS or (d.action == "reps" and self.cfg.workout):
+            self.pad.release_all()
+            self._task_key = ""
+            self.task = Workout(d.action, time.monotonic(), d.hold_seconds)
         elif d.action in ONE_SHOT:
             btn = (self.cfg.open_map_button if d.action == "open_map"
                    else (d.button if d.button != "none" else "DPAD_RIGHT"))
@@ -1584,7 +1595,7 @@ class Agent:
             self.cb.log(f"Scan {'done' if scan.ok else 'failed'}: {scan.why}.")
             self._foot_event = f"the scan {'worked' if scan.ok else 'did not work'}: {scan.why}"
 
-    # ------------------------------------------------------------- what couple.py does
+    # ------------------------------------------------------------- what couple.py and workout.py do
     def _drop_task(self) -> None:
         """The picture is gone: whatever was held has been let go, and nothing goes on from here."""
         if self.task is not None:
@@ -1633,7 +1644,7 @@ class Agent:
                 others = [c.name for c in self.behaviour.characters if c.name != self.behaviour.current_character]
                 if len(others) == 1 and len(self.behaviour.characters) == 2:
                     self.behaviour.current_character = others[0]
-            self._foot_event = f"{what} {'is over' if task.ok else 'did not work'}: {task.why}"
+            self._foot_event = f"{what} {'is over' if task.ok else 'stopped'}: {task.why}"
 
     # ------------------------------------------------------------- autodrive
     @property

@@ -43,7 +43,7 @@ _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
                  "interact", "talk", "reps", "unstuck_reverse", "fight", "wheelie", "scan", "partner_message",
                  "partner_meet", "partner_drive", "partner_split", "partner_switch", "partner_kiss", "partner_chat",
-                 "partner_hands", "wait", "complete"]
+                 "partner_hands", "bench_press", "kettlebell", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -129,7 +129,11 @@ prompt draws a ring around the button, says hold, or a tap changed nothing. Use 
 - talk: for a prompt at the bottom right that names a person with L2 (STAFF MEMBER L2): faces them, holds L2 and \
 presses `button`, for example Y to order or A to greet. Only while that prompt is visible: without it L2 aims a weapon.
 - reps: gym exercise with the prompt LIFT L2 + R2: squeezes and releases both triggers again and again for \
-hold_seconds (3 s per repetition, so 15 s = 5). Repeat until the counter is full.
+hold_seconds (3 s per repetition, so 15 s = 5). Repeat until the counter is full. If telemetry says \
+workout_available: True, it reads the counter (REPS 8/14) itself and goes on until it is full.
+- bench_press, kettlebell: only if workout_available: True, standing at that equipment with its Triangle prompt on the \
+screen: starts the exercise, takes the offered weight, lifts at the right pace and stops when the counter is full. If it \
+stopped earlier, the trigger says why.
 - unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
 - fight: on foot, bare-handed, only against a person who is attacking you right now (list hostile_npc in \
 hazards_seen), never against the police: locks on to them, punches and dodges for hold_seconds (2-4). Stop \

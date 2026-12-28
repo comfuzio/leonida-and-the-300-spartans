@@ -74,6 +74,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |
 | `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
+| `workout.py` | Bench press and kettlebell: starts, lifts at the right pace, reads the counter and stops when it is full |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
@@ -263,6 +264,12 @@ The game keeps a list of what you have found: map > PROGRESS > COLLECTIONS > WAi
 If no marker is in sight all round, Leonida says so: go closer, or to another side. Vehicles carry the same marker, so do not park right in front of the place. Tried on a PS5.
 
 **By vibration.** The controller vibrates about every 4 seconds near a place that you have not scanned yet, stronger the closer you are and the better you look towards it. With a VIIPER controller Leonida can feel that: when a scan finds nothing, it listens on all four sides, walks towards the strongest (up to 8 legs of about 8 m) and scans again, twice at most. It starts to feel a place from about 30 m. Tried on a PS5: from about 30 m, facing the wrong way, it walked right up to a monument in 56 seconds and then scanned it. While it walks it does not look out for traffic, so start it where no road lies between you and the place. The Remote Play app has to pass the vibration on: in Asobi, switch on *Haptics* in the settings of the console.
+
+### Jason and Lucia, and workouts
+
+In GTA VI Leonida knows the partner menu (hold D-pad right: message, meet up, "You drive", split up, switch), and beside the partner a kiss, a chat and holding hands with L2. It presses a button only when it recognises its sign in the picture, because Square without the L2 sign is a punch. At the gym it starts the bench press or the kettlebell, lifts at the right pace, reads the counter (`REPS 8/14`) and stops when it is full.
+
+The buttons and times were tried by hand on a PS5. How the signs look is drawn from that description, not from pictures of the game, so Leonida may not recognise them yet: then it presses nothing, says so in the log with how near it was, and asks the AI.
 
 ### The last metres on foot
 
