@@ -28,3 +28,9 @@ desktop.ini
 dist-linux/
 # An unzipped release build kept next to the source
 /Leonida/
+
+# Trained models and practice pictures of tools/model
+/models/
+*.pt
+*.onnx
+!assets/yolox_nano.onnx

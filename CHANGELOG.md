@@ -18,6 +18,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 - **Your progress is not lost when its file is damaged.** Until now Leonida started empty and wrote over it. Now it keeps a copy, reads what it can, and says so in the log. The same goes for the Lab's labels. An API key that could not be deleted is reported.
 - **Scanning with WAiNK: bushes no longer end the search.** When something shakes the controller all the time, Leonida goes a few steps on and listens again. When it gives up it says why.
 - **Leonida brakes for people who step off the kerb.** It used to brake only once they were in its way. Now it follows people beside the road and brakes when their way will cross its own. In sharp bends it still brakes later.
+- Tools to train a small recognition model of our own for button prompts, phone, hearts, padlocks, wanted stars and health (`tools/model`): drawn practice pictures, a window to mark your own recordings, training and a check. The app does not use a model from it yet.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
