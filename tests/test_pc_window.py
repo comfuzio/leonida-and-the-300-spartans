@@ -48,7 +48,7 @@ def test_a_browser_counts_when_its_whole_title_was_asked_for(desktop):
 
 
 class FakeStream:
-    name, closed, crop = "fake", False, None
+    name, closed, crop, frame_t = "fake", False, None, 0.0
 
     def __init__(self, frame):
         self.frame = frame

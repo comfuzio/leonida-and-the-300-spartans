@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import threading
+import time
 from collections.abc import Callable
 from ctypes import wintypes
 
@@ -131,6 +132,8 @@ class WgcStream:
     def __init__(self, hwnd: int, max_width: int, crop_frac, resize_max_width, fps: int = 30) -> None:
         self._lock = threading.Lock()
         self._latest: np.ndarray | None = None
+        self._latest_t = 0.0
+        self.frame_t = 0.0  # when the picture that ``latest`` gave out last arrived
         self.closed = False
         self.crop = None  # applied at full resolution, before resizing
         cap = _WGC(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
@@ -138,10 +141,11 @@ class WgcStream:
 
         @cap.event
         def on_frame_arrived(frame, control):  # buffer is only valid inside this callback
+            arrived = time.monotonic()
             bgr = cv2.cvtColor(crop_frac(frame.frame_buffer, self.crop), cv2.COLOR_BGRA2BGR)
             bgr = resize_max_width(bgr, max_width)
             with self._lock:
-                self._latest = bgr
+                self._latest, self._latest_t = bgr, arrived
 
         @cap.event
         def on_closed():
@@ -151,6 +155,7 @@ class WgcStream:
 
     def latest(self) -> np.ndarray | None:
         with self._lock:
+            self.frame_t = self._latest_t
             return self._latest
 
     def stop(self) -> None:

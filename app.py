@@ -2688,7 +2688,8 @@ class MainWindow(QMainWindow):
         action = s["action"]
         color = {"follow_gps": ui.ACCENT, "sprint": ui.ACCENT, "walk": ui.ACCENT, "approach": ui.ACCENT, "wait": ui.MUTED, "complete": ui.SUCCESS,
                  "PAUSED": ui.WARN, "E-STOP": ui.DANGER}.get(action.split(" ")[0], ui.VIOLET)
-        self.t_action.set(action.replace("_", " "), f"{s['fps']:.0f} fps · motion {s['stuck_diff']:.1f}", color)
+        delay = "" if s.get("delay") is None else f" · pad after {s['delay'] * 1000:.0f} ms"
+        self.t_action.set(action.replace("_", " "), f"{s['fps']:.0f} fps · motion {s['stuck_diff']:.1f}{delay}", color)
         self._show_gps(s["gps"], s["err"], s["compass"], s["compass_err"])
         if s["planner_busy"]:
             self.t_claude.set(f"{s['calls']} calls", "thinking…", ui.INFO)

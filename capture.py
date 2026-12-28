@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -197,6 +198,7 @@ class WindowCapture:
         self._detect_failures = 0
         self._wgc = None  # background window stream (Windows Graphics Capture), if available
         self._sct = None
+        self.frame_t = 0.0  # when the picture that ``grab`` gave out last arrived (time.monotonic)
 
     @property
     def source_name(self) -> str:
@@ -251,6 +253,7 @@ class WindowCapture:
                 self._fit_client()
                 self._wgc.crop = self.crop
             frame = self._wgc.latest()
+            self.frame_t = self._wgc.frame_t
             if frame is not None and self.auto_crop and self._wgc.crop is None:
                 self._apply_detected(frame)
                 # Later frames arrive cropped at full resolution; this one is cropped post-resize.
@@ -260,6 +263,7 @@ class WindowCapture:
         if rect is None:
             return None
         left, top, width, height = rect
+        self.frame_t = time.monotonic()
         shot = self._sct.grab({"left": left, "top": top, "width": width, "height": height})
         frame = np.asarray(shot, dtype=np.uint8)[:, :, :3]  # BGRA -> BGR (view)
         if self.auto_crop and self.crop is None:
@@ -323,6 +327,8 @@ class CardCapture:
         self.error: str | None = None
         self._lock = threading.Lock()
         self._latest: np.ndarray | None = None
+        self._latest_t = 0.0
+        self.frame_t = 0.0  # see WindowCapture
         self._stop = threading.Event()
         self._cap = None
         self._thread: threading.Thread | None = None
@@ -363,9 +369,10 @@ class CardCapture:
                 self.error = "Capture card stopped delivering frames (unplugged or taken by another app?)"
                 self._stop.wait(0.5)
                 continue
+            arrived = time.monotonic()
             small = resize_max_width(frame, self.max_width)
             with self._lock:
-                self._latest = small
+                self._latest, self._latest_t = small, arrived
 
     def grab(self) -> np.ndarray | None:
         if self._thread is None:
@@ -374,6 +381,7 @@ class CardCapture:
             self._thread = threading.Thread(target=self._reader, name="CardCapture", daemon=True)
             self._thread.start()
         with self._lock:
+            self.frame_t = self._latest_t
             return self._latest
 
     def close(self) -> None:

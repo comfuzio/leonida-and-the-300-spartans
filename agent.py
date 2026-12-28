@@ -28,6 +28,7 @@ from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
 from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
+from reflex_timing import ReflexTiming
 from reports import SessionRecorder
 from homing import Hunt
 from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
@@ -249,6 +250,10 @@ class Agent:
         self._looking: Future | None = None  # its answer about the last picture
         self._look_t = 0.0
         self._braking = False
+        self.timing = ReflexTiming()  # how long a picture takes to become a pad command
+        self._frame_t: float | None = None  # when the current picture arrived
+        self._look_frame_t: float | None = None  # ... and the one the car recognition works on
+        self._road_t: float | None = None  # ... and the one it has just answered about
 
     def _reference(self, guide: Guide | None, objective: str) -> str:
         """What the AI gets to read for an objective: the guide's part about it, and the places it names."""
@@ -352,6 +357,8 @@ class Agent:
                         window_missing_logged = True
                     self._stop.wait(1.0)
                     continue
+                arrived, taken = getattr(cap, "frame_t", None), time.monotonic()
+                fresh, self._frame_t = arrived != self._frame_t, arrived
                 if window_missing_logged:  # video just came back: old frames say nothing about motion
                     self._warm_up_stuck()
                 if cap.crop is not None and (window_missing_logged or (cap.source_name, cap.crop) != logged_window):
@@ -436,6 +443,7 @@ class Agent:
                         self._run_macro(reading)
                     else:
                         self._apply(reading, compass, is_stuck, frame)
+                    self._measure(taken, fresh)
                     self._check_care_timers()
                     label = "autodriving" if self.autodriving and self.action == "autodrive" else self.action
                     if self.danger.held:
@@ -463,7 +471,8 @@ class Agent:
                                "calls": u.calls, "saved": self.saved_calls, "cost": u.cost_usd, "in": u.input_tokens,
                                "currency": getattr(self.brain, "currency", "$"),
                                "out": u.output_tokens, "cache_read": u.cache_read,
-                               "planner_busy": self._pending is not None, "autodriving": self.autodriving})
+                               "planner_busy": self._pending is not None, "autodriving": self.autodriving,
+                               "delay": self.timing.latest.get("pad", (None,))[0]})
                 self._stop.wait(0.004 if self.ride is not None else max(0.0, period - (time.monotonic() - t0)))
         except Exception as exc:
             log.exception("Reflex loop crashed")
@@ -478,6 +487,20 @@ class Agent:
                 self.recorder.cost_usd += self.brain.usage.cost_usd
             self.cb.log("Reflex loop stopped; controller released.")
             self.cb.stopped()
+
+    def _measure(self, taken: float, fresh: bool) -> None:
+        """The pad has just been set: note how long that took since the picture arrived."""
+        if self._frame_t is not None and fresh:  # a picture used twice was answered the first time
+            now = time.monotonic()
+            self.timing.add("age", taken - self._frame_t)
+            self.timing.add("work", now - taken)
+            self.timing.add("pad", now - self._frame_t)
+        if self._road_t is not None:
+            self.timing.add("road", time.monotonic() - self._road_t)
+            self._road_t = None
+        line = self.timing.report()
+        if line:
+            log.info(line)
 
     def _warm_up_stuck(self, seconds: float = 4.0) -> None:
         """Forget motion history and ignore 'stuck' for a moment (start, resume, video gaps,
@@ -1171,6 +1194,7 @@ class Agent:
             return
         if self._looking is not None and self._looking.done():
             done, self._looking = self._looking, None
+            self._road_t = self._look_frame_t
             try:
                 boxes, growth = done.result()
                 self.traffic.see(boxes, self.pad.state.lx, self._look_t)
@@ -1182,7 +1206,7 @@ class Agent:
                 self.cb.log(f"Keeping distance is off, the car recognition failed: {exc!r}")
                 return
         if self._looking is None and now - self._look_t >= 0.12:
-            self._look_t = now
+            self._look_t, self._look_frame_t = now, self._frame_t
             self._looking = self._look_pool.submit(self._look_ahead, frame.copy(),
                                                    reading.roi_px if self.gps.shown else None,
                                                    self.traffic.own, now)

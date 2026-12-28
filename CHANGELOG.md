@@ -6,6 +6,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 - **WAiNK scans: Leonida feels its way closer** (GTA VI). Near a place you have not scanned yet, the game makes the controller vibrate about every 4 seconds, stronger the closer you are and the better you look towards it. If a scan finds nothing, Leonida now stands still, listens on all four sides, walks towards the strongest and scans again. It also does so when vehicles near by took the scan. Bumps, footsteps and passing trains are left out. It needs a VIIPER controller, and vibration switched on in the Remote Play app (in Asobi it was off). Tried on a PS5: from about 30 m, facing the wrong way, it walked right up to a monument in 56 seconds and then scanned it. The AI in the app has not used it yet.
 - **GTA VI: the character really runs.** Leonida tapped the cross button, which only makes the character jump. It now clicks the left stick once for a steady run, and twice for full speed when the police are after you, because full speed uses up stamina.
+- **How quick Leonida reacts is measured.** The Action tile shows how long a picture takes to become a controller command, and the log shows it once per second, with the time from a picture of the road to the brake. `python tools/bench_reflex.py` measures your computer in about 40 seconds. What the console and the stream add before the picture reaches your PC is not in these numbers.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
