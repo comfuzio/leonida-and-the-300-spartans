@@ -19,6 +19,7 @@ PATIENCE_S = 40.0  # for that to end
 QUARTER_S = 0.62  # full stick for a quarter turn of the camera
 WALK_S = 6.0  # one leg, about 8 m
 LEGS = 8
+ASIDE_S, ASIDES = 3.0, 2  # out of a bush or away from an engine that shakes the controller all the time, so often
 GAIN = 1.08  # a leg in the right direction makes it at least so much stronger
 HUNTS = 2  # so often it goes closer and scans again
 CLOSER = (FAR, HIDDEN, REFUSED, VEHICLES)  # vehicles near by can take the scan, so the place may still be there
@@ -37,7 +38,8 @@ class Homing:
         self._pad = Pad()
         self._sides: list[float] = []  # strength on each side, a quarter turn to the right apart
         self._was: float | None = None  # strength before this leg
-        self._legs = self._failed = 0
+        self._legs = self._failed = self._asides = 0
+        self.drowned = False  # something else shook the controller the whole time
 
     def _move(self, now: float, seconds: float, **sticks: float) -> Pad:
         self._pad, self._until = Pad(**sticks), now + seconds
@@ -87,9 +89,16 @@ class Homing:
                 since = end  # listen again after it
             elif begin >= since and now - end >= GAP_S:
                 return peak
+            if begin <= self._from + 1.0 and now - end < GAP_S and now >= self._from + PATIENCE_S:
+                self.drowned = True
         return 0.0 if now >= min(since + LISTEN_S, self._from + PATIENCE_S) else None
 
     def _heard(self, now: float, strength: float) -> Pad:
+        if self.drowned and self._asides < ASIDES:
+            self.drowned = False
+            self._asides += 1
+            self.log.append("Vibration: something else shakes the controller here, going a few steps on.")
+            return self._move(now, ASIDE_S, ly=1.0)
         if self._was is not None:  # after a leg
             was, self._was = self._was, None
             if strength >= GAIN * was:
@@ -143,7 +152,8 @@ class Hunt:
                     self.log.append("Vibration: scanning again from here.")
                 else:
                     self.done = True
-                    self.why += "; the controller's vibration did not lead closer either"
+                    self.why += ("; something else shook the controller all the time, so its vibration was no help"
+                                 if self._homing.drowned else "; the controller's vibration did not lead closer either")
                 self._homing = None
             return pad
         pad = self._scan.update(frame, now)
@@ -158,4 +168,6 @@ class Hunt:
                                 "towards the place.")
             else:
                 self.done = True
+                if not self.ok and self._hunts:
+                    self.why += "; it was tried again closer by, as far as the controller's vibration led"
         return pad
