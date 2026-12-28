@@ -254,9 +254,11 @@ class _HudPresence:
         self.seen = False  # ever
         self._misses = 0
         self._seen_t = 0.0
+        self.score = 0  # of the last picture
 
     def update(self, score: int, hide_after_s: float, now: float) -> bool:
         """Feed one frame's marker score; returns True when the marker is there now."""
+        self.score = score
         if score >= ARROW_CONTRAST:
             self.seen, self._misses, self.hidden, self._seen_t = True, 0, False, now
             return True
@@ -299,6 +301,12 @@ class GpsTracker:
             if best != self.layout:
                 self.layout, self._weights = best, None
         return layouts[self.layout]
+
+    def again(self, last: GpsReading) -> GpsReading:
+        """No new picture has come: the last reading still holds, but the time without a minimap goes on."""
+        if self.cfg.alternatives:
+            self._presence.update(self._presence.score, self.cfg.hide_after_s, time.monotonic())
+        return GpsReading(False, 0.0, 0.0, 0, last.roi_px, last.center_px) if self.hidden else last
 
     def _lines_only(self, mask: np.ndarray, min_len: float) -> np.ndarray:
         """Drop the pieces of ``mask`` that are too short to be a route (icons, leaves)."""
@@ -540,6 +548,12 @@ class CompassTracker:
         mx_px, my_px = int(rx0 + mx), int(ry0 + my)
         err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * fw)))
         return CompassReading(True, err, (mx_px, my_px), empty.roi_px, cx, color)
+
+    def again(self, last: CompassReading) -> CompassReading:
+        """See GpsTracker."""
+        if self.cfg.enabled:
+            self._presence.update(self._presence.score, self.cfg.hide_after_s, time.monotonic())
+        return CompassReading(False, 0.0, None, last.roi_px, last.center_x_px) if self._presence.hidden else last
 
     def _in_picture(self, frame: np.ndarray, empty: CompassReading) -> CompassReading | None:
         """The destination's drop in the picture, with the distance below it. When the destination is out

@@ -2,7 +2,7 @@
 
     python tools/bench_reflex.py                 # pictures drawn here
     python tools/bench_reflex.py FOLDER          # your own pictures (.jpg, .png), in the order of their names
-    python tools/bench_reflex.py --rate 60       # pictures per second that the pretended capture delivers
+    python tools/bench_reflex.py --rate 30       # pictures per second that the pretended capture delivers
 
 First every step alone, then the real loop with a pretended capture and a controller that is not plugged in.
 A folder of a Lab recording works too: its pictures are in ``frames``. Takes about 40 seconds.
@@ -28,6 +28,7 @@ from capture import resize_max_width  # noqa: E402
 from claude_brain import BrainResult, Decision, Usage  # noqa: E402
 from controller import Controller  # noqa: E402
 from looming import Looming  # noqa: E402
+from newest import Newest  # noqa: E402
 from profiles import GAME_PROFILES  # noqa: E402
 from reflex_timing import NAMES, summary  # noqa: E402
 from traffic import Detector  # noqa: E402
@@ -100,20 +101,32 @@ def steps(pictures: list[np.ndarray], seconds: float) -> dict[str, list[float]]:
 
 
 class PretendCapture:
-    """Delivers a new picture ``rate`` times a second, like a window capture does."""
+    """Delivers a new picture ``rate`` times a second from a thread of its own, like a window capture does."""
 
     source_name, backend, error, crop, in_front = "bench", "pretended", None, (0.0, 0.0, 1.0, 1.0), True
 
     def __init__(self, pictures: list[np.ndarray], rate: float) -> None:
-        self.pictures, self.rate, self.t0, self.frame_t = pictures, rate, time.monotonic(), 0.0
+        self.pictures, self.rate, self.frame_t = pictures, rate, 0.0
+        self._newest, self._stop = Newest(1000), threading.Event()
+        self._newest.put(pictures[0], time.monotonic())
+        threading.Thread(target=self._deliver, daemon=True).start()
+
+    def _deliver(self) -> None:
+        start, n = time.monotonic(), 0
+        while not self._stop.is_set():
+            n += 1
+            time.sleep(max(0.0, start + n / self.rate - time.monotonic()))
+            self._newest.put(self.pictures[n % len(self.pictures)], time.monotonic())
 
     def grab(self) -> np.ndarray:
-        n = int((time.monotonic() - self.t0) * self.rate)
-        self.frame_t = self.t0 + n / self.rate
-        return self.pictures[n % len(self.pictures)]
+        frame, self.frame_t = self._newest.get()
+        return frame
+
+    def wait_new(self, timeout: float) -> bool:
+        return self._newest.wait(self.frame_t, timeout)
 
     def close(self) -> None:
-        pass
+        self._stop.set()
 
 
 class PretendAI:
@@ -130,15 +143,15 @@ class PretendAI:
 
 
 def loop(pictures: list[np.ndarray], rate: float, seconds: float) -> tuple[dict[str, list[float]], float, float]:
-    """The real loop. -> (times by name, rounds per second, processor cores used)"""
+    """The real loop. -> (times by name, pictures used per second, processor cores used)"""
     pad = Controller(dry_run=True)
     pad.dry_run = False  # nothing is plugged in; this only makes the loop do all its work
     minimap, compass = GAME.vision()
     cfg = AgentConfig(objective="bench", minimap=minimap, compass=compass, keep_distance=True, repeat_learned=False,
                       auto_unstuck=False, autodrive_available=False)
-    rounds, ready = [], threading.Event()
+    ready = threading.Event()
     agent = Agent(cfg, pad, PretendAI(), None,
-                  Callbacks(stats=lambda s: (rounds.append(s["action"]), s["action"] == "follow_gps" and ready.set())),
+                  Callbacks(stats=lambda s: s["action"] == "follow_gps" and ready.set()),
                   capture=PretendCapture(pictures, rate))
     kept: dict[str, list[float]] = {n: [] for n in NAMES}
     add = agent.timing.add
@@ -148,10 +161,10 @@ def loop(pictures: list[np.ndarray], rate: float, seconds: float) -> tuple[dict[
     time.sleep(1.0)  # the car recognition loads its model
     for v in kept.values():
         v.clear()
-    n, cpu, t = len(rounds), time.process_time(), time.monotonic()
+    cpu, t = time.process_time(), time.monotonic()
     time.sleep(seconds)
     took = time.monotonic() - t
-    result = kept, (len(rounds) - n) / took, (time.process_time() - cpu) / took
+    result = kept, len(kept["pad"]) / took, (time.process_time() - cpu) / took
     agent.stop()
     return result
 
@@ -166,7 +179,7 @@ def table(rows: dict[str, list[float]]) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", nargs="?", type=Path)
-    ap.add_argument("--rate", type=float, default=30.0, help="pictures per second for the loop (default 30)")
+    ap.add_argument("--rate", type=float, default=60.0, help="pictures per second for the loop (default 60)")
     ap.add_argument("--seconds", type=float, default=40.0, help="time for everything (default 40, at most 55)")
     a = ap.parse_args()
     pictures = drawn() if a.folder is None else load(a.folder)
@@ -177,8 +190,8 @@ def main() -> int:
     print(f"{len(pictures)} {'drawn ' if a.folder is None else ''}pictures, {w}x{h}\n")
     budget = max(4.0, min(55.0, a.seconds)) - 3.0
     table(steps(pictures, budget / 2 / 6))
-    times, rounds, cpu = loop(pictures, a.rate, budget / 2)
-    print(f"\nThe loop at {a.rate:g} pictures/s: {rounds:.0f} rounds/s, {cpu:.2f} processor cores")
+    times, used, cpu = loop(pictures, a.rate, budget / 2)
+    print(f"\nThe loop at {a.rate:g} pictures/s: {used:.0f} of them used, {cpu:.2f} processor cores")
     table({NAMES[n]: v for n, v in times.items()})
     return 0
 

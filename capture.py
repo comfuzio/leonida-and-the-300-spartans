@@ -18,6 +18,8 @@ import cv2
 import mss
 import numpy as np
 
+from newest import Newest
+
 if sys.platform == "win32":
     import capture_win as _plat
 else:
@@ -29,6 +31,7 @@ DEFAULT_WINDOW_TITLES = _plat.DEFAULT_WINDOW_TITLES
 KEY_STORE_NAME = _plat.KEY_STORE_NAME
 GlobalHotkey = _plat.GlobalHotkey
 MAX_WIDTH = 1024
+MAX_FPS = 60  # pictures per second at most; streams from a console do not show more
 
 
 # --------------------------------------------------------------------- windows
@@ -182,11 +185,13 @@ class WindowCapture:
     """
 
     def __init__(self, title_substrings: Iterable[str], max_width: int = MAX_WIDTH,
-                 crop: Rect | None = None, auto_crop: bool = True, game: bool = False) -> None:
+                 crop: Rect | None = None, auto_crop: bool = True, game: bool = False,
+                 fps: float = MAX_FPS) -> None:
         """``crop``: fixed video area (fractions of the window). With ``auto_crop`` and no
         fixed crop, the video area is detected from the first frame. ``game``: the window is a PC
         game, so the picture is its whole client area, whatever its shape (16:10, ultrawide)."""
         self.game = game
+        self.fps = self.max_fps = fps
         self.title_substrings = tuple(title_substrings)
         self.max_width = max_width
         self.window: WindowInfo | None = None
@@ -213,10 +218,10 @@ class WindowCapture:
         self.crop_detected = self.fixed_crop is not None
         self._detect_failures = 0
         try:
-            self._wgc = _plat.open_stream(self.window.hwnd, self.max_width, crop_frac, resize_max_width)
+            self._wgc = _plat.open_stream(self.window.hwnd, self.max_width, crop_frac, resize_max_width, self.max_fps)
             if self._wgc is not None:
                 self._fit_client()
-                self._wgc.crop = self.crop
+                self._wgc.crop, self._wgc.newest.fps = self.crop, self.fps
                 self.backend = self._wgc.name
         except Exception as exc:
             self._wgc = None
@@ -270,6 +275,17 @@ class WindowCapture:
             self._apply_detected(frame)
         return resize_max_width(np.ascontiguousarray(crop_frac(frame, self.crop)), self.max_width)
 
+    def set_fps(self, fps: float) -> None:
+        """Fewer pictures than the capture was opened for (the preview), or all of them again."""
+        self.fps = fps
+        if self._wgc is not None:
+            self._wgc.newest.fps = fps
+
+    def wait_new(self, timeout: float) -> bool | None:
+        """Sleeps until there is a newer picture than the last ``grab``. False: none came in time. None: a
+        screen copy, which is made on request, so nothing tells when the screen has changed."""
+        return self._wgc.newest.wait(self.frame_t, timeout) if self._wgc is not None else None
+
     DETECT_ATTEMPTS = 60  # ~2-3 s of frames before settling for the full window
 
     def _apply_detected(self, frame: np.ndarray) -> None:
@@ -317,7 +333,7 @@ class CardCapture:
     on USB bandwidth."""
 
     def __init__(self, device_name: str, max_width: int = MAX_WIDTH, width: int = 1920,
-                 height: int = 1080, fps: int = 60) -> None:
+                 height: int = 1080, fps: int = 60, max_fps: float = MAX_FPS) -> None:
         self.device_name = device_name
         self.max_width = max_width
         self.size = (width, height, fps)
@@ -325,9 +341,7 @@ class CardCapture:
         self.crop: Rect | None = (0.0, 0.0, 1.0, 1.0)  # the card delivers only the game picture
         self.crop_detected = True
         self.error: str | None = None
-        self._lock = threading.Lock()
-        self._latest: np.ndarray | None = None
-        self._latest_t = 0.0
+        self._newest = Newest(max_fps)
         self.frame_t = 0.0  # see WindowCapture
         self._stop = threading.Event()
         self._cap = None
@@ -370,9 +384,8 @@ class CardCapture:
                 self._stop.wait(0.5)
                 continue
             arrived = time.monotonic()
-            small = resize_max_width(frame, self.max_width)
-            with self._lock:
-                self._latest, self._latest_t = small, arrived
+            if self._newest.due(arrived):
+                self._newest.put(resize_max_width(frame, self.max_width), arrived)
 
     def grab(self) -> np.ndarray | None:
         if self._thread is None:
@@ -380,9 +393,16 @@ class CardCapture:
                 return None
             self._thread = threading.Thread(target=self._reader, name="CardCapture", daemon=True)
             self._thread.start()
-        with self._lock:
-            self.frame_t = self._latest_t
-            return self._latest
+        frame, self.frame_t = self._newest.get()
+        return frame
+
+    def set_fps(self, fps: float) -> None:
+        """See WindowCapture."""
+        self._newest.fps = fps
+
+    def wait_new(self, timeout: float) -> bool | None:
+        """See WindowCapture."""
+        return self._newest.wait(self.frame_t, timeout) if self._thread is not None else None
 
     def close(self) -> None:
         self._stop.set()
@@ -397,9 +417,10 @@ class CardCapture:
 CARD_PREFIX = "card:"
 
 
-def make_capture(source: str, window_titles: Iterable[str], crop: Rect | None = None, game: bool = False):
+def make_capture(source: str, window_titles: Iterable[str], crop: Rect | None = None, game: bool = False,
+                 fps: float = MAX_FPS):
     """source = 'window' (viewer / game window) or 'card:<device name>'. ``game``: the window is a PC
-    game itself, not a viewer."""
+    game itself, not a viewer. ``fps``: at most so many pictures per second."""
     if source.startswith(CARD_PREFIX):
-        return CardCapture(source[len(CARD_PREFIX):])
-    return WindowCapture(window_titles, crop=crop, game=game)
+        return CardCapture(source[len(CARD_PREFIX):], max_fps=fps)
+    return WindowCapture(window_titles, crop=crop, game=game, fps=fps)
