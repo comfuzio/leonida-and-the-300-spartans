@@ -5,6 +5,7 @@ from concurrent.futures import Future
 
 import cv2
 import numpy as np
+import pytest
 
 from agent import look_stick
 from claude_brain import BrainResult, clamp_decision, system_rules
@@ -284,3 +285,28 @@ def test_reps_squeeze_and_release_both_triggers(tmp_path):
     assert triggers(0.5) == (1.0, 1.0) and triggers(2.3) == (0.0, 0.0)  # up, then down
     assert triggers(3.7) == (1.0, 1.0) and triggers(15.5) == (0.0, 0.0)  # again; finished
     a._pool.shutdown(wait=False)
+
+
+@pytest.mark.parametrize("wanted, clicks", [(False, 1), (True, 2)])
+def test_runs_with_the_left_stick(tmp_path, wanted, clicks):
+    a, *_ = make_agent(tmp_path)
+    a.cfg.run_button = "L3"
+    a.danger.wanted = wanted
+    for i in range(60):  # three seconds of running
+        a._press_run(100.0 + i * 0.05)
+    assert a.pad.taps == ["L3"] * clicks
+    for i in range(20):  # it stood for a while: starts to run again
+        a._press_run(110.0 + i * 0.05)
+    assert a.pad.taps == ["L3"] * 2 * clicks
+
+
+def test_other_games_keep_tapping_their_run_button(tmp_path):
+    a, *_ = make_agent(tmp_path)
+    for i in range(21):
+        a._press_run(100.0 + i * 0.05)
+    assert set(a.pad.taps) == {"A"} and len(a.pad.taps) >= 3
+
+
+def test_gta_vi_runs_with_the_left_stick():
+    from profiles import GAME_PROFILES
+    assert GAME_PROFILES["gta_vi"].run_button == "L3"
