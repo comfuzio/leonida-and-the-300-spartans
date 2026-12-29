@@ -725,11 +725,12 @@ def test_an_interruption_with_the_map_open(map_town, what):
 class CabTown(MapTown):
     """The same town, on foot and far from the marker, with a drawn phone and a cab (test_cab.py)."""
 
-    def __init__(self, folder, goal, spoil="", street=None, **kw):
+    def __init__(self, folder, goal, spoil="", street=None, alone=True, **kw):
         super().__init__(folder, goal, foot=True, **{"road": ((400, 0), (130, 0)), **kw})
         self.street = street or test_cab.Street(spoil)
         self.game.destination = None if goal.kind == "place" else "marker"
         self.a._eyes = lambda _frame, _hide: self.street.boxes() if self.foot else [OWN]
+        self.a.cfg.cab_alone = alone
         self.held, self.cab_t, self.end_at = set(), self.clock.now, 25.0
 
     def world(self):
@@ -791,6 +792,15 @@ def test_it_stops_when_no_cab_can_be_taken(cab_town, spoil, why):
     assert not t.street.phone and not t.street.wrong and "Y" not in t.pressed
 
 
+def test_without_leave_it_takes_no_cab_by_itself(cab_town):
+    t = cab_town(MARKER, alone=False)
+    said = t.play()
+    assert said.startswith("STOPPED") and "get into your vehicle" in said and not t.pressed and not t.street.taps
+    t = cab_town(understand("take a cab to my marker", GTA), alone=False, spoil="expensive")  # asked for, but too dear
+    said = t.play()
+    assert "it would cost $190" in said and t.street.booking == 0 and not t.street.phone
+
+
 def test_let_out_too_early_it_takes_no_second_cab(cab_town):
     t = cab_town(MARKER)
     t.end_at = 300.0
@@ -838,11 +848,14 @@ def test_a_ring_shows_the_way_on_foot(town, where, on_map, near):
 def test_the_rules_for_a_cab():
     far = dict(minimap=True, pin=True)
     r = Rules(Goal("marker"), 0.0)
+    play(r, 2, looked="foot", **far)
+    assert r.done and not r.ok and "too far to walk" in r.why and not r.may_ride  # not by itself
+    r = Rules(Goal("marker"), 0.0, cab_alone=True)
     assert play(r, 1.2, looked="foot", **far) == "cab" and not r.late(1200.0) and r.late(1500.0)
     assert play(r, 0.1, ended=(True, "the ride is over")) == "look"
     play(r, 12, looked="foot", minimap=True)  # the game has taken the marker away
     assert r.done and r.ok
-    r = Rules(Goal("marker"), 0.0)
+    r = Rules(Goal("marker"), 0.0, cab_alone=True)
     play(r, 1.2, looked="foot", **far)
     play(r, 0.1, ended=(True, ""))
     play(r, 2, looked="vehicle", **far)
@@ -857,6 +870,6 @@ def test_the_rules_for_a_cab():
     r = Rules(Goal("place", find=Find("gym")), 0.0)
     play(r, 2, looked="vehicle", passenger=True, minimap=True)
     assert r.done and "sits in a cab" in r.why
-    r = Rules(Goal("marker"), 0.0, dry_run=True)
+    r = Rules(Goal("marker"), 0.0, dry_run=True, cab_alone=True)
     play(r, 2, looked="foot", **far)
     assert r.done and "take a cab" in r.why

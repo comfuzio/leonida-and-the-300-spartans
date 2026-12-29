@@ -10,7 +10,7 @@ import pytest
 
 import cab
 import minimap_icons
-from capture import CORNER, Shot, resize_max_width
+from capture import CORNER, PHONE, Shot, resize_max_width
 from cab import Cab, View, only_car
 from goals import posture
 from mapindex import LABEL_STEP, LABEL_Y
@@ -54,6 +54,8 @@ class Street:
         self.t, self.taps, self.wrong = 0.0, 0, []
         self.me, self.way = np.zeros(2), 0.0
         self.place = np.array(at)  # of the cab, metres
+        self.sharp, self.phone_part = False, None  # a picture of 1920 x 1080 keeps the phone as sharp as it was
+        self.price = 190 if spoil == "expensive" else 46
         self.come, self.ride_s, self.waits = 8.0, 12.0, 60.0
 
     # -- what is there
@@ -178,6 +180,7 @@ class Street:
             cv2.circle(f, (71, 167), 7, (245, 245, 245), -1)
             put(f, "to get in your ride.", 85, 167, 14)
         shot = f.view(Shot)
+        shot.phone, self.phone_part = self.phone_part, None
         x1, y0 = round(CORNER[2] * 1920), round(CORNER[1] * 1080)
         big = cv2.resize(f[y0 * H // 1080:, :x1 * W // 1920], (x1, 1080 - y0), interpolation=cv2.INTER_LINEAR)
         if self.icon is not None:
@@ -196,7 +199,7 @@ class Street:
 
     def draw_phone(self, f):
         k = 3
-        page = np.full((150 * k, 250 * k, 3), 60, np.uint8)
+        page, up = np.full((280 * k, 250 * k, 3), 60, np.uint8), 130 * k  # so much more above the buttons
         label(f, 4, "BACK" if self.phone != "home" else "EXIT")
         if self.phone == "home":
             label(f, 3, "SELECT")
@@ -217,30 +220,42 @@ class Street:
             return
         label(f, 3, "SELECT")
         if self.spoil == "list":
-            cv2.rectangle(page, (12 * k, 20 * k), (190 * k, 80 * k), (190, 80, 220), 2 * k)
+            cv2.rectangle(page, (12 * k, up + 20 * k), (190 * k, up + 80 * k), (190, 80, 220), 2 * k)
         else:
             for i, b in enumerate(self.buttons):
-                y = (10 + 36 * i) * k
+                y = up + (10 + 36 * i) * k
                 cv2.rectangle(page, (12 * k, y), (190 * k, y + 27 * k), (35, 30, 30), -1)
                 if i == self.button:
                     cv2.rectangle(page, (12 * k, y), (190 * k, y + 27 * k), (190, 80, 220), round(1.5 * k))
-                a = words(b + " ($190)" * (b == "Book Ryde"), 38, 235, 0)
+                a = words(b + f" (${self.price})" * (b == "Book Ryde"), 38, 235, 0)
                 wide = round(0.27 * 178 * k * cab._text(b)[1] / cab._text("Book Ryde")[1] * a.shape[1] / words(b, 38, 235, 0).shape[1])
                 a = cv2.resize(a, (wide, round(a.shape[0] * wide / a.shape[1])), interpolation=cv2.INTER_AREA)
                 x, y = (24 + 12 * b.startswith("Change")) * k, y + 14 * k - a.shape[0] // 2
                 page[y:y + a.shape[0], x:x + wide] = np.maximum(page[y:y + a.shape[0], x:x + wide], a[..., None])
-        m = cv2.getRotationMatrix2D((0, 0), -6.5, 1 / k)
-        m[:, 2] += 385, 380
+            if self.booked is None and self.spoil != "too close":
+                a = cv2.resize(words(f"${self.price}", 38, 255, 2), None, fx=0.25 * k, fy=0.25 * k, interpolation=cv2.INTER_AREA)
+                spot = page[up - 84 * k - a.shape[0] // 2:, round(38.7 * k):][:a.shape[0], :a.shape[1]]
+                spot[:] = spot * (1 - a[..., None] / 255.0) + np.array((125, 50, 215)) * (a[..., None] / 255.0)
+                if self.spoil in ("price covered", "cost covered"):  # by a finger, for example
+                    x, y = (104, 24) if self.spoil == "price covered" else (52, -84)
+                    cv2.circle(page, (x * k, up + y * k), 11 * k, (110, 140, 190), -1)
+        m = cv2.getRotationMatrix2D((0, up), -6.5, 1 / k)
+        m[:, 2] += 385, 380 - up
         cv2.warpAffine(page, m, (W, H), dst=f, flags=cv2.INTER_AREA, borderMode=cv2.BORDER_TRANSPARENT)
+        if self.sharp:
+            x0, y0, x1, y1 = (round(v * n) for v, n in zip(PHONE, (1920, 1080) * 2))
+            m *= 1920 / W
+            m[:, 2] -= x0, y0
+            self.phone_part = cv2.warpAffine(page, m, (x1 - x0, y1 - y0), flags=cv2.INTER_AREA, borderValue=(60, 60, 60))
 
 
 GROUND = cv2.resize(np.random.default_rng(5).integers(70, 130, (60, 100, 3), np.uint8), (W, H), interpolation=cv2.INTER_CUBIC)
 GROUND[471:561, 18:178] = 110
 
 
-def play(g, seconds=1300, dt=0.13, looks=True, stop=None):
+def play(g, seconds=1300, dt=0.13, looks=True, stop=None, limit=50):
     """-> the finished Cab."""
-    c = Cab(0.0)
+    c = Cab(0.0, limit)
     g.pressed = []
     while not c.done and g.t < seconds and not (stop and stop(g)):
         boxes = g.boxes() if looks and c.looks and round(g.t / dt) % 3 == 0 else None
@@ -274,6 +289,49 @@ def test_the_screens_are_told_apart():
     assert View(g.draw(GROUND)).button == "Cancel Ryde"
     g.spoil = "list"
     assert View(g.draw(GROUND)).button == "list"
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_prices_are_read_and_never_too_low(part):
+    """In noise and compression. What is nearly as likely counts too, so the highest of those must not be below the price."""
+    r, right = np.random.default_rng(part), 0
+    for _ in range(12):
+        g = Street()
+        g.phone, g.price = "rydeme", int(r.integers(5, 100) if r.random() < 0.7 else r.integers(100, 400))
+        f = np.clip(g.draw(GROUND) + r.normal(0, r.uniform(0, 6), (H, W, 1)), 0, 255).astype(np.uint8)
+        price = View(cv2.imdecode(cv2.imencode(".jpg", f, [1, int(r.integers(55, 95))])[1], 1)).price
+        best = max(price.values(), default=0)
+        right += bool(price) and max(price, key=price.get) == g.price
+        assert not price or max(v for v, like in price.items() if like > best - cab.NOT_SURE / 2) >= g.price, (g.price, price)
+    assert right >= 9
+
+
+@pytest.mark.parametrize("price, limit, books", ((46, 50, True), (12, 50, True), (190, 50, False), (190, 250, True), (64, 50, False),
+                                                 (46, 45, False), (46, 0, False)))
+def test_a_cab_is_booked_only_within_the_limit(price, limit, books):
+    g = Street()
+    g.price = price
+    c = play(g, limit=limit, stop=lambda g: g.booking and not g.phone)
+    assert g.booking == books and not g.phone and not g.wrong
+    if books:
+        assert any(f"it costs ${price}" in s for s in c.log)
+    else:
+        assert not c.ok and ("may not book" if not limit else f"${price}") in c.why, c.why
+
+
+@pytest.mark.parametrize("spoil", ("price covered", "cost covered"))
+def test_no_price_no_cab(spoil):
+    g = Street(spoil)
+    c = play(g)
+    assert not c.ok and g.booking == 0 and not g.phone and "price was not readable" in c.why
+
+
+def test_the_price_changes_while_it_is_read():
+    """Then the readings do not agree, and the higher one counts."""
+    g = Street()
+    draw = g.draw
+    g.draw = lambda *a: (setattr(g, "price", (46, 146)[round(g.t / 0.13) % 2]), draw(*a))[1]
+    assert not play(g).ok and g.booking == 0
 
 
 def test_the_messages_are_told_apart():

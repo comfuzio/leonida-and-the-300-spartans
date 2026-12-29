@@ -3,7 +3,8 @@
 Where things are on these screens was measured in pictures from public guides; one ride on a PS5 (with an AI at the
 controller) showed the order of the steps. So nothing here counts on a button having worked: every press is checked in
 the next pictures, and when they do not show what they should, the phone is put away and ``why`` says what was missing.
-Cross is only pressed on the app that is called RydeMe and on "Book Ryde", so nothing else is ever bought. Triangle, which
+Cross is only pressed on the app that is called RydeMe and on "Book Ryde", so nothing else is ever bought, and only when
+the price could be read in both places where the phone shows it and is within the player's limit. Triangle, which
 would also steal a car, is only pressed when the game itself says that it is for the ride, or right beside the cab's icon
 with one single car in reach. Square is never pressed, and L2, which offers paid extras during the ride, neither.
 """
@@ -20,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 import menutext
 import minimap_icons
-from capture import middle_16_9
+from capture import PHONE, middle_16_9
 from capture import part as _cut
 from mapindex import LABEL_STEP, LABEL_Y
 from menutext import fits
@@ -40,6 +41,11 @@ NOTICES = {"Your driver is on the way": "coming", "Your driver has arrived": "he
            "No drivers nearby": "none"}
 GET_IN = "to get in your ride"
 LIKE, CLEARER = 0.72, 0.1  # likeness with the expected text; and so much more than with any other
+# The price on "Trip Details", in widths of the button "Book Ryde" from its middle: inside the button, and pink above it.
+IN_BUTTON, ABOVE = (-0.17, -0.055, 0.12, 0.055), (-0.44, -0.64, -0.18, -0.515)
+DIGIT = 0.0384  # height of its digits in the same measure
+PRICES, PRICE_S = 5, 6.0  # so many pictures are read, in at most so long
+PRICE, NOT_SURE = 0.74, 0.04  # mean likeness (real ones: 0.81 to 0.87); readings nearly as likely as the best one may also be right
 LABEL, BUTTON = 0.61, 0.70  # the same for words that are compared as a whole. Real ones: 0.63 to 0.84, 0.75 to 0.84
 # ---- limits, in seconds ----
 BOOK_S, COME_S, REACH_S, RIDE_S = 2 * 60.0, 3 * 60.0, 2 * 60.0, 15 * 60.0
@@ -96,6 +102,7 @@ class View:
         self.frame, self.reading = frame, reading  # reading: a GpsReading while the minimap is certainly there
         self.f = middle_16_9(frame)
         self._labels: dict[int, dict[str, float]] = {}
+        self._outline: tuple[float, float, float, float] | None = None  # the chosen button: its middle, width and tilt
 
     def _label(self, i: int, word: str) -> bool:
         """Is this the word beside the i-th of the five buttons at the bottom right?"""
@@ -150,6 +157,7 @@ class View:
             if bw < 4 * bh:
                 cards += 1
                 continue
+            self._outline = cx, cy, bw, tilt
             flat = cv2.warpAffine(gray, m, size, flags=cv2.INTER_CUBIC).astype(np.float32)
             scale = 0.27 * bw / _text("Book Ryde")[1]
             for b in BUTTONS:
@@ -158,6 +166,31 @@ class View:
         if first >= BUTTON and first - second >= (0.12 if name == "Book Ryde" else 0.05):
             return name if not cards else ""
         return "list" if cards else ""
+
+    @cached_property
+    def price(self) -> dict[int, float]:
+        """What the ride may cost in dollars -> the mean likeness of the two places that say so. Empty when "Book Ryde" is
+        not chosen, or when one of them cannot be read."""
+        if self.button != "Book Ryde" or self._outline is None:
+            return {}
+        cx, cy, wide, tilt = self._outline
+        pic, (h, w) = getattr(self.frame, "phone", None), self.f.shape[:2]
+        if pic is None:
+            pic = self.f
+        else:  # as sharp as it came
+            k = pic.shape[1] / ((PHONE[2] - PHONE[0]) * w)
+            cx, cy, wide = (cx - PHONE[0] * w) * k, (cy - PHONE[1] * h) * k, wide * k
+        k = 800 / wide
+
+        def flat(x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
+            m = cv2.getRotationMatrix2D((cx, cy), tilt, k)
+            m[:, 2] += -x0 * 800 - cx, -y0 * 800 - cy
+            return cv2.warpAffine(pic, m, (round((x1 - x0) * 800), round((y1 - y0) * 800)), flags=cv2.INTER_CUBIC,
+                                  borderMode=cv2.BORDER_REPLICATE)
+        one = menutext.dollars(flat(*IN_BUTTON).min(2), 800 * DIGIT, True)
+        two = menutext.dollars(flat(*ABOVE).max(2), 800 * DIGIT, False) if one else {}
+        both = {v: (one[v] + two[v]) / 2 for v in one.keys() & two.keys()}
+        return both if max(both.values(), default=0.0) >= PRICE else {}
 
     def _read(self, *where: float) -> list[str]:
         """The line there, as it is and with only what is really bright, as the street may be behind it."""
@@ -208,7 +241,9 @@ class Cab:
 
     name = "RydeMe"
 
-    def __init__(self, now: float) -> None:
+    def __init__(self, now: float, limit: int) -> None:
+        """``limit``: the most dollars it may cost; 0: book none, only ride along in one that is there already."""
+        self.limit = limit
         self.done, self.ok, self.why = False, False, ""
         self.log: list[str] = []
         self.now = now
@@ -277,6 +312,8 @@ class Cab:
 
     def _book(self) -> Steps:
         end = self.now + BOOK_S
+        if self.limit <= 0:
+            return self._no("Leonida may not book one: see \"Most a cab may cost\"")
         if not (yield from self._open()) or not (yield from self._to_rydeme()):
             return False
         yield "A"
@@ -286,6 +323,10 @@ class Cab:
         while self.now < end:
             button = self.view.button
             if button == "Book Ryde":
+                if not (yield from self._cheap()):
+                    return False
+                if self.view.button != "Book Ryde":
+                    continue
                 yield "A"
                 booked = lambda: self.view.notice == "coming" or self.view.button == "Cancel Ryde"  # noqa: E731
                 if (yield from self._wait(SCREEN_S, lambda: booked() or self.view.notice == "none")) and booked():
@@ -305,6 +346,26 @@ class Cab:
                 return self._no("RydeMe does not know the destination: set it on the map first")
             break
         return self._no('the button "Book Ryde" was not recognised')
+
+    def _cheap(self) -> Steps:
+        """Read the price in several pictures. Only when all that it may be is within the limit, the cab is booked."""
+        end, n, total, last = self.now + PRICE_S, 0, {}, -math.inf
+        while n < PRICES and self.now < end:
+            if self._fresh and self.now - last >= LOOK_S / 2 and self.view.price:
+                n, last = n + 1, self.now
+                for v, like in self.view.price.items():
+                    total[v] = total.get(v, 0.0) + like
+            yield ""
+        best = max(total, key=total.__getitem__, default=0)
+        if n < PRICES:
+            return self._no("the price was not readable, so nothing was booked")
+        may_be = [v for v, like in total.items() if like > total[best] - NOT_SURE / 2 * n]
+        if max(may_be) <= self.limit:
+            self.log.append(f"Cab: it costs ${best}, and up to ${self.limit} is allowed.")
+            return True
+        if best > self.limit:
+            return self._no(f"it would cost ${best}, more than the ${self.limit} that a cab may cost")
+        return self._no(f"it seems to cost ${best}, but it could also be ${max(may_be)}, more than the ${self.limit} that a cab may cost")
 
     def _open(self) -> Steps:
         for _ in range(2):  # a press can get lost
