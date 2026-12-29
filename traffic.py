@@ -133,9 +133,10 @@ class Ahead(NamedTuple):
     gap: float  # metres between the bumpers
 
 
-def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0) -> Ahead | None:
+def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0, slow: bool = False) -> Ahead | None:
     """The nearest one the vehicle would run into; None as long as the own vehicle is not known, because then the
-    big car in the middle is probably itself. ``steer``: -1 left .. 1 right, bends the way."""
+    big car in the middle is probably itself. ``steer``: -1 left .. 1 right, bends the way; ``slow``: so slow that the
+    wheels alone decide how tight the turn gets."""
     if own is None:
         return None
     left = (own.cx - 0.5) * OWN_M / FOCAL  # metres beside the camera
@@ -157,6 +158,8 @@ def in_the_way(boxes: list[Box], own: Box | None, steer: float = 0.0) -> Ahead |
         beside = (b.cx - 0.5) * far / FOCAL - left
         half = min(3.0, (b.x1 - b.x0) / 2 * far / FOCAL) + 0.9  # a car across the road is wider
         bend = steer * max(0.0, gap) ** 2 / 40.0  # the way the vehicle is about to take
+        if slow and abs(steer) > TURN_STEER:
+            bend = steer * (gap + 2.0) ** 2 / (2 * TURN_RADIUS_M)
         if abs(beside - bend) < half + 0.01 * max(0.0, gap):
             found.append(Ahead(b, max(0.0, gap)))
     return min(found, key=lambda a: a.gap, default=None)
@@ -169,6 +172,7 @@ HALF_M = 1.3  # metres: half of the own vehicle and of a person, and a little
 TURN_RADIUS_M = 8.0  # the tightest turn of a street corner
 TURN_STEER = 0.3  # from here on the vehicle is taking a turn
 STOP_MS2 = 5.0  # m/s2: in a turn with people near its way it is never faster than it can stop with this
+SLOW = 4.0  # m/s
 CREEP = 2.5  # m/s; as slow as this it goes past somebody who only stands there
 SPARE_S = 0.5  # seconds between the person and the vehicle at the same place; twice as much once it brakes
 
@@ -257,8 +261,7 @@ ENOUGH = 11  # so many looks tell the closing speed as well as 0.9 s of fewer lo
 SPEED_S = 0.75  # with 0.55 it braked for the noise when it followed a car closely
 GAP_S = 0.15  # the distance is the middle one of so many seconds
 SURE_S = 0.08  # something has to be seen for so long, and at least twice, before it counts
-STOP_GAP = 4.0  # metres: stand still behind it ...
-GO_GAP = 8.0  # ... until it is this far away: with one limit for both it would rock to and fro
+STOP_GAP = 4.0  # metres: stand still behind it
 NEW_M = 15.0  # metres: something this near that has only just appeared is taken for standing, until it is measured
 EASE_S, BRAKE_S = 5.0, 3.0  # seconds until they would touch: gas off, brake
 OWN_KEEP_S = 8.0  # its own place in the picture hardly changes
@@ -266,6 +269,7 @@ KEEP_S = 0.7  # the model misses a car now and then
 GROW_EASE_S, GROW_BRAKE_S = 2.4, 1.6  # the same for something the model does not know
 DODGE_S = 1.5  # standing behind something that leaves room on one side
 KEEP_NEAR_S = 2.0
+ROCK_S = 2.5
 ASK_S = 12.0  # standing behind the same thing: the AI looks
 WAIT_S = 35.0  # longer than a red light
 
@@ -293,6 +297,7 @@ class Traffic:
         self._twice = False
         self._waiting: float | None = None
         self._asked = False
+        self._waited = (float("-inf"), float("-inf"), False)  # the last wait: since when, until when, was the AI asked
         self._ignore_until = float("-inf")
 
     def _crossing(self, boxes: list[Box], steer: float, heading: float | None, now: float) -> Walker | None:
@@ -344,7 +349,7 @@ class Traffic:
             self.own, self._own_t = own, now
         elif now - self._own_t > OWN_KEEP_S:
             self.own = None
-        ahead = in_the_way(boxes, self.own, steer)
+        ahead = in_the_way(boxes, self.own, steer, self._speed < SLOW)
         walker = self._crossing(boxes, steer, heading, now)
         if walker is not None and (ahead is None or walker.gaps()[-1][1] < ahead.gap):
             self._seen = deque(walker.gaps())  # it has been followed for a while: how fast it comes nearer is known
@@ -463,7 +468,7 @@ class Traffic:
                 known = True
                 if np.median(last[:3]) - np.median(last[-3:]) > least:
                     return False  # it still comes nearer
-        return known
+        return known or now - self._still_t > 1.0  # not seen just now: it does not brake for longer than any stop takes
 
     def _limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
         if self.ahead is None or now < self._ignore_until or (self._new() and self._waiting is None) or now - self._seen[-1][0] > self._keep():
@@ -475,14 +480,20 @@ class Traffic:
         closing = self.closing()
         gap = max(0.0, float(np.median(last)) - max(0.0, closing) * self.delay)
         left = (gap - STOP_GAP / 2) / closing if closing > 0.5 else math.inf  # seconds
-        if gap < (STOP_GAP if self._waiting is None else GO_GAP):
-            self._waiting = self._waiting if self._waiting is not None else now
+        if gap < STOP_GAP:
+            if self._waiting is None:  # rocking to and fro behind the same thing is one long wait
+                since, last, asked = self._waited
+                self._waiting, self._asked = (since, asked) if now - last < ROCK_S else (now, False)
+            self._waited = self._waiting, now, self._asked
             # A brake that is held turns into reverse gear: press it only while it still comes nearer.
             return 0.0, max(brake, 0.8 if closing > 0.5 else 0.0)
         self._waiting = None
         self._asked = False
         if left < BRAKE_S:
-            return 0.0, max(brake, min(1.0, 0.35 + 0.5 * (BRAKE_S - left)))
+            stop = 0.35 + 0.5 * (BRAKE_S - left)
+            if closing < SLOW:  # only as hard as it takes, or it stops too early, and the held brake pushes it back
+                stop = min(stop, 0.15 + closing ** 2 / (2 * max(0.5, gap - STOP_GAP / 2)) / STOP_MS2)
+            return 0.0, max(brake, min(1.0, stop))
         if left < EASE_S:
             return 0.0, brake
         if gap < 2.5 * STOP_GAP and closing > -0.5:  # rolls slowly in a queue
@@ -522,6 +533,7 @@ class Traffic:
             self._ignore_until = now + 10.0
             self._waiting = None
             self._asked = False
+            self._waited = (float("-inf"), float("-inf"), False)
             return "go"
         if now - self._waiting > ASK_S and not self._asked:
             self._asked = True
