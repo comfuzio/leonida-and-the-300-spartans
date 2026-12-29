@@ -82,7 +82,7 @@ Leave **Dry run** ticked for the whole part.
 - **Should happen:** the picture is smooth. The red corners sit exactly around the minimap. The **Action** tile shows *pad after … ms*.
 - **Then:** once more with **Controls → React to** at 24, and once with the Leonida window minimised for a minute. Set *React to* back to 60 afterwards.
 - **Stop when:** the picture stays black, or the PC becomes slow.
-- **Write down:** the number after *pad after* in each of the three runs, and Leonida's processor load in the Windows Task Manager. The log has the exact numbers in the lines that begin with "Reflexes:".
+- **Write down:** the number after *pad after* in each of the three runs, and Leonida's processor load in the Windows Task Manager. The log file of the session (not the window) has the exact numbers in the lines that begin with "Reflexes:", once the review fixes are in.
 
 ### 2. Reading the route
 
