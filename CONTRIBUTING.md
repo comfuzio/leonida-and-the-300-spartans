@@ -35,6 +35,8 @@ The tests need no console, controller, driver or API key, and cost nothing.
 | Virtual controllers | `controller.py`, `viiper_pad.py` |
 | Window | `app.py`, `ui.py` |
 
+Every file and how the two loops fit together: [docs/architecture.md](docs/architecture.md).
+
 ## Ground rules
 
 - **Screen and controller only.** No memory reading, game-file mods or online cheating.

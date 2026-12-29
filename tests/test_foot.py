@@ -202,6 +202,7 @@ def test_driver_hint_explains_missing_driver():
     from controller import Controller, driver_hint
     assert driver_hint(None) == "" and driver_hint("Dry-run requested") == ""
     win = driver_hint("vgamepad unavailable: Error: VIGEM_ERROR_BUS_NOT_FOUND", platform="win32")
+    assert "winget install Alia5.VIIPER" in win  # the driver that is still developed comes first
     assert "winget install --id ViGEm.ViGEmBus" in win and "restart Leonida" in win
     assert "/dev/uinput" in driver_hint("Cannot create a virtual gamepad", platform="linux")
     c = Controller(dry_run=True)  # a requested dry run is not a missing driver

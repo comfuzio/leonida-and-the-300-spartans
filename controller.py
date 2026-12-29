@@ -1,12 +1,13 @@
 """Virtual controller with guaranteed-safe release. Two drivers:
 
-* vgamepad (ViGEmBus on Windows, uinput on Linux): Xbox 360 or DualShock 4 - ``pad_type`` "xbox"/"ds4";
+* vgamepad (uinput on Linux; on Windows the archived ViGEmBus driver, kept for people who already use it):
+  Xbox 360 or DualShock 4 - ``pad_type`` "xbox"/"ds4";
 * VIIPER (USB/IP, see viiper_pad.py): Xbox 360, DualShock 4 or DualSense - ``pad_type``
   "viiper:xbox" / "viiper:ds4" / "viiper:dualsense".
 
 The rest of the app always uses Xbox button names; the DualShock 4 backend translates them
 (A=Cross, B=Circle, X=Square, Y=Triangle, BACK=Touchpad, START=Options). PS Remote Play only
-accepts PlayStation controllers, so the PlayStation profile uses ``pad_type="ds4"``.
+accepts PlayStation controllers, so the PlayStation profile uses ``pad_type="viiper:dualsense"`` on Windows.
 
 All public methods are thread-safe. Timed button presses are non-blocking: call
 ``tick()`` from the control loop and expired presses are released there.
@@ -57,8 +58,21 @@ BUTTONS: dict[str, str] = {
 
 
 PAD_TYPES = ("xbox", "ds4", "viiper:xbox", "viiper:ds4", "viiper:dualsense")
-PAD_LABELS = {"xbox": "Xbox 360 (ViGEmBus)", "ds4": "DualShock 4 (ViGEmBus)", "viiper:xbox": "Xbox 360 (VIIPER)",
+_VG_DRIVER = "ViGEmBus" if sys.platform == "win32" else "uinput"
+PAD_LABELS = {"xbox": f"Xbox 360 ({_VG_DRIVER})", "ds4": f"DualShock 4 ({_VG_DRIVER})", "viiper:xbox": "Xbox 360 (VIIPER)",
               "viiper:ds4": "DualShock 4 (VIIPER)", "viiper:dualsense": "DualSense (VIIPER)"}
+
+def pad_choices(platform: str | None = None) -> list[tuple[str, str]]:
+    """(label, pad_type) for the Controls tab, the recommended ones first."""
+    win = (platform or sys.platform) == "win32"
+    viiper = [("DualSense  ·  VIIPER  ·  " + ("PS Remote Play / Asobi" if win else "chiaki-ng"), "viiper:dualsense"),
+              ("Xbox 360  ·  VIIPER  ·  PC game / chiaki-ng", "viiper:xbox"),
+              ("DualShock 4  ·  VIIPER", "viiper:ds4")]
+    if win:
+        return viiper + [("DualShock 4  ·  ViGEmBus (older driver)", "ds4"),
+                         ("Xbox 360  ·  ViGEmBus (older driver)", "xbox")]
+    return [("Xbox 360  ·  uinput  ·  chiaki-ng / PC game", "xbox"), ("DualShock 4  ·  uinput", "ds4")] + viiper
+
 
 # Logical name -> DS4_BUTTONS member (BACK and the D-pad are handled separately).
 DS4_MAP: dict[str, str] = {
@@ -104,12 +118,17 @@ def driver_hint(error: str | None, platform: str | None = None) -> str:
     if not error or error == "Dry-run requested":
         return ""
     if error.startswith("VIIPER"):
-        from viiper_pad import INSTALL_CMD, INSTALL_HINT
-        return error if INSTALL_CMD in error else f"{error}. {INSTALL_HINT}"
+        from viiper_pad import attach_hint, install_hint
+        hint = install_hint(platform)
+        if "auto-attach" in error and (platform or sys.platform).startswith("linux"):
+            hint = attach_hint()
+        return error if hint in error else f"{error}. {hint}"
     if (platform or sys.platform) == "win32":
         return ("The ViGEmBus driver is not installed or not running, so Leonida cannot plug in a virtual "
-                "controller and no button reaches the game. Install it in a terminal with "
-                "'winget install --id ViGEm.ViGEmBus', then restart Leonida (Windows may need a reboot).")
+                "controller and no button reaches the game. ViGEmBus is no longer developed: better install VIIPER "
+                "in a terminal with 'winget install Alia5.VIIPER', restart Windows, start VIIPER and pick a VIIPER "
+                "controller in the Controls tab. To stay with ViGEmBus: 'winget install --id ViGEm.ViGEmBus', "
+                "then restart Leonida.")
     return ("Leonida cannot create a virtual controller: load the uinput module and allow your user to "
             "write /dev/uinput (see the README's Linux section), then restart Leonida.")
 

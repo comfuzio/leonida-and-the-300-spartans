@@ -1,0 +1,70 @@
+# How Leonida works
+
+[Back to the README](../README.md)
+
+The desktop app runs on Windows and Linux (see [Linux](../README.md#linux)) and has two parts:
+
+- A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
+- Claude vision, as a slow planner, picks the next high-level action every few seconds. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
+
+It reads nothing from the game itself: no game files, memory reading, injection or mods. It only sees what you see and presses what you could press. The same app works on a console through a capture card and PS Remote Play, and on a legit PC release through the game window.
+
+**Bring your own Claude API key.** The app runs on your own Anthropic account, and the log shows what each call costs. Nobody else pays for your tokens, and nobody sees your key.
+
+```
+capture card ─(MSMF, direct)─┐
+viewer / game window ─(WGC)──┴► frame (≤1024 px)
+                                   │
+              ┌──── 24 fps, local ─┴───────────────────────────────┐
+              │ vision_gps: minimap route + compass pin → PD steer │
+              │ stuck detector, button sequences (autodrive)       │
+              └───────────────┬────────────────────────────────────┘
+                              ▼
+                   controller.py (VIIPER) ─ DualSense ─► Remote Play app ──► PS5/PS4
+                              ▲               └─ Xbox 360 ──► PC game
+JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-level action
+                              ▲
+                    ign_scraper: relevant guide excerpt
+```
+
+| File | Role |
+|---|---|
+| `capture_win.py`, `capture_x11.py` | Platform parts of capture: Win32 + Windows Graphics Capture + F12 hook; X11 window list + pynput F12 |
+| `paths.py` | Per-OS data folder (`%LOCALAPPDATA%\Leonida`, `~/.local/share/Leonida`) |
+| `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
+| `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
+| `controller.py` | Thread-safe virtual pad (through VIIPER; uinput by default on Linux; ViGEmBus as an older option on Windows): non-blocking taps, `release_all()`, dry-run mode |
+| `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
+| `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
+| `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
+| `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `homing.py` | Walks closer to a place to scan by the controller's vibration |
+| `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |
+| `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |
+| `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
+| `workout.py` | Bench press and kettlebell: starts, lifts at the right pace, reads the counter and stops when it is full |
+| `fitness.py` | Reads the phone's Fitness app from a tilted phone (level, ring, goal, workout window) and picks the next kind of exercise. Tried on drawn pictures only, not used by the agent yet |
+| `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
+| `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
+| `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
+| `profiles.py` | Separate platform profiles (video/input path, viewer windows, button legend) and game profiles (game window, map button, autodrive sequence, HUD notes) |
+| `learned.py`, `notes_dialog.py` | Menu and map steps that worked before, repeated without an AI call, and notes about earlier goals (SQLite, on this PC only) |
+| `claude_brain.py` | Claude call: image + objective + guide → validated `Decision`; handles prompt caching, refusal fallbacks and cost tracking |
+| `ai_providers.py` | The other brains (OpenAI, Gemini, Hetzner, OpenAI-compatible) behind the same interface, plus the model/price catalogue |
+| `local_ai.py` | Local Ollama / LM Studio models (loopback only) and the randomized-image vision check |
+| `ign_scraper.py` | Fetches a guide URL, splits it into sections, and picks the ones that match the objective. Sites that block scripts are fetched through Claude's web_fetch tool instead |
+| `leonida_guides.py` | Reads and checks E-Arena's Leonida guides (JSON target lists), finds them in the site's index, and picks the targets a request covers. No AI calls |
+| `places.py` | GTA VI places by name, kind and area, from a built-in list (no guide search, no AI call); `tools/update_places.py` refreshes it, and a weekly GitHub job opens a pull request when there is new data |
+| `guide_sources.py` | The guide sites Leonida reads (E-Arena, IGN, PowerPyx, PSNProfiles, PlayStationTrophies, TrueTrophies, GTA Wiki, GTABase, GameFAQs, Game8 and more) with their article selectors |
+| `guide_finder.py` | Searches those sites for an objective or trophy (Claude web search limited to the known domains) |
+| `achievement_planner.py` | "Get me this achievement": finds guides, reads them, returns an ordered step list for the queue |
+| `missions.py` | The target queue the agent works through |
+| `progress.py` | Your collected/unlocked records (`%LOCALAPPDATA%\Leonida\progress.json`), used to skip what you already have |
+| `reports.py` | Session report (HTML + Markdown + screenshots of each find) and the all-time progress report |
+| `footage.py` | Records every planner call (frame, prompt context, decision) and stores your labels |
+| `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
+| `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
+| `app.py` | PySide6 GUI |
+| `about.py`, `version.py` | About box, version number and project links |
+| `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
+| `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |

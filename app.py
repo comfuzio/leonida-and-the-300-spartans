@@ -37,7 +37,7 @@ from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, MAX_FPS, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
 from claude_brain import DEFAULT_MODEL, Action, estimate_cost, system_rules
-from controller import BUTTONS
+from controller import BUTTONS, pad_choices
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
                       platform_profile, window_titles_for)
@@ -458,18 +458,17 @@ class MainWindow(QMainWindow):
         self.autodrive_long.setChecked(self.settings.value("autodrive_long", True, type=bool))
         self.autodrive_long.setEnabled(game.has_autodrive)
         self.pad_kind = QComboBox()
-        self.pad_kind.addItem("DualShock 4  ·  ViGEmBus  ·  Sony PS Remote Play", "ds4")
-        self.pad_kind.addItem("Xbox 360  ·  ViGEmBus  ·  Asobi / chiaki-ng / Steam / PC game", "xbox")
-        self.pad_kind.addItem("DualSense  ·  VIIPER  ·  PS Remote Play / Asobi", "viiper:dualsense")
-        self.pad_kind.addItem("DualShock 4  ·  VIIPER", "viiper:ds4")
-        self.pad_kind.addItem("Xbox 360  ·  VIIPER", "viiper:xbox")
+        for label, kind in pad_choices():
+            self.pad_kind.addItem(label, kind)
         saved_pad = self.settings.value("pad_type", plat.pad_type)
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
-        self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. Sony's Remote Play app only "
-                                 "accepts PlayStation controllers; Asobi (via Steam) and chiaki-ng accept "
-                                 "Xbox ones too. VIIPER (a separate free program, installed with its "
-                                 "official installer - see the README) emulates a USB controller, including a DualSense, that "
-                                 "looks like real hardware. If Test input does nothing, try another one.")
+        self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. VIIPER (a separate free program, see the "
+                                 "README) emulates a USB controller that looks like real hardware: DualSense for a "
+                                 "PlayStation, Xbox 360 for PC games. "
+                                 + ("The ViGEmBus ones are for people who already use that driver; it is no longer "
+                                    "developed. " if sys.platform == "win32" else
+                                    "The uinput ones need no extra program, but cannot feel vibration. ")
+                                 + "If Test input does nothing, try another one.")
         cf.addRow("Controller", self.pad_kind)
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
@@ -2198,7 +2197,10 @@ class MainWindow(QMainWindow):
     def _on_platform_changed(self) -> None:
         prof = self._profile()
         self.windows.setText(", ".join(window_titles_for(prof.key, self._game().key)))
-        self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(prof.pad_type)))
+        kind = prof.pad_type
+        if sys.platform == "win32" and self._pad_type() in ("ds4", "xbox"):
+            kind = "xbox" if prof.captures_game_window else "ds4"  # stays with ViGEmBus, as this player chose
+        self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(kind)))
         self.stream_delay.setValue(prof.stream_delay_ms)
         if prof.captures_game_window:
             self.source.setCurrentIndex(0)  # PC: capture the game window itself

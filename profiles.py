@@ -27,7 +27,7 @@ class PlatformProfile:
     viewer_window_titles: tuple[str, ...]  # windows that show the console's picture (empty: capture the game)
     captures_game_window: bool  # True: the game's own window is the video source
     button_legend: str  # explained to the AI so it can read on-screen prompts
-    pad_type: str  # default virtual pad: "ds4" or "xbox"; the user can override it
+    pad_type: str  # default virtual pad (controller.PAD_TYPES); the user can override it
     note: str
     stream_delay_ms: int = 100  # from the game to this PC; the user can change it
 
@@ -123,9 +123,10 @@ PLATFORM_PROFILES: dict[str, PlatformProfile] = {
                        "X=Square, Y=Triangle, LB=L1, RB=R1, LT=L2, RT=R2, BACK=Touchpad, START=Options. On-screen "
                        "prompts show PlayStation symbols - translate them with this table. Careful: the cross symbol (it "
                        "looks like an X) is button A; button X is the square symbol."),
-        # Sony's Remote Play app (Windows) only takes PlayStation pads; chiaki-ng (Linux) takes any SDL pad.
-        pad_type="ds4" if _WIN else "xbox",
-        note=("Video from the capture card (or a viewer window); input: virtual DualShock 4 -> PS Remote Play."
+        # Windows: VIIPER, because ViGEmBus is archived; Sony's Remote Play app only takes PlayStation pads.
+        # Linux: the kernel's own uinput; chiaki-ng takes any SDL pad.
+        pad_type="viiper:dualsense" if _WIN else "xbox",
+        note=("Video from the capture card (or a viewer window); input: virtual DualSense (VIIPER) -> Remote Play app."
               if _WIN else
               "Video from the capture card (or the chiaki-ng window); input: virtual Xbox pad -> chiaki-ng."),
     ),
@@ -137,7 +138,7 @@ PLATFORM_PROFILES: dict[str, PlatformProfile] = {
         stream_delay_ms=0,
         button_legend=("Video comes from the native game window. Native virtual Xbox controller: A, B, X, Y, LB, "
                        "RB, LT, RT, BACK=View, START=Menu. On-screen prompts show Xbox symbols."),
-        pad_type="xbox",
+        pad_type="viiper:xbox" if _WIN else "xbox",
         note="Video from the selected game's window; the game sees a normal Xbox pad.",
     ),
 }

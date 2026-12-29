@@ -2,7 +2,9 @@
 
 VIIPER is a separate program (GPL-3.0) that emulates USB controllers through USB/IP; Leonida only
 talks to it over its local TCP API, the same way it uses the ViGEmBus driver, and contains none of its
-code. Install it with winget (``winget install Alia5.VIIPER``, VIIPER 0.10+), its official installer
+code. On Linux it plugs the controller in with the kernel's own USB/IP client (module ``vhci-hcd`` and the
+``usbip`` tool), which needs root: VIIPER's installer sets it up as a system service (see the README).
+On Windows install it with winget (``winget install Alia5.VIIPER``, VIIPER 0.10+), its official installer
 (PowerShell: ``irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex``) or the release binary
 (``viiper-windows-amd64.exe install``); restart Windows when it asks, to finish the usbip-win2 driver. Keep it
 running (tray icon, or ``viiper server``).
@@ -23,11 +25,15 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +48,38 @@ INSTALL_HINT = ("VIIPER is not running. Install or update it in PowerShell with:
                 "to finish the usbip-win2 driver. "
                 "Or download viiper-windows-amd64.exe from github.com/Alia5/VIIPER/releases and run it with "
                 "'install'. Then start VIIPER (tray icon) and try again.")
+LINUX_INSTALL_CMD = "curl -fsSL https://alia5.github.io/VIIPER/stable/install.sh | sh"
+LINUX_INSTALL_HINT = ("VIIPER is not running. If it is installed, start it with: sudo systemctl start viiper. "
+                      f"If not, install or update it with: {LINUX_INSTALL_CMD} - this also sets up the usbip tool, "
+                      "the vhci-hcd kernel module and the service. See the README's Linux section.")
+VHCI = Path("/sys/devices/platform/vhci_hcd.0")  # there once the kernel's USB/IP client is loaded
+
+
+def install_hint(platform: str | None = None) -> str:
+    return LINUX_INSTALL_HINT if (platform or sys.platform).startswith("linux") else INSTALL_HINT
+
+
+def _usbip_works() -> bool:
+    """Ubuntu's usbip command only starts the one of the running kernel, which may not be installed."""
+    path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"  # as the service sees it
+    exe = shutil.which("usbip", path=path)
+    try:
+        return exe is not None and subprocess.run([exe, "version"], env={"PATH": path}, capture_output=True,
+                                                  timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def attach_hint() -> str:
+    """Linux: why a running VIIPER could not plug the controller in."""
+    if not VHCI.exists():
+        return ("The kernel module vhci-hcd is not loaded. Load it now and at every start with: "
+                "sudo modprobe vhci-hcd && echo vhci-hcd | sudo tee /etc/modules-load.d/viiper.conf")
+    if not _usbip_works():
+        return ("The usbip tool is missing or does not fit your kernel. Install it (Ubuntu: "
+                "sudo apt install linux-tools-$(uname -r); Debian, Arch, Fedora: package usbip) and try again.")
+    return ("Plugging in needs root, so VIIPER has to run as the system service: quit a VIIPER that you started "
+            "yourself, then: sudo systemctl start viiper.")
 
 # ------------------------------------------------------------------ encoders
 _XBOX_BITS = {"DPAD_UP": 0x0001, "DPAD_DOWN": 0x0002, "DPAD_LEFT": 0x0004, "DPAD_RIGHT": 0x0008,
@@ -199,7 +237,7 @@ def request(path: str, payload=None, host: str = HOST, port: int = PORT, timeout
                     break
                 chunks.append(data)
     except ConnectionRefusedError as exc:
-        raise ViiperError(INSTALL_HINT) from exc
+        raise ViiperError(install_hint()) from exc
     except OSError as exc:
         raise ViiperError(f"Could not talk to VIIPER on {host}:{port}: {exc}") from exc
     raw = b"".join(chunks).strip(b"\0 \r\n")
