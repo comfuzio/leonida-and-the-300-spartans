@@ -1,6 +1,6 @@
-"""Simple goals without any AI: "go to my marker", "work out", "scan this place" (GTA VI).
+"""Simple goals without any AI: "go to my marker", "go to the nearest gym", "work out", "scan this place" (GTA VI).
 
-Fixed rules join what Leonida can do anyway: follow the route, the game's autodrive, workouts, scans. ``understand``
+Fixed rules join what Leonida can do anyway: set a destination, follow the route, workouts, scans. ``understand``
 says whether a goal is one of them; ``Rules`` decides from round to round what comes next. It only sees the answers of
 the parts that read the picture (``Seen``) and names what to do; agent.py does it. When something is unclear or takes
 too long it stops, lets go of everything and says why. It never guesses, never fights and never asks the AI.
@@ -9,18 +9,25 @@ too long it stops, lets go of everything and says why. It never guesses, never f
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 
+import mapindex
+import places
 from claude_brain import Usage
+from mapindex import Find
 from traffic import RIDER, Box, _area, _overlap
 
-EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Work out" (stand at the '
-            'equipment) and "Scan this place" (stand near it), all in GTA VI.')
+EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Go to the nearest gym", "gas '
+            'station" or "food place", "Work out" (stand at the equipment) and "Scan this place" (stand near it), all in '
+            'GTA VI.')
 
 # ---- limits, in seconds ----
 LOOK_S = 10.0  # to see where the character is
 FOOT_S, ROAD_S = 5 * 60.0, 30 * 60.0  # to walk, to drive. How far it is cannot be read from the picture
 WORK_S, SCAN_S = 4 * 60.0, 3 * 60.0
+MAP_S = mapindex.MAX_S + 30.0  # it has a limit of its own, and then closes the map
 TOTAL_S = 40 * 60.0
 UNCLEAR_S = 5.0  # neither a route nor a marker
 LOST_S = 1.5  # they are gone for so long: probably arrived
@@ -36,11 +43,14 @@ RESTARTS = 5  # after a pause or a lost picture
 
 @dataclass(frozen=True)
 class Goal:
-    kind: str  # marker | workout | scan
+    kind: str  # marker | place | workout | scan
     exercise: str = "workout"  # bench_press | kettlebell | workout (whichever it stands at)
+    find: Find | None = None  # for "place"
 
     @property
     def text(self) -> str:
+        if self.find is not None:
+            return f"go to {self.find.name or 'the nearest ' + _CALLED[self.find.kind]}"
         return {"marker": "go to the marker on the map", "scan": "scan the place near by"}.get(
             self.kind, {"bench_press": "bench press", "kettlebell": "kettlebell"}.get(self.exercise, "work out"))
 
@@ -55,12 +65,58 @@ _SCAN = re.compile(r"scan (?:(?:the|this|a|the nearest|the closest) )?(?:wai?nk 
                    r"(?:place|landmark|curiosity|sculpture)(?: here| near ?by)?|(?:do|start) a (?:wai?nk )?scan(?: here)?")
 
 
+_GO = r"(?:go|drive|walk|travel|head|get|take me|bring me|navigate) to "
+_NEAREST = re.compile(_GO + r"(?:(?:the |my )?(?:nearest|closest) |an? )(.+)")
+_CALLED = {"gym": "gym", "gas": "gas station", "food": "food place"}
+_KIND = {"gym": r"gym", "gas": r"(?:gas|petrol|fuel|filling) station", "food": r"food(?: place)?|fast food(?: place)?|place to eat"}
+
+
+def _find(said: str) -> Find | None:
+    """The nearest place of a kind, or one that is meant by its name and by nothing else."""
+    if nearest := _NEAREST.fullmatch(said):
+        return next((Find(k) for k, words in _KIND.items() if re.fullmatch(words, nearest[1])), None)
+    named = re.fullmatch(_GO + r"(.+)", said)
+    if named is None:
+        return None
+    return _named().get(_same(named[1]))
+
+
+@lru_cache(maxsize=1)
+def _named() -> dict[str, Find]:
+    """Every way to type the places that the Index can find, alone or with their area. It shows names only, so a name
+    that several places have is left out: it would be a guess."""
+    names = [_same(p.name) for p in places.load()]
+    count = Counter(names)
+    out: dict[str, Find] = {}
+    for p, name in zip(places.load(), names):
+        kind = next((k for k in mapindex.KINDS if k in p.kinds), None)
+        if kind is not None and count[name] == 1 and not p.is_area and not any(
+                re.fullmatch(asked, name) for asked, _ in places.KINDS.values()):  # "Pizza" may mean any
+            areas = {p.area, p.area.split(",")[0]} - {""}
+            for typed in {name, *(_same(f"{name}{between}{a}") for between in (" ", " in ") for a in areas)}:
+                if count[typed] == (typed == name):
+                    out[typed] = Find(kind, p.name)
+    return out
+
+
+def _same(name: str) -> str:
+    """As a name is typed: without capitals, "the" and signs."""
+    return re.sub(r"^the ", "", " ".join(re.sub(r"[^\w\s]", " ", name.lower().replace("'", "").replace("\u2019", "")).split()))
+
+
+def others(find: Find) -> tuple[str, ...]:
+    """The other names of this kind."""
+    return tuple(sorted({p.name for p in places.load() if find.kind in p.kinds and p.name != find.name}))
+
+
 def understand(text: str, game) -> Goal | None:
     """The goal in ``text`` when it needs no AI in this game (a ``GameProfile``), else None."""
     said = " ".join(text.lower().split()).rstrip(".!")
     said = re.sub(r"^please ", "", said)
     if _MARKER.fullmatch(said):  # how an arrival looks is only known there
         return Goal("marker") if game.search_name == "GTA VI" else None
+    if game.search_name == "GTA VI" and (find := _find(said)):  # the only map whose Index is known
+        return Goal("place", find=find)
     if game.workout and _WORKOUT.fullmatch(said):
         return Goal("workout", "bench_press" if "bench" in said else "kettlebell" if "kettle" in said else "workout")
     if game.scan and _SCAN.fullmatch(said):
@@ -107,6 +163,7 @@ class Seen:
     looked: str | None = None  # a new answer of ``posture``; None = no new one
     blind: bool = False  # the car recognition does not work
     minimap: bool = False
+    on_the_map: bool = False  # the big map is open
     route: bool = False  # the line on the minimap
     pin: bool = False  # the marker on the compass bar
     on_map: bool = False  # the destination lies within the minimap
@@ -124,7 +181,7 @@ class Seen:
 
 
 class Rules:
-    """``update`` names what to do: "" (go on), "look", "drive", "walk", "work", "scan", "wait", "brake"."""
+    """``update`` names what to do: "" (go on), "look", "map", "drive", "walk", "work", "scan", "wait", "brake"."""
 
     def __init__(self, goal: Goal, now: float, dry_run: bool = False) -> None:
         self.goal, self.dry_run = goal, dry_run
@@ -132,6 +189,7 @@ class Rules:
         self.log: list[str] = []
         self.vehicle = self._drove = False
         self._began, self._restarts, self._held = now, 0, False
+        self._set = goal.kind == "marker"  # there should be a destination
         self._first(now)
 
     # -- helpers
@@ -156,14 +214,14 @@ class Rules:
     @property
     def limit(self) -> float:
         """How long the step that is running may take."""
-        return {self._work: WORK_S if self.goal.kind == "workout" else SCAN_S}.get(self._step, TOTAL_S)
+        return {self._work: WORK_S if self.goal.kind == "workout" else SCAN_S, self._map: MAP_S}.get(self._step, TOTAL_S)
 
     @property
     def looking(self) -> bool:
         return self._step == self._look
 
     def late(self, now: float) -> str:
-        """Why the workout or the scan has to end now, or ""."""
+        """Why the map, the workout or the scan has to end now, or ""."""
         return "" if now - self._t <= self.limit else f"it was not finished after {self.limit / 60:.0f} minutes"
 
     # -- every round
@@ -207,6 +265,10 @@ class Rules:
         if s.blind:
             return self._end(False, "the car recognition does not work here (the log file says why), so it is not clear "
                                     "whether the character is on foot or in a vehicle", now)
+        if s.on_the_map and self.goal.find and not self.dry_run:  # still open after an interruption, or the user has opened it
+            self.vehicle, self._set = False, False
+            self._go(self._map, now)
+            return ""
         if s.busy:  # the game's autodrive camera hides the minimap; it is being left
             self._t = now
         if s.looked is not None and s.minimap:
@@ -216,6 +278,8 @@ class Rules:
         told = [k for _, k in self._looks]
         for k, other in (("foot", "vehicle"), ("vehicle", "foot")):
             if told.count(k) >= max(SURE, MOST * len(told)) and other not in told and self._looks[-1][0] - self._looks[0][0] >= LOOKS_S:
+                if self.goal.kind == "place" and self._set and not self._way and now - self._t <= LOOK_S:
+                    return "look"  # the new route is not there yet
                 self.vehicle = k == "vehicle"
                 return self._begin(now)
         if now - self._t > LOOK_S:
@@ -227,18 +291,34 @@ class Rules:
         """The step after looking round."""
         if self.goal.kind == "scan" and self.vehicle:
             return self._end(False, "the character sits in a vehicle: get out near the place first", now)
-        if self.goal.kind == "marker":
+        if self._set:
             if not self._way:
-                return self._end(False, "there is no route and no marker: set your destination on the map first", now)
+                return self._end(False, "the destination was set, but there is no route and no marker" if self.goal.find else
+                                 "there is no route and no marker: set your destination on the map first", now)
             if not self.vehicle and not self._on_map:
                 return self._end(False, "the marker is too far away to walk: get into your vehicle first", now)
-        what = {"marker": f"{'drive' if self.vehicle else 'walk'} to the marker", "scan": "scan the place",
-                "workout": "start the exercise"}[self.goal.kind]
+            what = f"{'drive' if self.vehicle else 'walk'} to the marker"
+        else:
+            what = {"place": "look for it in the map's Index", "scan": "scan the place",
+                    "workout": "start the exercise"}[self.goal.kind]
         if self.dry_run:
             return self._end(False, f"this is a dry run, else Leonida would now {what}", now)
         self.log.append(f"Now: {what}.")
-        self._go(self._travel if self.goal.kind == "marker" else self._work, now)
+        self._go(self._travel if self._set else self._map if self.goal.find else self._work, now)
         return ""
+
+    # -- the destination, see mapindex.py
+    def _map(self, s: Seen, now: float) -> str:
+        if s.ended is not None and self._sent:
+            if not s.ended[0]:
+                return self._end(False, s.ended[1], now)
+            self._set = True
+            self._first(now)
+            return "look"
+        if not self._sent:
+            self._sent = True
+            return "map"
+        return self._restart(now)
 
     # -- 2. on the way
     def _travel(self, s: Seen, now: float) -> str:

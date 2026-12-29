@@ -1,0 +1,247 @@
+"""Short lines of text in the game's menus, read with drawn letters: no font file, no model, no AI.
+
+The game's fonts are not known, so single letters are often mistaken (o for 0, l for I). Nobody should ask what a line
+says, but how well it fits a name that is expected there (``fits``), and take it only when no other name fits as well.
+Distances are the exception: ``distance`` says how far at least and at most.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from functools import lru_cache
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789&"
+_GLYPH = (16, 22)
+_ALIKE = str.maketrans({"0": "o", "1": "l", "i": "l", "j": "l", "5": "s", "8": "b", "2": "z", "|": "l", "q": "o"})
+
+
+@dataclass
+class Line:
+    text: str
+    x: int
+    y: int
+    w: int
+    h: int
+    sure: float  # mean likeness of its letters
+
+
+def _norm(a: np.ndarray) -> np.ndarray:
+    a = cv2.resize(a, _GLYPH, interpolation=cv2.INTER_AREA if a.shape[0] > _GLYPH[1] else cv2.INTER_LINEAR).astype(np.float32)
+    a -= a.mean()
+    return (a / (float(np.linalg.norm(a)) or 1.0)).ravel()
+
+
+@lru_cache(maxsize=1)
+def _letters() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]:
+    """Every character in fonts that need no file: picture, shape (width for height), top and height in capital heights."""
+    pics, wide, top, tall, names = [], [], [], [], []
+    for font in (300, 450, 650, 850, "pillow", "pillow bold"):
+        def ink(c: str, font=font) -> np.ndarray:
+            page = np.zeros((150, 170), np.uint8)
+            if isinstance(font, str):
+                im = Image.fromarray(page)
+                ImageDraw.Draw(im).text((30, 15), c, fill=255, font=ImageFont.load_default(80), stroke_width=3 * ("bold" in font))
+                return np.array(im)
+            cv2.putText(page, c, (30, 100), 255, cv2.FontFace("sans"), 75, font)
+            return page
+        _, y0, _, cap = cv2.boundingRect(ink("H"))
+        for c in CHARS:
+            m = ink(c)
+            x, y, w, h = cv2.boundingRect(m)
+            pics.append(_norm(m[y:y + h, x:x + w]))
+            wide.append(np.log(w / h))
+            top.append((y - y0) / cap)
+            tall.append(h / cap)
+            names.append(c)
+    return np.array(pics), np.array(wide), np.array(top), np.array(tall), names
+
+
+def _boxes(g: np.ndarray, level: float) -> list[tuple[int, int, int, int]]:
+    """Letters in a picture with bright text, from left to right. The dot of an i belongs to its stem."""
+    stats = cv2.connectedComponentsWithStats((g >= level).astype(np.uint8), connectivity=8)[2][1:]
+    b = sorted((int(x), int(y), int(w), int(h)) for x, y, w, h, n in stats if n >= 3 and w < 3 * g.shape[0])
+    out: list[tuple[int, int, int, int]] = []
+    for x, y, w, h in b:
+        if out:
+            px, py, pw, ph = out[-1]
+            if min(px + pw, x + w) - max(px, x) > 0.6 * min(w, pw):  # one above the other
+                x0, y0 = min(px, x), min(py, y)
+                out[-1] = x0, y0, max(px + pw, x + w) - x0, max(py + ph, y + h) - y0
+                continue
+        out.append((x, y, w, h))
+    return out
+
+
+def read(gray: np.ndarray, dark: bool = False, chars: str = CHARS) -> Line | None:
+    """The one line of text in this strip. ``dark``: dark letters on a bright bar."""
+    if gray.size == 0:
+        return None
+    k = 48 / gray.shape[0]
+    g = cv2.resize(255 - gray if dark else gray, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+    low, high = np.percentile(g, 40), np.percentile(g, 99.5)
+    if high - low < 50:
+        return None
+    b = [v for v in _boxes(g, (low + high) / 2) if v[3] < 0.95 * g.shape[0]]
+    tall = [v for v in b if v[3] > 0.2 * g.shape[0]]
+    if not tall:
+        return None
+    y0 = float(np.percentile([v[1] for v in tall], 15))
+    base = float(np.median([v[1] + v[3] for v in tall]))
+    cap = base - y0
+    if cap < 8:
+        return None
+    pics, wide, top, high_, names = _letters()
+    ok = np.array([n in chars for n in names])
+    text, sure, last = "", [], None
+    for x, y, w, h in b:
+        if h < 0.35 * cap:
+            if y > base - 0.35 * cap and w < 0.4 * cap and text:
+                text += "."
+                last = x + w
+            continue
+        n = _norm(g[y:y + h, x:x + w])
+        like = pics @ n - 0.25 * np.abs(wide - np.log(w / h)) - 0.6 * np.abs(top - (y - y0) / cap) - 0.6 * np.abs(high_ - h / cap)
+        like[~ok] = -9
+        i = int(like.argmax())
+        if last is not None and x - last > 0.28 * cap:
+            text += " "
+        text += names[i]
+        sure.append(float(like[i]))
+        last = x + w
+    if not sure:
+        return None
+    return Line(text, round(b[0][0] / k), round(b[0][1] / k), round((b[-1][0] + b[-1][2] - b[0][0]) / k), round(cap / k), float(np.mean(sure)))
+
+
+def plain(text: str) -> str:
+    """Only what can be told apart: "24/7 Gas - Key Lento" and "247 GAS KEY LENTO" are the same."""
+    return "".join(c for c in text.lower().translate(_ALIKE) if c.isalnum())
+
+
+def fits(line: str, name: str) -> float:
+    """0..1: how well what was read fits this name."""
+    a, b = plain(line), plain(name)
+    if not a or not b:
+        return 0.0
+    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+# ------------------------------------------------------------------ "0.85 mi" under a place on the map
+UNITS = {"mi": 1609.0, "ft": 0.305, "km": 1000.0, "m": 1.0}
+_CAP = 24  # height of a digit in the enlarged picture
+_RIM = 4  # of the dark line round every letter
+_GAP = 3  # between two letters
+_WIDTH = {"1": 0.27, ".": 0.14, "mi": 1.17, "ft": 0.85, "km": 1.25, "m": 0.75, "i": 0.17}  # for the height of a digit; else 0.5
+
+
+@lru_cache(maxsize=1)
+def _rimmed() -> dict[str, list[tuple[np.ndarray, np.ndarray]]]:
+    """Digits and units as they stand on the map: narrow, white, with a dark rim. With masks: only letter and rim count."""
+    out: dict[str, list] = {}
+    for c in [*"0123456789.i", *UNITS]:
+        for font in (350, 500, 650, "pillow"):
+            page = np.zeros((150, 260), np.uint8)
+            if font == "pillow":
+                im = Image.fromarray(page)
+                draw = ImageDraw.Draw(im)
+                draw.text((30, 15), c, fill=255, font=ImageFont.load_default(80), stroke_width=2)
+                page = np.array(im)
+                cap = 80 * 0.72
+            else:
+                cv2.putText(page, c, (30, 100), 255, cv2.FontFace("sans"), 75, font)
+                ref = np.zeros_like(page)
+                cv2.putText(ref, "0", (30, 100), 255, cv2.FontFace("sans"), 75, font)
+                cap = cv2.boundingRect(ref)[3]
+            x, y, w, h = cv2.boundingRect(page)
+            high = max(3, round(h / cap * _CAP)) if c in ".mi" or c in UNITS else _CAP
+            wide = max(3, round(_WIDTH.get(c, 0.5) * _CAP))
+            ink = cv2.resize(page[y:y + h, x:x + w], (wide, min(high, _CAP + 2)), interpolation=cv2.INTER_AREA)
+            pic = np.zeros((_CAP + 2 + 2 * _RIM, wide + 2 * _RIM), np.uint8)
+            pic[pic.shape[0] - _RIM - ink.shape[0]:pic.shape[0] - _RIM, _RIM:_RIM + wide] = ink
+            mask = cv2.dilate((pic > 90).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * _RIM + 1,) * 2))
+            out.setdefault(c, []).append((cv2.GaussianBlur(pic, (3, 3), 0).astype(np.float32), mask.astype(np.float32)))
+    return out
+
+
+def distance(frame: np.ndarray, digit: float) -> tuple[float, float, str] | None:
+    """The line like "0.85 mi" or "55 ft" in this small colour picture -> metres at least, metres at most (the same when
+    it is clear; endless when it is only faint), and the likeliest reading. Its letters are white with a dark rim, on
+    any map, and stand in the middle
+    of it. ``digit``: how high a digit is there, in pixels, more or less. None when nothing looks like such a line."""
+    best: dict[str, float] = {}
+    for size in (0.94, 1.0, 1.06):
+        for text, score in _readings(frame, _CAP / (digit * size)):
+            best[text] = max(score, best.get(text, 0.0))
+    ranked = sorted(best, key=best.__getitem__, reverse=True)
+    if not ranked or best[ranked[0]] < FAINT:
+        return None
+    top = ranked[0]
+    faint = best[top] < LIKE
+    may_be = [t for t in ranked if (best[top] - best[t]) * len(top) < (3 * CLEAR if faint else CLEAR)
+              or t.endswith(top) and best[t] > best[top] - 0.06]  # "39 ft" may be the end of "539 ft"
+    metres = [float(number) * UNITS[unit] for number, unit in map(str.split, may_be)]
+    return min(metres), float("inf") if faint else max(metres), top
+
+
+def _readings(frame: np.ndarray, k: float) -> list[tuple[str, float]]:
+    g = cv2.resize(frame.min(2), None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 0.8 else cv2.INTER_CUBIC).astype(np.float32)
+    g = cv2.copyMakeBorder(g, 0, 0, 2 * _RIM, 60, cv2.BORDER_REPLICATE)
+    like: dict[str, np.ndarray] = {}
+    for c, pics in _rimmed().items():
+        if g.shape[0] <= pics[0][0].shape[0]:
+            return []
+        like[c] = np.max([np.nan_to_num(cv2.matchTemplate(g, p, cv2.TM_CCOEFF_NORMED, mask=mask), nan=0, posinf=0, neginf=0)
+                          for p, mask in pics], axis=0)
+    middle = frame.shape[1] * k / 2 + _RIM
+    size = min(like[c].shape[1] for c in "023456789")
+    digits = np.max([like[c][:, :size] for c in "0123456789"], axis=0)
+    rows = np.argsort(np.sort(digits, axis=1)[:, -6:].sum(1))[::-1][:3]  # the line stands in one of these
+    return [(text, score) for y in rows
+            for score, text in _along({c: m[y] for c, m in like.items()}, middle) if _AMOUNT.fullmatch(text)]
+
+
+# Miles and kilometres have a point, feet and metres have none, as recorded: 0.85 mi, 2.57 mi, 55 ft.
+_AMOUNT = re.compile(r"(?:0|[1-9]\d?)\.\d{1,2} (?:mi|km)|(?:0|[1-9]\d{0,2}) (?:ft|m)")  # longer ways are shown in mi or km
+LIKE, FAINT, CLEAR = 0.70, 0.60, 0.05  # the mean likeness of all characters; how much better than any other reading, in one character
+
+
+def _along(like: dict[str, np.ndarray], middle: float) -> list[tuple[float, str]]:
+    """The likeliest readings of one line: digits, perhaps a point and more digits, a space, a unit."""
+    size = {c: round(_WIDTH.get(c, 0.5) * _CAP) for c in like}
+
+    def at(c: str, x: int, spread: int = 2) -> tuple[float, int]:
+        m = like[c][max(0, x - spread):x + spread + 1]
+        return (float(m.max()), max(0, x - spread) + int(m.argmax())) if len(m) else (0.0, x)
+
+    digits = "0123456789"
+    first = np.max([like[c][:len(like["0"])] if len(like[c]) >= len(like["0"]) else np.pad(like[c], (0, len(like["0"]) - len(like[c])))
+                    for c in digits], axis=0)
+    starts = [x for x in range(len(first)) if first[x] > 0.55 and first[x] == first[max(0, x - 3):x + 4].max()]
+    done = []
+    for x0 in starts:
+        # A digit right before it, or one with a point in between: this is not where the number begins.
+        early = max(at(c, x0 - size[c] - gap)[0] for c in digits for gap in (_GAP, 2 * _GAP + size["."]))
+        beam = [(0.0, "", x0)]
+        for _ in range(7):
+            more = []
+            for total, text, x in beam:
+                for c in digits + ("." if text and "." not in text else ""):
+                    s, at_x = at(c, x, 3 if text.endswith(".") else 2)
+                    if s > 0.45:
+                        more.append((total + s, text + c, at_x + size[c] + _GAP))
+                if text and text[-1] != ".":
+                    for u in UNITS:
+                        s, end = at(u, x + round(0.2 * _CAP), 4)
+                        if s > 0.5:
+                            beside = abs((x0 + end + size[u]) / 2 - middle) / _CAP
+                            late = at("i", end + size[u] + _GAP)[0] if u == "m" else 0.0
+                            more_there = max(0.0, early - 0.5) + 0.3 * max(0.0, late - 0.5)
+                            done.append(((total + 2 * s) / (len(text) + 2) - 0.12 * beside - more_there, f"{text} {u}"))
+            beam = sorted(more, reverse=True)[:12]
+    return done

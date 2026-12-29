@@ -296,6 +296,8 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 | Goal | Before you press Start |
 | --- | --- |
 | `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand so close that the marker is within the minimap |
+| `Go to the nearest gym`, `gas station` or `food place` | Sit in your vehicle, or stand on foot if it is very close. Your character must have discovered such places: only those are in the map's Index |
+| `Go to Muscle Sands` (a gym, food place, gas station, workshop, Pay 'n' Spray or car wash by its name) | The same. A name that several places have is left to the AI |
 | `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
 | `Scan this place` | Stand near a WAiNK place, on foot |
 
@@ -304,6 +306,10 @@ grabs the character or it takes too long, Leonida stops, lets go of everything a
 again. It does not hand over to the AI by itself, takes no other vehicle, buys nothing and does not fight. Any word more in
 the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
 would do first. Not tried in the game yet.
+
+For a place, Leonida opens the map, looks through the Index, compares the distances, sets the destination and closes the map.
+With many places this takes a minute or two. If more than one distance in ten cannot be read, it stops, because the nearest
+place would be a guess; if fewer, the log says so. It needs the game's text in English.
 
 ## Choosing the AI (AI tab)
 
