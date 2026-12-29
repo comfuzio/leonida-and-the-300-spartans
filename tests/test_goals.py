@@ -809,6 +809,7 @@ def test_start_works_without_a_key(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     import app
+    from missions import Target
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(app.MainWindow, "_start_preview", lambda self: None)
     monkeypatch.setattr(app, "QSettings", lambda *a: QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
@@ -842,7 +843,7 @@ def test_start_works_without_a_key(tmp_path, monkeypatch):
         assert isinstance(brain, NoAI) and goal == Goal("marker") and dry
         with pytest.raises(RuntimeError):
             brain.decide()
-        w.queue = app.MissionQueue([app.Target("x", "Letter Scrap #1")])
+        w.queue = app.MissionQueue([Target("x", "Letter Scrap #1")])
         w._refresh_queue()
         assert w.no_ai.isHidden()  # a queue is for the AI
     finally:
