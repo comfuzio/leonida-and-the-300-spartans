@@ -45,6 +45,7 @@ MODEL_S = 0.012  # the car recognition needs this long
 TURN_ERROR = 0.002  # radians; how exactly looming.Turning measures a turn of the camera ...
 TURN_MOST = 0.35  # ... and up to how many radians per second
 NEAR_MISS = 0.6  # metres
+PATIENCE = 60.0  # s; behind a parked car Leonida waits for 35 s, as it may be a red light, before it backs up
 
 
 class PretendPad:
@@ -123,7 +124,7 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         late: deque = deque([(clock.now, 0.0, 0.0, 0.0)])
         off, stick, close, crashes, misses, reading, compass = [], [], {}, [], 0, None, None
         braked = 0
-        limit = clock.now + route.goal / 4  # on average 14 km/h, else it has given up
+        limit = clock.now + route.goal / 4 + PATIENCE  # on average 14 km/h, and one long wait; else it has given up
         while near < route.goal and clock.now < limit:
             if step % small == 0 or (a._looking is not None and a._looking.done()):
                 if step % small == 0:

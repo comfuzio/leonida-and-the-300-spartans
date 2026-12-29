@@ -2,6 +2,7 @@
 with real pictures from public guides (they are not in this repository); the order of the steps comes from one real ride."""
 
 import math
+from functools import cached_property
 from types import SimpleNamespace as NS
 
 import cv2
@@ -402,6 +403,22 @@ def test_a_ride(g):
     assert c.ok, (c.why, g.pressed)
     assert g.booking == 1 and g.out is not None and not g.phone and not g.wrong
     assert g.pressed.count("Y") == 1 and "X" not in g.pressed
+
+
+def test_a_cab_beside_the_camera_is_looked_at():
+    """It stopped right beside it, where the camera does not see it."""
+    g = Street("no prompt", at=(3.0, 0.3))
+    assert play(g).ok and g.booking == 1 and not g.wrong
+
+
+def test_bad_pictures_in_between_do_not_end_the_booking(monkeypatch):
+    """The button was readable now and then, but never in two pictures one after the other."""
+    real, n = View.button.func, iter(range(10 ** 6))
+    flicker = cached_property(lambda v: real(v) if next(n) % 2 else "")
+    flicker.__set_name__(View, "button")
+    monkeypatch.setattr(View, "button", flicker)
+    g = Street()
+    assert play(g).ok and g.booking == 1 and not g.wrong
 
 
 @pytest.mark.parametrize("spoil, why", (
