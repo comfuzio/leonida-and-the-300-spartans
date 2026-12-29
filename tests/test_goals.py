@@ -17,6 +17,7 @@ import goals  # noqa: E402
 import places  # noqa: E402
 import test_cab  # noqa: E402
 import test_mapindex  # noqa: E402
+import test_meditate  # noqa: E402
 import test_scan  # noqa: E402
 import test_workout  # noqa: E402
 from capture import resize_max_width  # noqa: E402
@@ -25,7 +26,9 @@ from long_run import Sim  # noqa: E402
 from mapindex import Find  # noqa: E402
 from picture import OWN, Picture  # noqa: E402
 from profiles import GAME_PROFILES  # noqa: E402
+from test_agent_targets import make_agent  # noqa: E402
 from test_autodrive import picture as cinema  # noqa: E402
+from test_couple import DryPad  # noqa: E402
 from traffic import Box  # noqa: E402
 from vision_gps import CompassReading  # noqa: E402
 from world import OwnCar, Route, bend  # noqa: E402
@@ -42,6 +45,7 @@ PERSON = Box("person", 0.8, 0.46, 0.45, 0.54, 0.80)
     ("go to the nearest gym by cab", Goal("place", find=Find("gym"), cab=True)),
     ("Work out", Goal("workout")), ("workout", Goal("workout")), ("Do a bench press", Goal("workout", "bench_press")),
     ("kettlebell", Goal("workout", "kettlebell")), ("lift weights here", Goal("workout")),
+    ("Meditate", Goal("meditate")), ("start a meditation here", Goal("meditate")),
     ("Scan this place", Goal("scan")), ("scan the nearest WAiNK place", Goal("scan")), ("Do a scan", Goal("scan")),
     ("Go to the nearest gym", Goal("place", find=Find("gym"))), ("drive to the closest gas station.", Goal("place", find=Find("gas"))),
     ("Go to a food place", Goal("place", find=Find("food"))), ("take me to Muscle Sands", Goal("place", find=Find("gym", "Muscle Sands"))),
@@ -57,7 +61,7 @@ def test_what_needs_no_ai(text, goal):
     "go to Pizza", "Go to my marker and rob the store", "go to my marker, then work out", "work out until level 5",
     "scan all places", "scan the place near the pier", "find Letter Scrap #12", "go to my house", "don't work out", "marker",
     "go to the gym and work out", "steal a car and go to my marker", "steal a cab", "take a cab and rob the driver",
-    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out"))
+    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out", "meditate, then work out", "don't meditate", "go to a meditation spot"))
 def test_everything_else_is_for_the_ai(text):
     assert understand(text, GTA) is None
 
@@ -65,7 +69,7 @@ def test_everything_else_is_for_the_ai(text):
 def test_other_games_leave_it_to_the_ai():
     for key, game in GAME_PROFILES.items():
         if key != "gta_vi":
-            assert not any(understand(t, game) for t in ("go to my marker", "work out", "scan this place", "go to the nearest gym", "take a cab to my marker",
+            assert not any(understand(t, game) for t in ("go to my marker", "work out", "meditate", "scan this place", "go to the nearest gym", "take a cab to my marker",
                                                            "go to Muscle Sands")), key
 
 
@@ -243,13 +247,13 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
     rng = np.random.default_rng(1)
     wants = set()
     for n in range(1000):
-        r = Rules(Goal(kind := ("marker", "workout", "scan", "place")[n % 4], find=Find("gym") if kind == "place" else None), 0.0, cab_alone=n % 3 > 0)
-        t, own = 0.0, ("foot", "vehicle")[n // 4 % 2]
+        r = Rules(Goal(kind := ("marker", "workout", "scan", "place", "meditate")[n % 5], find=Find("gym") if kind == "place" else None), 0.0, cab_alone=n % 3 > 0)
+        t, own = 0.0, ("foot", "vehicle")[n // 5 % 2]
         yes = lambda p: bool(rng.random() < p)  # noqa: E731
         while not r.done:
             t += rng.uniform(0.02, 0.2) if yes(0.98) else rng.uniform(0, 60)
             s = Seen(looked=(own, "vehicle", "", None)[rng.choice(4, p=(0.93, 0.01, 0.03, 0.03))], minimap=yes(0.9), route=yes(0.8),
-                     pin=yes(0.8), on_map=n % 5 > 0 and yes(0.5), near=n % 5 > 0 and yes(0.1), beside=yes(0.002), arrived=yes(0.002), lost_way=yes(0.002),
+                     pin=yes(0.8), on_map=n % 4 > 0 and yes(0.5), near=n % 4 > 0 and yes(0.1), beside=yes(0.002), arrived=yes(0.002), lost_way=yes(0.002),
                      busy=yes(0.1), braking=yes(0.5), stuck=yes(0.005), held=yes(0.002), passenger=yes(0.05), phone=yes(0.05), police=yes(0.002), again=yes(0.01),
                      ended=(yes(0.5), "x") if yes(0.05) else None)
             want = r.update(s, t)
@@ -259,7 +263,7 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
             assert want != "cab" or r.may_ride or s.passenger or s.phone
             assert t < goals.TOTAL_S + 200
         assert r.why
-    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"}
+    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "calm", "scan", "wait", "brake"}
 
 
 # ------------------------------------------------------------------ from start to finish, through the real loop
@@ -576,6 +580,63 @@ def test_danger_ends_a_workout(tmp_path, monkeypatch, danger, why):
                 a.danger.held = False
     r = by_the_rules(a, g.picture, move, lambda: g.now)
     assert not r.ok and why in r.why and g.count == 3 and g.pad.state.lt == g.pad.state.rt == 0
+
+
+def meditating(tmp_path, monkeypatch, mat, danger=None):
+    """The agent's own step for a task, with a pretended pad, picture and clock."""
+    a, logs, *_ = make_agent(tmp_path)
+    a.pad = DryPad()
+    a.pad.dry_run = False  # else it does not even start; there is still no real pad to send to
+    monkeypatch.setattr(test_workout.agent_mod.time, "monotonic", lambda: 100.0 + mat.t)
+    a.goal = understand("meditate", GTA)
+    if danger is not None:
+        a.danger, a.cfg.struggle_button = danger(a, mat), "X"
+    nothing, shown, sent = NS(found=False, error=0.0), [None], []
+
+    def move():
+        shown[0] = mat.picture()
+        if a.task is not None:
+            n = len(a.pad.sent)
+            a._task_on(shown[0], True, nothing, nothing)
+            a.pad.tick()
+            sent.extend(b for s in a.pad.sent[n:] for b in s.buttons)
+        elif a.danger.held:
+            a._watch_danger(shown[0])
+        s, sits = a.pad.state, "Y" in sent and mat.began is None
+        mat.send(test_workout.workout.Pads(lt=s.lt, rt=s.rt, lx=s.lx, ly=s.ly, rx=s.rx, ry=s.ry, press="Y" if sits else "", hold=0.4))
+        mat.go(1 / 24)
+    move()
+    r = by_the_rules(a, lambda: shown[0], move, lambda: 100.0 + mat.t)
+    s = a.pad.state
+    assert s.lt == s.rt == s.lx == s.ly == s.rx == s.ry == 0.0 and set(sent) <= {"Y"} | ({"X"} if danger else set())
+    return r
+
+
+def test_a_meditation_from_the_prompt_to_the_end(tmp_path, monkeypatch):
+    g = test_meditate.Mat(1, length=66.0)
+    r = meditating(tmp_path, monkeypatch, g)
+    assert r.ok and "breaths" in r.why and g.breaths >= 5 and not g.wrong
+
+
+@pytest.mark.parametrize("wanted, why", ((True, "police"), (False, "grabbed")))
+def test_danger_ends_a_meditation(tmp_path, monkeypatch, wanted, why):
+    def danger(a, mat):
+        d = NS(wanted=False, held=False)
+        since = []
+
+        def update(*_a, **_k):
+            if since and mat.t > since[0] + 2:
+                d.held = False  # shaken off
+            if mat.breaths < 1 or since:
+                return None
+            since.append(mat.t)
+            d.wanted, d.held = wanted, not wanted
+            return "police" if wanted else "held"
+        d.update = update
+        return d
+    g = test_meditate.Mat(1)
+    r = meditating(tmp_path, monkeypatch, g, danger)
+    assert not r.ok and why in r.why and g.t < 40
 
 
 @pytest.mark.parametrize("visible", (True, False))
