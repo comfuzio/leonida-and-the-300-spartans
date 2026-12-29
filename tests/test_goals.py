@@ -243,7 +243,7 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
     rng = np.random.default_rng(1)
     wants = set()
     for n in range(1000):
-        r = Rules(Goal(kind := ("marker", "workout", "scan", "place")[n % 4], find=Find("gym") if kind == "place" else None), 0.0)
+        r = Rules(Goal(kind := ("marker", "workout", "scan", "place")[n % 4], find=Find("gym") if kind == "place" else None), 0.0, cab_alone=n % 3 > 0)
         t, own = 0.0, ("foot", "vehicle")[n // 4 % 2]
         yes = lambda p: bool(rng.random() < p)  # noqa: E731
         while not r.done:
@@ -256,6 +256,7 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
             wants.add(want)
             assert want != "drive" or r.vehicle and (s.route or s.pin) and not s.police and not s.held
             assert want != "walk" or not r.vehicle and (s.route or s.pin) and not s.police and not s.held
+            assert want != "cab" or r.may_ride or s.passenger or s.phone
             assert t < goals.TOTAL_S + 200
         assert r.why
     assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"}
