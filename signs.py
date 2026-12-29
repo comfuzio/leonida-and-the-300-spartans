@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import defence
+from capture import middle_16_9
 
 SIZE = (1536, 864)  # every picture is brought to this size first: in a smaller one L1 and L2 look the same
 U = SIZE[0] / 1024  # sizes below are for a picture 1024 wide, like everywhere in Leonida
@@ -160,6 +161,7 @@ _ROUND = (np.hypot(*np.mgrid[-(DISC // 2):DISC // 2 + 1, -(DISC // 2):DISC // 2 
 
 
 def fit(frame: np.ndarray) -> np.ndarray:
+    frame = middle_16_9(frame)  # ultrawide: squeezed, no sign would look like itself
     if (frame.shape[1], frame.shape[0]) == SIZE:
         return frame
     return cv2.resize(frame, SIZE, interpolation=cv2.INTER_AREA)

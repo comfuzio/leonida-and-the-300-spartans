@@ -62,8 +62,8 @@ class GameProfile:
     run_button: str = "A"  # tapped to run on foot; "L3" = one click of the left stick starts it, two full speed
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
     scan: bool = False  # scanning places with the phone was worked out for this game (scan.py)
-    couple: bool = False  # the partner menu of Jason and Lucia was tried in this game (couple.py)
-    workout: bool = False  # the exercises and their counter were tried in this game (workout.py)
+    couple: bool = False  # the partner menu of Jason and Lucia: buttons tried by hand, signs never read in the game (couple.py)
+    workout: bool = False  # the exercises: buttons and pace tried by hand, the counter never read in the game (workout.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)

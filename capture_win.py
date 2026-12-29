@@ -137,6 +137,7 @@ class WgcStream:
         self.closed = False
         self.crop = None  # applied at full resolution, before resizing
         self.auto_crop = False  # the video area was looked for, and has to be again when the window changes
+        self.resized = 0  # how often the window has got another size
         self._size: tuple[int, int] | None = None
         self._failed = False
         cap = _WGC(cursor_capture=False, draw_border=False, window_hwnd=hwnd,
@@ -152,6 +153,7 @@ class WgcStream:
                 picture = frame.frame_buffer
                 resized = self._size not in (None, picture.shape[:2])
                 self._size = picture.shape[:2]
+                self.resized += resized
                 again = resized and self.auto_crop
                 bgr = cv2.cvtColor(crop_frac(picture, None if again else self.crop), cv2.COLOR_BGRA2BGR)
                 self.newest.put(resize_max_width(bgr, max_width), arrived)

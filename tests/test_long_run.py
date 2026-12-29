@@ -457,6 +457,5 @@ def test_the_crash_log_has_a_limit(tmp_path, monkeypatch):
 def test_a_locked_database_does_not_end_the_run(tmp_path, monkeypatch):
     steps = LearnedSteps(tmp_path / "learned.db")
     steps.close()
-    with pytest.raises(sqlite3.Error):
-        steps.count()
+    assert steps.count() == 0
     assert steps.begin("g", "goal").known == []

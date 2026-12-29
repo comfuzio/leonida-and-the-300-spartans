@@ -277,12 +277,15 @@ class WindowCapture:
             if self.game:
                 self._fit_client()
                 self._wgc.crop = self.crop
+            sizes = self._wgc.resized
             frame = self._wgc.latest()
             self.frame_t = self._wgc.frame_t
             if frame is not None and self.auto_crop and self._wgc.crop is None:
                 if self.crop is not None:  # the window got another size: look for the video area again
                     self.crop, self._detect_failures = None, 0
                 self._apply_detected(frame)
+                if self._wgc.resized != sizes:  # it changed again while this one was measured
+                    self._wgc.crop = None
                 # Later frames arrive cropped at full resolution; this one is cropped post-resize.
                 frame = resize_max_width(np.ascontiguousarray(crop_frac(frame, self.crop)), self.max_width)
             return frame
@@ -396,13 +399,15 @@ class CardCapture:
             return False
         w, h, fps = self.size
         for _ in range(5):  # the previous user (preview) may still be releasing it
+            if self._stop.is_set():
+                return False
             params = [cv2.CAP_PROP_FRAME_WIDTH, w, cv2.CAP_PROP_FRAME_HEIGHT, h, cv2.CAP_PROP_FPS, fps]
             if _plat.CARD_BACKEND == cv2.CAP_V4L2:  # UVC cards need MJPG for 1080p60 over USB
                 params = [cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"), *params]
             cap = cv2.VideoCapture(dev.index, dev.backend, params)
             if cap.isOpened():
                 ok, _ = cap.read()
-                if ok:
+                if ok and not self._stop.is_set():  # else nobody would release it any more
                     self._cap = cap
                     self.error = None
                     return True
@@ -428,8 +433,11 @@ class CardCapture:
                     if self._cap is not None:
                         self._cap.release()
                         self._cap = None
-                    if self._open():
-                        log.info("The capture card '%s' is back.", self.device_name)
+                    try:
+                        if self._open():
+                            log.info("The capture card '%s' is back.", self.device_name)
+                    except Exception as exc:  # noqa: BLE001 - try again later: without this thread it never comes back
+                        self.error = f"Could not open '{self.device_name}': {exc}"
                     last = time.monotonic()
                 continue
             self.error = None

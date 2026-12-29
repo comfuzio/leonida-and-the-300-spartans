@@ -79,6 +79,7 @@ class Gym:
         self.agent, self.logs, *_ = make_agent(tmp_path)
         self.agent.cfg.workout = True
         self.pad = self.agent.pad = DryPad()
+        self.pad.dry_run = False  # else it does not even start; there is still no real pad to send to
         self.now = 100.0
         monkeypatch.setattr(agent_mod.time, "monotonic", lambda: self.now)
         self.goal, self.need, self.misses, self.show_counter = goal, need, misses, show_counter
