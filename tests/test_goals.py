@@ -600,9 +600,10 @@ def meditating(tmp_path, monkeypatch, mat, danger=None):
             a._task_on(shown[0], True, nothing, nothing)
             a.pad.tick()
             sent.extend(b for s in a.pad.sent[n:] for b in s.buttons)
-            s = a.pad.state
-            hold = 0.4 if "Y" in sent and mat.began is None else 0.0
-            mat.send(test_workout.workout.Pads(lt=s.lt, rt=s.rt, lx=s.lx, ly=s.ly, rx=s.rx, ry=s.ry, press="Y" if hold else "", hold=hold))
+        elif a.danger.held:
+            a._watch_danger(shown[0])
+        s, sits = a.pad.state, "Y" in sent and mat.began is None
+        mat.send(test_workout.workout.Pads(lt=s.lt, rt=s.rt, lx=s.lx, ly=s.ly, rx=s.rx, ry=s.ry, press="Y" if sits else "", hold=0.4))
         mat.go(1 / 24)
     move()
     r = by_the_rules(a, lambda: shown[0], move, lambda: 100.0 + mat.t)
@@ -621,10 +622,14 @@ def test_a_meditation_from_the_prompt_to_the_end(tmp_path, monkeypatch):
 def test_danger_ends_a_meditation(tmp_path, monkeypatch, wanted, why):
     def danger(a, mat):
         d = NS(wanted=False, held=False)
+        since = []
 
         def update(*_a, **_k):
-            if mat.breaths < 1 or d.wanted or d.held:
+            if since and mat.t > since[0] + 2:
+                d.held = False  # shaken off
+            if mat.breaths < 1 or since:
                 return None
+            since.append(mat.t)
             d.wanted, d.held = wanted, not wanted
             return "police" if wanted else "held"
         d.update = update
