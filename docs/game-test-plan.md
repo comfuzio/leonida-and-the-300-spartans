@@ -35,7 +35,7 @@ You don't have to do everything in one evening. **If you only have 20 minutes, d
 ## Before you start (once, 10 minutes)
 
 1. **Save the game** in the story mode, and make a second save. Never use this online.
-2. **Get the test build.** These changes are not in a release yet. Open the [builds](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml), sign in to GitHub, click the newest green line for `test/eight-hours`, and download **leonida-Windows** at the bottom. Unzip it into a new folder. If the changes have been released since, take the newest release instead.
+2. **Get the test build.** These changes are not in a release yet. Open the [builds](https://github.com/comfuzio/leonida-and-the-300-spartans/actions/workflows/build.yml), sign in to GitHub, click the newest green line for `main` (before the merge: `feat/all-together`), and download **leonida-Windows** at the bottom. Unzip it into a new folder. If the changes have been released since, take the newest release instead.
 3. **Start VIIPER** from the Start menu, then the Remote Play app with the game.
 4. **Open Leonida.** In the **Capture** tab, **Platform** must be *PlayStation* and **Game** *GTA VI*. You should see the game's picture.
 5. **Write down:** the Remote Play app, its resolution and pictures per second, whether HDR is on, and what you use as controller.
