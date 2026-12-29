@@ -40,6 +40,8 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `goals.py` | Simple goals without any AI: which sentences count, and the fixed rules from step to step |
 | `mapindex.py` | Sets a destination with the map's Index: goes through the lists with the D-pad, checks every press on the screen, compares the distances |
+| `cab.py` | Books a RydeMe cab on the phone, walks to it, gets in and waits until the ride is over; checks every step on the screen |
+| `minimap_icons.py` | Finds the waiting cab and the ring round the destination on the minimap, with drawn pictures of them |
 | `menutext.py` | Reads one line of menu text, and the distance on the map, by comparing it with drawn letters (no model, no download) |
 | `homing.py` | Walks closer to a place to scan by the controller's vibration |
 | `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |

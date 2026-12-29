@@ -26,7 +26,9 @@ from ign_scraper import Guide, combine_guides, relevant_excerpt
 from looming import EVERY_S, Looming, Turning
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
+from cab import Cab, View
 from mapindex import Finder, look as map_open
+from minimap_icons import HIGH, Spot, destination_ring
 from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
@@ -42,7 +44,7 @@ from defence import MASH_S, Danger
 from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
 from workout import ACTIONS as WORKOUT_ACTIONS, Workout
-from vision_gps import (CompassConfig, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
+from vision_gps import (CompassConfig, CompassReading, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, RouteAhead, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
 
 log = logging.getLogger(__name__)
@@ -173,8 +175,9 @@ class Agent:
         self._ended: tuple[bool, str] | None = None  # how the last workout or scan went
         self._stopping = False  # brake as soon as the normal camera is back
         self._where: Future | None = None  # on foot or in a vehicle?
-        self._where_t = self._place_t = float("-inf")
+        self._where_t = self._place_t = self._ring_t = float("-inf")
         self._on_map = self._near = False  # the destination on the minimap
+        self._ring: Spot | None = None  # ... when the map has an icon for it
         self.cfg, self.pad, self.brain, self.cb = cfg, controller, brain, cb
         self._capture = capture
         self.guide = guide
@@ -281,7 +284,7 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
-        self.task: Couple | Workout | Finder | None = None  # a small state machine that has the pad for a moment
+        self.task: Couple | Workout | Finder | Cab | None = None  # a small state machine that has the pad for a moment
         self._task_key = ""  # the button it keeps down
         self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
@@ -557,6 +560,7 @@ class Agent:
                     self._watch_danger(frame)
                     if self.goal is not None:
                         if blind is None:
+                            compass = self._bearing(frame, reading, compass)
                             self._follow_rules(frame, reading, compass, is_stuck)
                     elif not self.danger.held and blind is None:
                         self._maybe_plan(frame, reading, compass, is_stuck)
@@ -843,7 +847,7 @@ class Agent:
 
     # ------------------------------------------------------------- goals without AI (goals.py)
     def _too_late(self, now: float) -> bool:
-        """End a map, a workout or a scan that takes longer than the rules allow."""
+        """End a map, a cab ride, a workout or a scan that takes longer than the rules allow."""
         if self._rules is None or self.scan is None and self.task is None:
             return False
         self._goal_t = now
@@ -870,6 +874,7 @@ class Agent:
             self._brake_t, self._foot_brake, self._slowed = now, 0.0, False
             self._map_speed.reset()
         looked = self._look_where(frame, reading, now) if rules.looking else None
+        cab = View(frame) if rules.looking and not driven else None
         do = rules.update(Seen(looked=looked, blind="blind" in self._told, minimap=self.gps.shown,
                                on_the_map=(rules.looking and self.goal.find is not None and now - self._came_t < Finder.still_s
                                            and map_open(frame) is not None),
@@ -877,6 +882,7 @@ class Agent:
                                **self._destination(frame, reading, now),
                                beside="beside" in self._told, arrived="arrived" in self._told,
                                lost_way="lost way" in self._told, busy=driven,
+                               passenger=cab is not None and cab.driver, phone=cab is not None and cab.phone != "",
                                braking=self._stopping or self._brake_t is not None,
                                stuck=is_stuck and self.action in ("follow_gps", "walk") and now >= self._unstuck_until,
                                held=self.danger.held, police=self.danger.wanted, again=again, ended=self._ended), now)
@@ -892,7 +898,7 @@ class Agent:
                 self._warm_up_stuck()
             elif is_stuck and do == "drive" and now >= self._unstuck_until:
                 self._reverse(now)
-        elif do in ("work", "scan", "map"):
+        elif do in ("work", "scan", "map", "cab"):
             self.pad.release_all()
             self._ended, self.action = None, do
             if do == "scan":
@@ -900,6 +906,9 @@ class Agent:
             elif do == "map":
                 self._task_key = ""
                 self.task = Finder(self.goal.find, now, self.cfg.open_map_button, others(self.goal.find))
+            elif do == "cab":
+                self._task_key = ""
+                self.task = Cab(now)
             else:
                 self._task_key = ""
                 self.task = Workout(self.goal.exercise, now)
@@ -913,6 +922,11 @@ class Agent:
 
     def _look_where(self, frame: np.ndarray, reading, now: float) -> str | None:
         """Ask the car recognition whether the character is on foot or in a vehicle; a new answer, or None."""
+        boxes = self._look_around(frame, reading, now)
+        return None if boxes is None else posture(boxes)
+
+    def _look_around(self, frame: np.ndarray, reading, now: float) -> list | None:
+        """The people and vehicles in the picture, from the car recognition; None: no new answer."""
         done = None
         if self._where is not None and self._where.done():
             done, self._where = self._where, None
@@ -922,7 +936,7 @@ class Agent:
         if done is None:
             return None
         try:
-            return posture(done.result())
+            return done.result()
         except Exception as exc:  # noqa: BLE001 - then it is not clear, and the rules stop
             log.warning("The car recognition failed: %r", exc)
             self._told.add("blind")
@@ -939,7 +953,23 @@ class Agent:
         elif now - self._place_t >= 0.2:
             self._place_t = now
             self._on_map, self._near = destination_on_minimap(frame, reading), destination_close(frame, reading)
-        return {"on_map": self._on_map, "near": self._near}
+        ring = self._ring
+        return {"on_map": self._on_map or ring is not None and ring.inside,
+                "near": self._near or ring is not None and ring.inside and math.hypot(ring.dx, ring.dy) < 0.065 * HIGH}
+
+    def _bearing(self, frame: np.ndarray, reading, compass) -> CompassReading:
+        """A place with an icon of its own has a ring instead of the drop. On foot no route leads there, so when the
+        compass does not have it, the ring on the minimap says where it is."""
+        now = time.monotonic()
+        drives = self._rules is not None and self._rules.vehicle and not self._rules.looking
+        if not self.gps.shown or drives or self.goal.kind not in ("marker", "place"):
+            self._ring = None
+        elif now - self._ring_t >= 0.2:
+            self._ring_t, self._ring = now, destination_ring(frame, reading)
+        if self._ring is None or compass.found:
+            return compass
+        error = max(-1.0, min(1.0, math.degrees(self._ring.side) / 83))  # as on the bar
+        return CompassReading(True, error, None, compass.roi_px, compass.center_x_px, "teal")
 
     def _goal_over(self, ok: bool, why: str) -> None:
         self.cb.log(f"{'DONE' if ok else 'STOPPED'}: {self.goal.text}: {why}. No AI was asked."
@@ -1875,7 +1905,13 @@ class Agent:
         if task is None:  # stopped just now
             return
         now = time.monotonic()
-        p = task.update(frame, now, fresh)
+        if isinstance(task, Cab):
+            boxes = self._look_around(frame, reading, now) if task.looks else None
+            if boxes is not None:
+                task.see(boxes, posture(boxes))
+            p = task.update(frame, now, fresh, reading if self.gps.shown else None)
+        else:
+            p = task.update(frame, now, fresh)
         if getattr(task, "offer", False):
             self._offer_t = now + OFFER_S
         self._watch_danger(frame)  # somebody grabbing the character ends it
@@ -1884,7 +1920,7 @@ class Agent:
         if self.task is not task:
             self.pad.release_all()
             return
-        rx = 0.4 * self.look.update(steering_source(reading, compass, prefer_compass=True), 0.5).steer if p.follow else 0.0
+        rx = 0.4 * self.look.update(steering_source(reading, compass, prefer_compass=True), 0.5).steer if p.follow else p.rx
         self.pad.set_axes(lx=p.lx, ly=p.ly, rx=rx, ry=0.0, lt=p.lt, rt=p.rt)
         if p.keep != self._task_key:
             if self._task_key:

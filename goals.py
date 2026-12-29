@@ -1,6 +1,7 @@
-"""Simple goals without any AI: "go to my marker", "go to the nearest gym", "work out", "scan this place" (GTA VI).
+"""Simple goals without any AI: "go to my marker", "go to the nearest gym", "take a cab to my marker", "work out",
+"scan this place" (GTA VI).
 
-Fixed rules join what Leonida can do anyway: set a destination, follow the route, workouts, scans. ``understand``
+Fixed rules join what Leonida can do anyway: set a destination, follow the route, take a cab, workouts, scans. ``understand``
 says whether a goal is one of them; ``Rules`` decides from round to round what comes next. It only sees the answers of
 the parts that read the picture (``Seen``) and names what to do; agent.py does it. When something is unclear or takes
 too long it stops, lets go of everything and says why. It never guesses, never fights and never asks the AI.
@@ -10,9 +11,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
+import cab
 import mapindex
 import places
 from claude_brain import Usage
@@ -21,13 +23,14 @@ from traffic import RIDER, Box, _area, _overlap
 
 EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Go to the nearest gym", "gas '
             'station" or "food place", "Work out" (stand at the equipment) and "Scan this place" (stand near it), all in '
-            'GTA VI.')
+            'GTA VI. On foot and too far to walk, it takes a RydeMe cab, which costs money of the game.')
 
 # ---- limits, in seconds ----
 LOOK_S = 10.0  # to see where the character is
 FOOT_S, ROAD_S = 5 * 60.0, 30 * 60.0  # to walk, to drive. How far it is cannot be read from the picture
 WORK_S, SCAN_S = 4 * 60.0, 3 * 60.0
 MAP_S = mapindex.MAX_S + 30.0  # it has a limit of its own, and then closes the map
+CAB_S = cab.MAX_S + 30.0  # the same
 TOTAL_S = 40 * 60.0
 UNCLEAR_S = 5.0  # neither a route nor a marker
 LOST_S = 1.5  # they are gone for so long: probably arrived
@@ -46,9 +49,12 @@ class Goal:
     kind: str  # marker | place | workout | scan
     exercise: str = "workout"  # bench_press | kettlebell | workout (whichever it stands at)
     find: Find | None = None  # for "place"
+    cab: bool = False  # it was asked for; without that a cab is only taken when it is too far to walk
 
     @property
     def text(self) -> str:
+        if self.cab:
+            return replace(self, cab=False).text.replace("go to", "take a cab to", 1)
         if self.find is not None:
             return f"go to {self.find.name or 'the nearest ' + _CALLED[self.find.kind]}"
         return {"marker": "go to the marker on the map", "scan": "scan the place near by"}.get(
@@ -64,6 +70,9 @@ _WORKOUT = re.compile(r"(?:(?:do|start) (?:a|the|my) )?(?:work ?out|exercise|ben
 _SCAN = re.compile(r"scan (?:(?:the|this|a|the nearest|the closest) )?(?:wai?nk )?"
                    r"(?:place|landmark|curiosity|sculpture)(?: here| near ?by)?|(?:do|start) a (?:wai?nk )?scan(?: here)?")
 
+
+_TAKE_CAB = re.compile(r"(?:take|get|call|book|order) (?:me )?(?:a |the )?(?:cab|taxi|rydeme(?: cab)?)(?: (to .+))?"
+                       r"|(.+) (?:by|in a|with a) (?:cab|taxi)")
 
 _GO = r"(?:go|drive|walk|travel|head|get|take me|bring me|navigate) to "
 _NEAREST = re.compile(_GO + r"(?:(?:the |my )?(?:nearest|closest) |an? )(.+)")
@@ -113,6 +122,9 @@ def understand(text: str, game) -> Goal | None:
     """The goal in ``text`` when it needs no AI in this game (a ``GameProfile``), else None."""
     said = " ".join(text.lower().split()).rstrip(".!")
     said = re.sub(r"^please ", "", said)
+    if ride := _TAKE_CAB.fullmatch(said):
+        goal = understand(ride[2] or f"go {ride[1] or 'to my marker'}", game)
+        return replace(goal, cab=True) if goal is not None and goal.kind in ("marker", "place") else None
     if _MARKER.fullmatch(said):  # how an arrival looks is only known there
         return Goal("marker") if game.search_name == "GTA VI" else None
     if game.search_name == "GTA VI" and (find := _find(said)):  # the only map whose Index is known
@@ -173,6 +185,8 @@ class Seen:
     lost_way: bool = False  # it could not turn round
     busy: bool = False  # the game drives, or a button sequence is running
     braking: bool = False
+    passenger: bool = False  # it sits in a cab
+    phone: bool = False  # the phone is out
     stuck: bool = False  # just now
     held: bool = False  # somebody holds the character
     police: bool = False
@@ -181,7 +195,7 @@ class Seen:
 
 
 class Rules:
-    """``update`` names what to do: "" (go on), "look", "map", "drive", "walk", "work", "scan", "wait", "brake"."""
+    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"."""
 
     def __init__(self, goal: Goal, now: float, dry_run: bool = False) -> None:
         self.goal, self.dry_run = goal, dry_run
@@ -190,6 +204,7 @@ class Rules:
         self.vehicle = self._drove = False
         self._began, self._restarts, self._held = now, 0, False
         self._set = goal.kind == "marker"  # there should be a destination
+        self._called = self._rode = False  # a cab was begun with; it has brought the character
         self._first(now)
 
     # -- helpers
@@ -202,7 +217,7 @@ class Rules:
         self._way = self._on_map = False
         self._lost_t: float | None = None
         self._near_t, self._near_since = float("-inf"), None
-        self._stuck = 0
+        self._stuck = self._sits = 0
         self._sent = False
 
     def _end(self, ok: bool, why: str, now: float) -> str:
@@ -214,14 +229,14 @@ class Rules:
     @property
     def limit(self) -> float:
         """How long the step that is running may take."""
-        return {self._work: WORK_S if self.goal.kind == "workout" else SCAN_S, self._map: MAP_S}.get(self._step, TOTAL_S)
+        return {self._work: WORK_S if self.goal.kind == "workout" else SCAN_S, self._map: MAP_S, self._cab: CAB_S}.get(self._step, TOTAL_S)
 
     @property
     def looking(self) -> bool:
         return self._step == self._look
 
     def late(self, now: float) -> str:
-        """Why the map, the workout or the scan has to end now, or ""."""
+        """Why the map, the cab, the workout or the scan has to end now, or ""."""
         return "" if now - self._t <= self.limit else f"it was not finished after {self.limit / 60:.0f} minutes"
 
     # -- every round
@@ -269,6 +284,13 @@ class Rules:
             self.vehicle, self._set = False, False
             self._go(self._map, now)
             return ""
+        self._sits = self._sits + 1 if s.passenger or s.phone and self._called and not self._rode else 0
+        if self._sits >= 3 and not self.dry_run:  # after an interruption, or the player has taken one
+            if not self._set:
+                return self._end(False, "the character sits in a cab: wait until it is over", now)
+            self.vehicle = False
+            self._go(self._cab, now)
+            return ""
         if s.busy:  # the game's autodrive camera hides the minimap; it is being left
             self._t = now
         if s.looked is not None and s.minimap:
@@ -292,19 +314,26 @@ class Rules:
         if self.goal.kind == "scan" and self.vehicle:
             return self._end(False, "the character sits in a vehicle: get out near the place first", now)
         if self._set:
+            if self._rode and self.vehicle:
+                return self._end(False, "the ride is over, but the character seems to sit in a vehicle", now)
+            if self._rode and not self._way:  # the game takes a marker away that was reached
+                return self._end(True, "the cab has arrived, and the marker is gone", now)
             if not self._way:
                 return self._end(False, "the destination was set, but there is no route and no marker" if self.goal.find else
                                  "there is no route and no marker: set your destination on the map first", now)
-            if not self.vehicle and not self._on_map:
-                return self._end(False, "the marker is too far away to walk: get into your vehicle first", now)
-            what = f"{'drive' if self.vehicle else 'walk'} to the marker"
+            if self._rode and not self._on_map:
+                return self._end(False, "the ride is over, but the marker is still too far away to walk", now)
+            if self.goal.cab and self.vehicle:
+                return self._end(False, "the character sits in a vehicle: get out first, then a cab can come", now)
+            ride = not self.vehicle and not self._on_map
+            what = "take a cab" if ride else f"{'drive' if self.vehicle else 'walk'} to the marker"
         else:
             what = {"place": "look for it in the map's Index", "scan": "scan the place",
                     "workout": "start the exercise"}[self.goal.kind]
         if self.dry_run:
             return self._end(False, f"this is a dry run, else Leonida would now {what}", now)
-        self.log.append(f"Now: {what}.")
-        self._go(self._travel if self._set else self._map if self.goal.find else self._work, now)
+        self.log.append(f"Now: {what}." + (" It is near enough." if self.goal.cab and self._set and not ride and not self._rode else ""))
+        self._go((self._cab if ride else self._travel) if self._set else self._map if self.goal.find else self._work, now)
         return ""
 
     # -- the destination, see mapindex.py
@@ -319,6 +348,19 @@ class Rules:
             self._sent = True
             return "map"
         return self._restart(now)
+
+    # -- too far to walk, see cab.py
+    def _cab(self, s: Seen, now: float) -> str:
+        if s.ended is not None and self._sent:
+            if not s.ended[0]:
+                return self._end(False, f"it is too far to walk, and with the cab {s.ended[1]}", now)
+            self._rode = True
+            self._first(now)
+            return "look"
+        if not self._sent:
+            self._sent = self._called = True
+            return "cab"
+        return self._restart(now)  # the cab waits, or it sits in it: cab.py finds out
 
     # -- 2. on the way
     def _travel(self, s: Seen, now: float) -> str:

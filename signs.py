@@ -53,6 +53,7 @@ class Pads:
     press: str = ""  # tap this button now ...
     hold: float = 0.1  # ... for so long
     follow: bool = False  # turn the camera towards the destination
+    rx: float = 0.0  # or like this
 
 
 @dataclass
