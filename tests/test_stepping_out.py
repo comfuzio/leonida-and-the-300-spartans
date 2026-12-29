@@ -62,6 +62,39 @@ def test_the_whole_loop_stops_for_people(monkeypatch, seed):
     assert not sim.drive(seed, only=["person"])["crashes"]
 
 
+@pytest.mark.parametrize("seed", (6, 21))  # hit somebody before: in a turn, and with a car between them
+def test_it_stops_for_people_in_a_turn(seed):
+    r = sim.drive(seed)
+    assert "person" not in r["crashes"] and r["goal"]
+
+
+@pytest.mark.parametrize("seed", (201,))  # stood beside them for ever while this was built
+def test_people_who_only_stand_there_do_not_hold_it_up(seed):
+    r = sim.drive(seed, only=["waits", "pavement"])
+    assert r["goal"] and r["time"] < 80
+
+
+def test_in_a_turn_it_goes_slowly_past_somebody_who_stands_there():
+    def seen_in_turn(steer, side):
+        t = Traffic()
+        t._speed = 10.0
+        for i in range(8):
+            t.see([OWN, seen(10 - 0.5 * i, side, "person")], steer, 100 + 0.05 * i)
+        return t.limit(0.7, 0.0, 100.4)
+    gas, brake = seen_in_turn(0.6, 3.0)
+    assert gas == 0.0 and brake > 0.3
+    assert seen_in_turn(0.0, 3.0) == (0.7, 0.0)  # straight on past the kerb
+    assert seen_in_turn(-0.6, 5.0) == (0.7, 0.0)  # it turns away from them
+
+
+def test_a_car_between_them_does_not_make_it_forget_the_person():
+    t, now = Traffic(), 100.0
+    for i in range(20):
+        now = 100 + 0.05 * i
+        t.see([OWN, seen(20 - 10 * 0.05 * i, 3.6 - 1.4 * 0.05 * i, "person"), *([seen(9)] if i % 6 < 4 else [])], 0.0, now, 0.0)
+    assert t.limit(0.7, 0.0, now)[1] > 0.5
+
+
 def pictures(turns, contrast=1.0):
     far = cv2.GaussianBlur(np.random.default_rng(3).normal(0, 60, (300, 4000)).astype(np.float32), (0, 0), 6) * 6
     for a in turns:
