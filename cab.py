@@ -281,16 +281,32 @@ class Cab:
         return do if isinstance(do, Pads) else Pads(press=do, hold=TAP_S)
 
     # -- helpers for the steps
-    def _wait(self, seconds: float, until, times: int = 2) -> Steps:
-        """Until ``until()`` is true in two new pictures in a row; False when the time is over."""
-        end, n = self.now + seconds, 0
+    def _wait(self, seconds: float, until, times: int = 2, apart: float = 0.0) -> Steps:
+        """Until ``until()`` is true in two new pictures in a row; False when the time is over. ``apart``: bad pictures
+        may be in between, for so many seconds."""
+        end, n, last = self.now + seconds, 0, -math.inf
         while self.now < end:
             yield ""
             if self._fresh:
-                n = n + 1 if until() else 0
+                if until():
+                    n, last = n + 1, self.now
+                elif self.now - last >= apart:
+                    n = 0
                 if n >= times:
                     return True
         return False
+
+    def _button(self, seconds: float) -> Generator[str | Pads, None, str]:
+        """RydeMe's chosen button: the same in two pictures, and it is there in the newest one. In a bad picture it cannot
+        be read; such pictures may be in between, but none that shows another button."""
+        end, last, seen = self.now + seconds, "", self.now
+        while self.now < end:
+            yield ""
+            if self._fresh and self.view.phone == "app" and self.view.button:
+                if self.view.button == last and self.now - seen < 1.5:
+                    return last
+                last, seen = self.view.button, self.now
+        return ""
 
     def _no(self, why: str) -> bool:
         self.why = why
@@ -317,19 +333,17 @@ class Cab:
         if not (yield from self._open()) or not (yield from self._to_rydeme()):
             return False
         yield "A"
-        if not (yield from self._wait(SCREEN_S, lambda: self.view.phone == "app" and self.view.button != "")):
+        button = yield from self._button(SCREEN_S)
+        if not button:
             return self._no("no button was recognised in RydeMe: it takes no booking when the police are after you, in some "
                             "missions and away from a road" if self.view.phone == "app" else "RydeMe did not open")
         while self.now < end:
-            button = self.view.button
             if button == "Book Ryde":
-                if not (yield from self._cheap()):
+                if not (yield from self._cheap()):  # when it ends, the newest picture shows the button and its price
                     return False
-                if self.view.button != "Book Ryde":
-                    continue
                 yield "A"
                 booked = lambda: self.view.notice == "coming" or self.view.button == "Cancel Ryde"  # noqa: E731
-                if (yield from self._wait(SCREEN_S, lambda: booked() or self.view.notice == "none")) and booked():
+                if (yield from self._wait(SCREEN_S, lambda: booked() or self.view.notice == "none", apart=1.5)) and booked():
                     self.log.append("Cab: booked. The fare is paid with the game's money, from BuckMe.")
                     return True
                 return self._no("no driver is near by" if self.view.notice == "none" else "RydeMe did not take the booking")
@@ -338,7 +352,11 @@ class Cab:
                 return True
             if button == "Choose Ryde":  # the one below
                 yield "DPAD_UP"
-                if (yield from self._wait(1.5, lambda: self.view.button == "Book Ryde")):
+                if (yield from self._wait(2.5, lambda: self.view.button == "Book Ryde", apart=1.5)):
+                    button = "Book Ryde"
+                    continue
+                button = yield from self._button(1.5)
+                if button in ("Book Ryde", "Choose Ryde"):  # the second: the press got lost
                     continue
             if button == "Change Destination":
                 return self._no("RydeMe offers no ride to there from here: it is too close, or no road is near")
@@ -350,11 +368,15 @@ class Cab:
     def _cheap(self) -> Steps:
         """Read the price in several pictures. Only when all that it may be is within the limit, the cab is booked."""
         end, n, total, last = self.now + PRICE_S, 0, {}, -math.inf
-        while n < PRICES and self.now < end:
+        while self.now < end:
+            if self._fresh and self.view.button not in ("Book Ryde", ""):
+                return self._no("the chosen button changed while the price was read, so nothing was booked")
             if self._fresh and self.now - last >= LOOK_S / 2 and self.view.price:
                 n, last = n + 1, self.now
                 for v, like in self.view.price.items():
                     total[v] = total.get(v, 0.0) + like
+                if n == PRICES:
+                    break
             yield ""
         best = max(total, key=total.__getitem__, default=0)
         if n < PRICES:
@@ -434,9 +456,10 @@ class Cab:
         """Walk towards its icon on the minimap, until the game offers the ride or it is right beside."""
         end, self.looks = self.now + REACH_S, True
         seen, best, best_t, clear, prompt = self.now, math.inf, self.now, 0, 0
-        spot, beside, last = None, None, self.now
+        spot, beside, last, turn = None, None, self.now, 0.0
         while self.now < end:
-            yield self._towards(spot)
+            yield self._towards(spot) if spot is not None else Pads(rx=turn)
+            turn = turn if self.now - last < 0.5 else 0.0
             if not self._fresh or self.now - last < LOOK_S / 2:
                 continue
             last = self.now
@@ -461,6 +484,8 @@ class Cab:
                     return self._no("something is in the way to the cab")
                 continue
             spot, best_t = None, self.now  # stand still, and see whether it is clear which car it is
+            # A car beside or behind the camera is not in the picture: turn the camera to it.
+            turn = 0.0 if abs(now_at.side) < 0.4 else math.copysign(0.3 + 0.2 * min(1.0, abs(now_at.side)), now_at.side)
             beside = self.now if beside is None else beside
             if self._boxes is not None and self._boxes[0] > max(beside, self.now - 1.0):
                 clear = clear + 1 if only_car(self._boxes[1], now_at.side) else 0
