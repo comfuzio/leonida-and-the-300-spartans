@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 from claude_brain import BrainResult
 from learned import MAX_IN_ROW, LearnedSteps, fingerprint, same_screen
 from test_agent_targets import decision, make_agent
@@ -25,7 +25,7 @@ class Game:
 
     def __init__(self, monkeypatch, tmp_path, answer, learned=None, **cfg):
         self.now, self.calls = 1000.0, []
-        monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: self.now, time=lambda: self.now))
+        agent_parts.replace(monkeypatch, "time", NS(monotonic=lambda: self.now, time=lambda: self.now))
         self.a, self.logs, *_ = make_agent(tmp_path)
         self.a.learned = learned
         for k, v in cfg.items():

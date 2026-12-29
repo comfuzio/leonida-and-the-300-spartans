@@ -275,7 +275,7 @@ class Rules:
         if self._step != self._halt:
             if s.police:
                 return self._end(False, "the police are after the character", now)
-            if s.held:  # the reflexes shake them off, see agent.py
+            if s.held:  # the reflexes shake them off, see agent_tasks.py
                 self._held = True
                 return ""
             if self._held:

@@ -36,7 +36,6 @@ sys.path[:0] = [str(HERE / "sim"), str(HERE.parent)]
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-import agent as agent_mod  # noqa: E402
 import controller as controller_mod  # noqa: E402
 import foot  # noqa: E402
 import reflex_timing  # noqa: E402
@@ -263,7 +262,8 @@ class Sim:
         self.logs: list[str] = []
         self.keep_logs = not coarse
         self.log = SessionLog(folder / "session.log")
-        self._patched = [(m, m.time) for m in (agent_mod, controller_mod, foot, reflex_timing, vision_gps)]
+        parts = [sys.modules[c.__module__] for c in Agent.__mro__ if c is not object]  # the agent's methods are in several files
+        self._patched = [(m, m.time) for m in (*parts, controller_mod, foot, reflex_timing, vision_gps)]
         self._vg, self._retry = controller_mod.vg, (controller_mod.RETRY_S, controller_mod.RETRY_MAX_S)
         for m, _ in self._patched:
             m.time = self.clock

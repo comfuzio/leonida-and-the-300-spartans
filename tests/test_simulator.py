@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "sim"))
 
-import agent  # noqa: E402
+import agent_parts  # noqa: E402
 import drive as sim  # noqa: E402
 import vision_gps as v  # noqa: E402
 from picture import GAME, Picture, boxes  # noqa: E402
@@ -25,9 +25,10 @@ def test_it_stays_on_the_road_and_arrives(seed):
 
 
 def test_the_same_number_is_the_same_drive_and_the_clock_comes_back():
-    before = agent.time, v.time
+    clocks = lambda: [m.time for m in (*agent_parts.MODULES, v)]  # noqa: E731
+    before = clocks()
     a, b = (sim.drive(3, length=60) for _ in range(2))
-    assert a == b and (agent.time, v.time) == before
+    assert a == b and clocks() == before
 
 
 def test_a_late_and_rare_picture_still_works():

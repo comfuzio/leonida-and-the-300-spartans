@@ -13,7 +13,7 @@ import pytest
 import agent as agent_mod
 import couple
 import signs
-from agent import COUPLE_ACTIONS, OFFER_S
+from agent_base import COUPLE_ACTIONS, OFFER_S
 from claude_brain import Action, system_rules
 from controller import Controller
 from defence import PROMPT, _icon, struggle_prompt

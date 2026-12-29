@@ -28,7 +28,7 @@ The tests need no console, controller, driver or API key, and cost nothing.
 
 | Area | Files |
 |---|---|
-| Main loop: decisions and actions | `agent.py` |
+| Main loop: decisions and actions | `agent.py`, `agent_*.py` |
 | Minimap route, compass, steering | `vision_gps.py` |
 | Walking to something on screen | `foot.py` |
 | Rules for the AI, answers from the AI | `claude_brain.py`, `ai_providers.py`, `local_ai.py` |

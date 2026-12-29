@@ -72,7 +72,10 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `reports.py` | Session report (HTML + Markdown + screenshots of each find) and the all-time progress report |
 | `footage.py` | Records every planner call (frame, prompt context, decision) and stores your labels |
 | `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
-| `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
+| `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad. Its other methods are in the parts below, which `Agent` inherits |
+| `agent_base.py` | The agent's settings and limits, and what several parts use |
+| `agent_plan.py`, `agent_goals.py`, `agent_targets.py` | Asking the AI and starting what it says; the goals without AI; targets, the character's needs, switching characters |
+| `agent_moves.py`, `agent_autodrive.py`, `agent_tasks.py` | Steering, traffic and walking; button sequences and the game's autodrive; trouble with people, wheelie, scan and other tasks |
 | `app.py` | PySide6 GUI: the window itself, Start, Pause and Stop, the preview, the self-test. Its other methods are in the parts below, which `MainWindow` inherits |
 | `window_build.py` | Builds all tabs, and connects the buttons |
 | `window_ai.py`, `window_guides.py`, `window_games.py` | The AI key and models; guides, plans and the queue; the game, the platform and your own games |
