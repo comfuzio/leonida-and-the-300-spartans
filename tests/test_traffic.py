@@ -253,6 +253,38 @@ def test_stays_behind_a_queue_or_while_somebody_passes(monkeypatch, others):
     assert a.pad.state.rt == 0.0 and a.traffic.dodge(100.0) == 0.0
 
 
+def test_the_brake_is_let_go_once_it_stands():
+    """A brake that is held turns into reverse gear."""
+    t, now = Traffic(), 0.0
+    t._speed = 6.0
+    for i in range(40):
+        now += 0.05
+        t.see([OWN, seen(max(3.0, 8 - 6 * now))], 0.0, now)
+        gas, brake = t.limit(0.6, 0.0, now)
+        assert brake > 0 or now < 0.2 or now > 1.0
+    assert gas == 0.0 and brake == 0.0
+    for _ in range(25):  # and not longer than any stop takes when nothing is recognised any more
+        now += 0.05
+        assert t.limit(0.6, 0.0, now)[1] == 0.0
+
+
+def test_rocking_behind_the_same_car_is_one_wait():
+    t, now, events = Traffic(), 0.0, []
+    while now < WAIT_S + 5 and "go" not in events:
+        now += 0.12
+        t.see([OWN, seen(3.0 if now % 3 < 2 else 5.5)], 0.0, now)
+        t.limit(0.6, 0.0, now)
+        events.append(t.event(now))
+    assert events.count("ask") == 1 and events[-1] == "go"
+
+
+def test_when_slow_the_bend_is_as_tight_as_the_wheels():
+    ahead = seen(6.0, 0.6)
+    assert in_the_way([OWN, ahead], OWN, -0.5) is not None
+    assert in_the_way([OWN, ahead], OWN, -0.5, slow=True) is None
+    assert in_the_way([OWN, ahead], OWN, 0.0, slow=True) is not None
+
+
 def test_one_look_alone_does_not_brake():
     t = Traffic()
     t._speed = 10.0

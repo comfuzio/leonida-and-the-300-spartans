@@ -173,6 +173,7 @@ TURN_RADIUS_M = 8.0  # the tightest turn of a street corner
 TURN_STEER = 0.3  # from here on the vehicle is taking a turn
 STOP_MS2 = 5.0  # m/s2: in a turn with people near its way it is never faster than it can stop with this
 SLOW = 4.0  # m/s
+CLEAR_S = 0.3
 CREEP = 2.5  # m/s; as slow as this it goes past somebody who only stands there
 SPARE_S = 0.5  # seconds between the person and the vehicle at the same place; twice as much once it brakes
 
@@ -291,7 +292,8 @@ class Traffic:
         self._growth = (float("-inf"), 0.0)  # when, how fast something in front grows (looming.py)
         self._boxes: list[Box] = []
         self._walkers: list[Walker] = []
-        self._person: Walker | None = None  # who is or walks in the way
+        self._person: Walker | None = None  # who is or walks in the way ...
+        self._person_t = float("-inf")  # ... and when that was last so
         self._turn_gap: tuple[float, float, float] | None = None  # in a turn: when, metres to somebody near the way, m/s
         self._still_t: float | None = None  # since when it should be standing
         self._twice = False
@@ -325,7 +327,8 @@ class Traffic:
         first = min(found, key=lambda w: w.seen[-1][2], default=None)
         # Followed apart from the cars: a car between them must not make it forget the person.
         stands = [w for w in here if w not in found and len(w.seen) > 3 and in_the_way([w.box], own, steer) is not None]
-        self._person = min(found + stands, key=lambda w: w.seen[-1][2], default=self._person)
+        if found or stands:
+            self._person, self._person_t = min(found + stands, key=lambda w: w.seen[-1][2]), now
         return first
 
     def see(self, boxes: list[Box], steer: float, now: float, heading: float | None = None) -> None:
@@ -430,7 +433,8 @@ class Traffic:
         if self._person is None:
             return None
         seen = self._person.gaps()
-        if now - seen[-1][0] > KEEP_S or len(seen) < 2:
+        # Not seen for a moment, it still counts; seen beside the way, it does not.
+        if now - self._person_t > KEEP_S or seen[-1][0] - self._person_t > CLEAR_S or len(seen) < 2:
             self._person = None
             return None
         t, gap = np.array(seen).T
