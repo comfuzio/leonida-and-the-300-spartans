@@ -91,6 +91,9 @@ def _ds4_dpad(buttons: set[str]) -> str:
     return "DS4_BUTTON_DPAD_" + _DS4_DPAD.get(key, "NONE")
 
 
+RETRY_S, RETRY_MAX_S = 0.5, 2.0  # pause between attempts when the driver fails
+
+
 def _clamp(v: float, lo: float = -1.0, hi: float = 1.0) -> float:
     return lo if v < lo else hi if v > hi else float(v)
 
@@ -145,6 +148,10 @@ class Controller:
         self.dry_run = True
         self.error: str | None = None
         self._viiper = None  # ViiperPad when pad_type is "viiper:..."
+        self.lost = False  # the driver stopped taking input: nothing reaches the game
+        self._lost_t = float("-inf")
+        self._retry_s = RETRY_S
+        self._closed = threading.Event()
         if dry_run or os.environ.get("LEONIDA_DRY_RUN", "").strip() not in ("", "0"):
             self.error = "Dry-run requested"
         elif pad_type.startswith("viiper:"):
@@ -187,17 +194,56 @@ class Controller:
             return self._state.copy()
 
     def _push(self) -> None:
-        """Send the current state to the driver. Caller holds the lock."""
+        """Send the current state to the driver. Caller holds the lock. Never raises: while the driver does not
+        answer, ``lost`` is True and ``_retry`` sends the state of that moment as soon as it can."""
         if self._viiper is not None:
             try:
                 self._viiper.send(self._state)
             except Exception as exc:  # VIIPER quit: stop sending, keep the app running
                 log.error("%s - no more controller input will be sent", exc)
                 self.error = f"VIIPER connection lost: {exc}"
-                self._viiper = None
+                self.lost = True
+                viiper, self._viiper = self._viiper, None
+                # Unplugging lets go of whatever was pressed last. It may wait for VIIPER, so not here.
+                self._beside(viiper.close, "ViiperUnplug")
             return
-        if self._pad is None:
+        if self._pad is None or self.lost:
             return
+        try:
+            self._send()
+        except Exception as exc:  # the driver fails: the last state it took may still be pressed
+            now = time.monotonic()
+            if now - self._lost_t > 60.0:
+                self._retry_s = RETRY_S
+            self.lost, self._lost_t = True, now
+            self.error = f"Virtual controller lost: {exc}"
+            log.error("%s - trying again until it answers", self.error)
+            self._beside(self._retry, "PadRetry")
+
+    @staticmethod
+    def _beside(what, name: str) -> None:
+        try:
+            threading.Thread(target=what, name=name, daemon=True).start()
+        except RuntimeError as exc:  # Leonida is closing: Windows unplugs the controller then
+            log.debug("%s not started: %s", name, exc)
+
+    def _retry(self) -> None:
+        """Runs only while the driver fails, also after Stop: what was pressed must still be let go."""
+        while not self._closed.wait(self._retry_s):
+            self._retry_s = min(RETRY_MAX_S, 2 * self._retry_s)
+            with self._lock:
+                if self._pad is None:
+                    return
+                try:
+                    self._send()
+                except Exception:  # noqa: BLE001 - still gone; it was logged when it began
+                    continue
+                self.lost, self.error = False, None
+                log.warning("The virtual controller answers again.")
+                return
+
+    def _send(self) -> None:
+        """The current state for vgamepad's driver. Caller holds the lock."""
         s = self._state
         if self.pad_type == "ds4":
             self._push_ds4(s)
@@ -307,19 +353,12 @@ class Controller:
         with self._lock:
             self._state = PadState()
             self._release_at.clear()
-            if self._viiper is not None:
-                self._push()
-                return
-            if self._pad is None:
-                return
-            try:
-                self._pad.reset()
-                self._pad.update()
-            except Exception:  # pragma: no cover
-                log.exception("Failed to reset virtual gamepad")
+            self._push()
 
     def close(self) -> None:
         self.release_all()
+        self._closed.set()
+        atexit.unregister(self.release_all)  # else every closed controller is kept until the program ends
         with self._lock:
             self._pad = None  # vgamepad unplugs the device on garbage collection
             viiper, self._viiper = self._viiper, None

@@ -1,0 +1,6 @@
+# Only for training the HUD model (tools/model), never for the app. Install it in an environment of its own.
+torch>=2.16.0          # on Windows this is the CPU build
+onnx>=1.24.0
+onnxscript>=0.7.2      # PyTorch writes ONNX files with it
+numpy>=2.5.5
+opencv-python>=5.1.0.95

@@ -63,14 +63,27 @@ def _part(gray: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> np.nd
     return gray[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
 
 
+def _grey_bars(top: np.ndarray, low: np.ndarray, frame: np.ndarray) -> bool:
+    """Black bars in a washed-out picture (HDR shown without being converted) are grey. They are still the same
+    even grey, and nothing in the picture is darker: no sky and road look like that. ``top``, ``low``: grey levels."""
+    dark, light = np.percentile(np.concatenate([top[::2, ::3].ravel(), low[::2, ::3].ravel()]), (1, 99))
+    if light - dark > 12:
+        return False
+    fh = frame.shape[0]
+    middle = cv2.cvtColor(frame[int(0.1 * fh):int(0.9 * fh):8, ::8].copy(), cv2.COLOR_BGR2GRAY)
+    return float(np.percentile(middle, 1)) >= dark - 3
+
+
 def cinematic(frame: np.ndarray) -> bool:
     """Are the cinematic camera's black bars on screen? Recorded: 0-1 with bars, 46 and more without. The
     lower one is read between the minimap and the prompt, which can both be drawn over it."""
     fh = frame.shape[0]
-    top = cv2.cvtColor(frame[:int(0.05 * fh)], cv2.COLOR_BGR2GRAY)
-    low = cv2.cvtColor(frame[int(0.95 * fh):], cv2.COLOR_BGR2GRAY)
-    if np.percentile(_part(top, 0.03, 0.24, 0.97, 0.9), 99) > 24 \
-            or np.percentile(_part(low, 0.3, 0.16, 0.7, 0.76), 99) > 24:
+    top = _part(cv2.cvtColor(frame[:int(0.05 * fh)], cv2.COLOR_BGR2GRAY), 0.03, 0.24, 0.97, 0.9)
+    low = _part(cv2.cvtColor(frame[int(0.95 * fh):], cv2.COLOR_BGR2GRAY), 0.3, 0.16, 0.7, 0.76)
+    light = np.percentile(top, 99)
+    if light <= 72:
+        light = max(light, np.percentile(low, 99))
+    if light > 72 or light > 24 and not _grey_bars(top, low, frame):
         return False
     middle = frame[int(0.1 * fh):int(0.9 * fh):4, ::4]
     return float(middle.std()) > 4.0  # a black loading screen has no bars

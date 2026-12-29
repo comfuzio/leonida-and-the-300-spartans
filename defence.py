@@ -11,11 +11,13 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from capture import middle_16_9, width_16_9
+
 W = 1024  # the prompt was measured in a picture this wide
 R = 11  # radius of its outer ring there
 
 
-def _icon() -> tuple[np.ndarray, np.ndarray]:
+def _icon(k: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
     """The Square button as the game draws it: a white disc with a dark square outline on it."""
     n = 2 * R + 3
     big, m = 8, np.full((n * 8, n * 8), 15, np.uint8)
@@ -25,7 +27,7 @@ def _icon() -> tuple[np.ndarray, np.ndarray]:
     for half, colour in ((4.6, 20), (3.0, 255)):
         a, b = int(mid[0] - half * big), int(mid[0] + half * big)
         cv2.rectangle(m, (a, a), (b, b), colour, -1)
-    return cv2.resize(m, (n, n), interpolation=cv2.INTER_AREA)
+    return cv2.resize(m, (round(n * k),) * 2, interpolation=cv2.INTER_AREA)
 
 
 _SQUARE = _icon()
@@ -35,10 +37,11 @@ def struggle_prompt(frame: np.ndarray) -> float:
     """How surely a Square prompt hangs in the middle of the scene (0..1): somebody is pulling the
     character out of the vehicle or holding them."""
     h, w = frame.shape[:2]
+    wide = width_16_9(frame)
     part = frame[int(0.15 * h):int(0.85 * h), int(0.15 * w):int(0.85 * w)]
     g = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
-    if w != W:
-        g = cv2.resize(g, None, fx=W / w, fy=W / w, interpolation=cv2.INTER_AREA)
+    if wide != W:
+        g = cv2.resize(g, None, fx=W / wide, fy=W / wide, interpolation=cv2.INTER_AREA)
     if int(g.max()) < 200:
         return 0.0
     return max(0.0, float(cv2.minMaxLoc(cv2.matchTemplate(g, _SQUARE, cv2.TM_CCOEFF_NORMED))[1]))
@@ -50,6 +53,7 @@ WANTED_BAR = (0.352, 0.0295, 0.646, 0.0365)  # GTA VI's compass bar, as fraction
 def police_bar(frame: np.ndarray, bar=WANTED_BAR) -> bool:
     """The police are after the character: the thin grey compass bar turns thick and flashes red and blue.
     False for the moment in between, when it is purple: see ``Police``."""
+    frame = middle_16_9(frame)
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = bar
     top, low = int(y0 * h), max(int(y0 * h) + 2, int(y1 * h))
@@ -74,6 +78,7 @@ PROMPT = 0.72  # recorded: 0.73-0.92 with the prompt, at most 0.66 in the game w
 HELD_S = 0.6  # the prompt flickers while somebody moves in front of it
 MASH_S = 0.11  # one press of Square this often
 GIVE_UP_S = 15.0  # nobody holds on that long: it is something else, so stop pressing
+BARS, BARS_S = 3, 0.08  # so many pictures over so long show the bar: the police
 CALM_S = 4.0  # the bar is purple or hidden for a moment again and again
 
 
@@ -84,16 +89,19 @@ class Danger:
         self.held = self.wanted = False
         self._prompt_t = self._bar_t = float("-inf")
         self._held_since = float("-inf")
-        self._bars = 0
+        self._bars, self._bars_since = 0, 0.0
 
-    def update(self, now: float, frame: np.ndarray, watch_prompt: bool = True) -> str | None:
+    def update(self, now: float, frame: np.ndarray, watch_prompt: bool = True, offer: bool = False) -> str | None:
         """-> "held", "free", "police", "calm" when that has just begun, else None. ``watch_prompt``: in quiet
-        moments on foot a Square prompt is an offer (sleep, sit down), not a struggle."""
+        moments on foot a Square prompt is an offer (sleep, sit down), not a struggle. ``offer``: it certainly is one
+        now (couple.py), and pressing it quickly would be punches."""
         if police_bar(frame):
-            self._bars = self._bars + 1 if now - self._bar_t < CALM_S else 1
+            if now - self._bar_t >= CALM_S:
+                self._bars, self._bars_since = 0, now
+            self._bars += 1
             self._bar_t = now
         again = now - self._prompt_t < 15.0  # who has just been shaken off may grab again
-        if (watch_prompt or again or self.wanted) and struggle_prompt(frame) > PROMPT:
+        if not offer and (watch_prompt or again or self.wanted) and struggle_prompt(frame) > PROMPT:
             if now - self._prompt_t >= HELD_S:
                 self._held_since = now
             self._prompt_t = now
@@ -102,7 +110,8 @@ class Danger:
         if held != self.held:
             self.held = held
             return "held" if held else "free"
-        wanted = now - self._bar_t < CALM_S and (self.wanted or self._bars >= 3)
+        wanted = now - self._bar_t < CALM_S and (
+            self.wanted or (self._bars >= BARS and now - self._bars_since >= BARS_S))
         if wanted != self.wanted:
             self.wanted = wanted
             return "police" if wanted else "calm"

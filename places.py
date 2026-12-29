@@ -106,7 +106,8 @@ def load(path: Path = DATA_FILE) -> tuple[Place, ...]:
 
 
 def _mentions(text: str, name: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", text) is not None
+    name = name.lower()  # the plain search first: a pattern for each of 3000 names takes 0.2 s, in the reflex loop
+    return name in text and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
 
 
 def _named_areas(text: str, places: tuple[Place, ...]) -> list[Place]:

@@ -107,8 +107,9 @@ class AirWatch:
         return self._sure
 
     def doubt(self) -> None:
-        """The player has the game (pause, co-pilot): the character may be out of the water by now. Nothing runs
-        low until the meter or the AI says that it is still below; the time in between counts then."""
+        """Leonida did not play for a moment (pause, co-pilot, no controller, no picture): the character may be out
+        of the water by now. Nothing runs low until the meter or the AI says that it is still below; the time in
+        between counts then."""
         self._sure = self._air is None
 
     def dive(self, now: float) -> None:

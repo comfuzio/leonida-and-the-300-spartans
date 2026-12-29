@@ -42,7 +42,9 @@ _FALLBACK_MODELS = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5",
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 Action = Literal["follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                 "interact", "talk", "reps", "unstuck_reverse", "fight", "wheelie", "scan", "wait", "complete"]
+                 "interact", "talk", "reps", "unstuck_reverse", "fight", "wheelie", "scan", "partner_message",
+                 "partner_meet", "partner_drive", "partner_split", "partner_switch", "partner_kiss", "partner_chat",
+                 "partner_hands", "bench_press", "kettlebell", "wait", "complete"]
 Button = Literal["none", "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
                  "DPAD_RIGHT", "BACK", "START"]
 TargetStatus = Literal["working", "collected_now", "already_collected", "not_here"]
@@ -69,16 +71,16 @@ class Decision(BaseModel):
     observation: str = Field(description="What is on screen right now that matters, in at most 20 words.")
     reasoning: str = Field(description="Why this action, in at most 15 words.")
     action: AnyAction
-    button: Button = Field(description="Xbox button to press for 'interact' or 'talk', or to hold down during 'swim' "
+    button: Button = Field(description="Xbox button to tap for 'interact' or 'talk', or to hold down during 'swim' "
                                        "(dive, go up); 'none' otherwise.")
-    hold_seconds: float = Field(description="How long to keep this action active (0.3-10). For map_cursor: "
+    hold_seconds: float = Field(description="How long to keep this action active (0.3-10; partner_hands: up to 15). For map_cursor: "
                                             "how long to push the stick; for autodrive: when to check again.")
     speed: float = Field(description="Throttle/sprint intensity multiplier 0.2-1.0.")
-    stick_x: float = Field(description="map_cursor: cursor direction; look: camera turn; walk: direction when not "
-                                       "going to the pin; swim: direction. -1 (left) .. 1 (right); "
+    stick_x: float = Field(description="map_cursor: cursor direction; look: camera turn; walk, partner_hands: direction "
+                                       "when not going to the pin; swim: direction. -1 (left) .. 1 (right); "
                                        "else 0.")
-    stick_y: float = Field(description="map_cursor: cursor direction; look: camera tilt; walk: direction when not "
-                                       "going to the pin, 1 = ahead; swim: 1 = ahead. -1 (down) .. 1 (up); "
+    stick_y: float = Field(description="map_cursor: cursor direction; look: camera tilt; walk, partner_hands: direction "
+                                       "when not going to the pin, 1 = ahead; swim: 1 = ahead. -1 (down) .. 1 (up); "
                                        "else 0.")
     zoom: float = Field(description="map_cursor only: -1 zoom out .. 1 zoom in (0 = none).")
     target_x: float = Field(description="approach, study, defend: horizontal position of the item or animal in THIS frame, 0 (left "
@@ -154,8 +156,9 @@ prompt draws a ring around the button, says hold, or a tap changed nothing. Use 
 - talk: for a prompt at the bottom right that names a person with L2 (STAFF MEMBER L2): faces them, holds L2 and \
 presses `button`, for example Y to order or A to greet. Only while that prompt is visible: without it L2 aims a weapon.
 - reps: gym exercise with the prompt LIFT L2 + R2: squeezes and releases both triggers again and again for \
-hold_seconds (3 s per repetition, so 15 s = 5). Repeat until the counter is full.
-- unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
+hold_seconds (3 s per repetition, so 15 s = 5). Repeat until the counter is full. If telemetry says \
+workout_available: True, it reads the counter (REPS 8/14) itself and goes on until it is full.
+{workout}- unstuck_reverse: reverses with opposite steering for `hold_seconds` to free the vehicle.
 - fight: on foot, bare-handed, only against a person who is attacking you right now (list hostile_npc in \
 hazards_seen), never against the police: locks on to them, punches and dodges for hold_seconds (2-4). Stop \
 as soon as they give up, run away or lie on the ground.
@@ -170,7 +173,7 @@ round for the marker, scans it and closes the camera, then tells you whether it 
 away, it may walk up to 70 m by the controller's vibration, without looking out for traffic: start it with no road \
 between you and the place. If it did not work, go \
 closer or to another side before you try again.
-- wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
+{couple}- wait: releases everything (cutscenes, loading, dialogue, menus you are reading).
 - complete: the objective is achieved; the agent stops.
 
 Travel strategy (saves time and tokens): for long trips, open_map -> map_cursor to the target \
@@ -236,11 +239,31 @@ frame, even when it is not the current target (things picked up by chance count 
 """
 
 
+# Only told where they work (profiles.py): every word costs with every call.
+WORKOUT_RULES = """\
+- bench_press, kettlebell: only if workout_available: True, standing at that equipment with its Triangle prompt on the \
+screen: starts the exercise, takes the offered weight, lifts at the right pace and stops when the counter is full. If it \
+stopped earlier, the trigger says why.
+"""
+
+COUPLE_RULES = """\
+- partner_message, partner_meet (while your partner is somewhere else), partner_drive ("You drive"), partner_split \
+(while they are with you), partner_switch (play the other one): only if telemetry says partner_available: True. The \
+reflex loop opens the partner menu, checks its signs in the picture and presses the button.
+- partner_kiss, partner_chat, partner_hands: only if partner_available, standing right beside your partner with the \
+camera on them, so that a sign with L2 is on the screen. The reflex loop holds L2 and presses only what the list \
+really shows. partner_hands then walks on hand in hand for hold_seconds (up to 15), towards the pin or along \
+stick_x/stick_y. If a partner action did not work, the trigger says why: fix that first (closer, turn the camera) and do \
+not press the button with interact instead.
+"""
+
+
 def system_rules(button_legend: str, open_map: str, autodrive_combo: str,
                  game_name: str = "an open-world driving/action game", game_context: str = "",
-                 behaviour: str = "") -> str:
+                 behaviour: str = "", couple: bool = True, workout: bool = True) -> str:
     rules = SYSTEM_RULES_TEMPLATE.format(legend=button_legend, open_map=open_map, autodrive=autodrive_combo,
-                                         game_name=game_name, game_context=game_context)
+                                         game_name=game_name, game_context=game_context,
+                                         couple=COUPLE_RULES if couple else "", workout=WORKOUT_RULES if workout else "")
     return rules + "\n\n" + explore.RULES + ("\n\n" + behaviour if behaviour else "")
 
 

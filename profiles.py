@@ -29,6 +29,7 @@ class PlatformProfile:
     button_legend: str  # explained to the AI so it can read on-screen prompts
     pad_type: str  # default virtual pad (controller.PAD_TYPES); the user can override it
     note: str
+    stream_delay_ms: int = 100  # from the game to this PC; the user can change it
 
 
 def _same_box(a, b) -> bool:
@@ -67,6 +68,8 @@ class GameProfile:
     run_button: str = "A"  # tapped to run on foot; "L3" = one click of the left stick starts it, two full speed
     wheelie: bool = False  # riding a motorbike on the back wheel was worked out for this game (wheelie.py)
     scan: bool = False  # scanning places with the phone was worked out for this game (scan.py)
+    couple: bool = False  # the partner menu of Jason and Lucia: buttons tried by hand, signs never read in the game (couple.py)
+    workout: bool = False  # the exercises: buttons and pace tried by hand, the counter never read in the game (workout.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
     # Sampled route colours saved with a user profile: ((name, ((lo, hi), ...), (r, g, b)), ...)
@@ -140,6 +143,7 @@ PLATFORM_PROFILES: dict[str, PlatformProfile] = {
         name="PC (native game window)",
         viewer_window_titles=(),
         captures_game_window=True,
+        stream_delay_ms=0,
         button_legend=("Video comes from the native game window. Native virtual Xbox controller: A, B, X, Y, LB, "
                        "RB, LT, RT, BACK=View, START=Menu. On-screen prompts show Xbox symbols."),
         pad_type="viiper:xbox" if _WIN else "xbox",
@@ -165,6 +169,8 @@ GAME_PROFILES: dict[str, GameProfile] = {
         run_button="L3",  # Cross only makes the character jump
         wheelie=True,
         scan=True,
+        couple=True,
+        workout=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "
                         "the GPS route line is at the bottom-left, and the waypoint pin sits on the compass bar at "
@@ -221,6 +227,11 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "but often shows no prompt: do not wait for one. The driver inside is normal. 7) During the ride choose wait with "
             "hold_seconds 10-15 (ignore the DRIVER L2 menu, its extras cost money): the driver steers, although the route line stays visible (not follow_gps). "
             "You are dropped off next to the pin.\n"
+            "- Jason and Lucia are a couple. The partner actions do what the partner menu (hold D-pad right) and L2 beside "
+            "the partner offer. To meet: partner_meet calls them, then their place is on the map: go there. Together: "
+            "partner_kiss, partner_chat, partner_hands (a walk hand in hand; a narrow door ends it), partner_drive to let "
+            "them drive, partner_split to part. Never use interact or talk with X near the partner: without the L2 sign "
+            "on the screen X is a punch.\n"
             "- The phone's Scooter Bros app lists your own vehicles, for when yours is lost.\n"
             "- Crouching (after pressing B on foot) makes the character slow: press B once more to stand up.\n"
             "- Eat at a restaurant or snack bar (fork and knife on the map): walk in through the door. Inside, the "
@@ -239,7 +250,10 @@ GAME_PROFILES: dict[str, GameProfile] = {
             "walk around to the other. Y to lie down, X for sleep, DPAD_UP changes when to wake up (choose "
             "morning, for daylight), A to sleep. The character wakes up in underwear: go to the wardrobe and "
             "press X (Dress) to put the last clothes back on. Y opens the full wardrobe; hold B to leave it.\n"
-            "- Gym: Y at the equipment (for the bench press A confirms the weight), then reps until the counter is full. "
+            "- Gym: stand at the equipment until its Triangle prompt shows, then choose bench_press or kettlebell: it starts "
+            "the exercise and lifts until the counter (REPS 8/14, the goal is another one for each character) is full. A heart "
+            "in the prompt means that it does something for the body, a padlock that it is over for now: do another one. For any "
+            "other exercise press Y, confirm a weight with A (not one with a padlock), then use reps. "
             "If the exercise shows a meter with a marked zone instead, tap A (cross) to bring it into the zone. With the "
             "game's assist setting one tap is enough, and another every few seconds when it drifts, until 100%; without "
             "it, keep tapping A to stay inside the zone. A lock "

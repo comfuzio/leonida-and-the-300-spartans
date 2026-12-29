@@ -78,14 +78,14 @@ def test_map_icons_and_scenery_are_not_a_route():
 
 
 def test_hidden_minimap_gives_no_route_until_it_returns():
-    gps = _tracker()
+    gps, t0 = _tracker(), 100.0
     shown = _scene()
     _minimap(shown, SMALL, [(0, -12), (0, -50)])
-    assert gps.analyze(shown).found
+    assert gps.analyze(shown, t0).found
     fence = _scene()
     cv2.line(fence, (40, 450), (170, 550), (40, 220, 240), 6)  # a long yellow line where the map was
-    found = [gps.analyze(fence).found for _ in range(gps.cfg.hide_after + 5)]
-    assert gps.hidden and not any(found[gps.cfg.hide_after - 1:])
+    found = [gps.analyze(fence, t0 + (i + 1) / 24).found for i in range(15)]
+    assert gps.hidden and not any(found[9:])
     assert gps.analyze(shown).found and not gps.hidden
 
 
@@ -102,8 +102,8 @@ def test_minimap_is_seen_on_pale_streets(layout):
     cv2.circle(mask, (cx, cy), 5 if layout is BIG else 4, 0, -1)
     img[mask > 0] = (200, 210, 220)
     cv2.line(img, (cx, cy - 12), (cx, cy - 50), TEAL, 5)
-    for _ in range(gps.cfg.hide_after + 5):
-        r = gps.analyze(img)
+    for i in range(15):
+        r = gps.analyze(img, 100.0 + i / 24)
     assert gps.shown and r.found
 
 
@@ -111,10 +111,10 @@ def test_an_icon_over_the_arrow_for_a_moment_changes_nothing():
     gps = _tracker()
     img = _scene()
     cx, cy = _minimap(img, SMALL, [(0, -12), (0, -50)])
-    gps.analyze(img)
+    gps.analyze(img, 100.0)
     cv2.circle(img, (cx, cy), 8, (120, 110, 235), -1)
-    for _ in range(gps.cfg.hide_after - 1):
-        assert gps.analyze(img).found
+    for i in range(9):
+        assert gps.analyze(img, 100.0 + (i + 1) / 24).found
     assert gps.layout == 1
 
 
@@ -137,11 +137,11 @@ def test_compass_ignores_scenery_while_the_hud_is_hidden():
     compass = CompassTracker(GAME.vision()[1])
     img = np.full((H, W, 3), 60, np.uint8)
     _compass(img, 600)
-    assert compass.analyze(img).found
+    assert compass.analyze(img, 100.0).found
     leaf = np.full((H, W, 3), 60, np.uint8)
     cv2.circle(leaf, (450, 33), 6, (40, 220, 240), -1)
-    found = [compass.analyze(leaf).found for _ in range(compass.cfg.hide_after + 3)]
-    assert not any(found[compass.cfg.hide_after - 1:])
+    found = [compass.analyze(leaf, 100.0 + (i + 1) / 24).found for i in range(13)]
+    assert not any(found[9:])
 
 
 def _real(bar, near=None, at=(0, 0)):
@@ -196,8 +196,8 @@ def test_teal_things_in_the_picture_are_not_the_destination():
     hidden[:60] = 12  # no compass: a menu, the map or a film
     assert not _read(hidden).found  # never seen yet
     compass = CompassTracker(GAME.vision()[1])
-    assert compass.analyze(_real(0, 0, (512, 224))).found
-    found = [compass.analyze(hidden).found for _ in range(compass.cfg.hide_after + 2)]
+    assert compass.analyze(_real(0, 0, (512, 224)), 100.0).found
+    found = [compass.analyze(hidden, 100.0 + (i + 1) / 24).found for i in range(12)]
     assert not found[-1]
 
 
@@ -304,10 +304,10 @@ def test_steering_lets_go_while_the_vehicle_is_still_turning(monkeypatch):
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
     held, turning = SteeringController(), SteeringController()
     for i in range(10):
-        now[0] += 0.04
+        now[0] += 1 / 24
         a = held.update(_at(0.3), 0.6)
         now[0] += 1e-9
-        b = turning.update(_at(0.6 - 0.033 * i), 0.6)
+        b = turning.update(_at(0.6 - 0.825 * i / 24), 0.6)
     assert b.steer < a.steer - 0.1  # same error now, but already swinging back
 
 

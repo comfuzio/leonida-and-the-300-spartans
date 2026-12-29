@@ -108,17 +108,20 @@ class LearnedSteps:
 
     def count(self) -> int:
         """Steps, notes and facts that Leonida learned by itself."""
-        with self._lock:
-            return self._db.execute("SELECT (SELECT count(*) FROM steps) + "
-                                    "(SELECT count(*) FROM notes WHERE mine = 0) + "
-                                    "(SELECT count(*) FROM facts)").fetchone()[0]
+        try:
+            with self._lock:
+                return self._db.execute("SELECT (SELECT count(*) FROM steps) + "
+                                        "(SELECT count(*) FROM notes WHERE mine = 0) + "
+                                        "(SELECT count(*) FROM facts)").fetchone()[0]
+        except sqlite3.Error as exc:  # damaged or in use: no reason for Leonida not to start
+            log.warning("Learned steps could not be read: %s", exc)
+            return 0
 
     def clear(self) -> None:
         """Forget what Leonida learned; the player's own notes stay."""
-        with self._lock, self._db:
-            self._db.execute("DELETE FROM steps")
-            self._db.execute("DELETE FROM notes WHERE mine = 0")
-            self._db.execute("DELETE FROM facts")
+        self._write("DELETE FROM steps", ())
+        self._write("DELETE FROM notes WHERE mine = 0", ())
+        self._write("DELETE FROM facts", ())
 
     # ------------------------------------------------------------------ notes
     def notes(self, game: str) -> list[Note]:
@@ -134,11 +137,14 @@ class LearnedSteps:
 
     def replace_notes(self, game: str, notes: list[Note]) -> None:
         now = time.time()
-        with self._lock, self._db:
-            self._db.execute("DELETE FROM notes WHERE game = ?", (game,))
-            # reversed: ``notes`` is newest first, and a higher id counts as newer
-            self._db.executemany("INSERT INTO notes (game, topic, text, mine, updated) VALUES (?, ?, ?, ?, ?)",
-                                 [(game, n.topic, n.text, int(n.mine), now) for n in reversed(notes)])
+        try:
+            with self._lock, self._db:
+                self._db.execute("DELETE FROM notes WHERE game = ?", (game,))
+                # reversed: ``notes`` is newest first, and a higher id counts as newer
+                self._db.executemany("INSERT INTO notes (game, topic, text, mine, updated) VALUES (?, ?, ?, ?, ?)",
+                                     [(game, n.topic, n.text, int(n.mine), now) for n in reversed(notes)])
+        except sqlite3.Error as exc:
+            log.warning("Your notes could not be saved: %s", exc)
 
     def write_down(self, game: str, goal: str, text: str, done: bool) -> bool:
         """Leonida's own note about a goal. One per goal: a newer one replaces it, but a failed search never
@@ -196,9 +202,14 @@ class LearnedSteps:
         return ep
 
     def _load(self, ep: Episode) -> list[tuple[Step, int, int]]:
-        with self._lock:
-            rows = self._db.execute("SELECT id, screen, decision, good, bad FROM steps WHERE scope = ? AND objective = ? "
-                                    "ORDER BY good - bad DESC, used DESC", (ep.scope, ep.objective)).fetchall()
+        try:
+            with self._lock:
+                rows = self._db.execute("SELECT id, screen, decision, good, bad FROM steps WHERE scope = ? AND "
+                                        "objective = ? ORDER BY good - bad DESC, used DESC",
+                                        (ep.scope, ep.objective)).fetchall()
+        except sqlite3.Error as exc:  # as in _write: the AI is asked instead
+            log.warning("Learned steps could not be read: %s", exc)
+            return []
         out = []
         for sid, screen, decision, good, bad in rows:
             try:
