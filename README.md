@@ -303,6 +303,7 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 | `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
 | `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
 | `Meditate` | Stand at one of the meditation spots, so that the prompt `MEDITATE` with Triangle shows |
+| `Save my game` | Write the name of the save to overwrite under **Controls**, **Save over**. Stand on foot in a quiet place, with no mission running |
 | `Scan this place` | Stand near a WAiNK place, on foot |
 
 Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
@@ -319,6 +320,15 @@ place would be a guess; if fewer, the log says so. It needs the game's text in E
 **Meditating** takes about 3.5 minutes. Leonida holds Triangle, breathes with L2 and R2 as the two rings show it, holds the
 two dots with the sticks, and stops when neither has been seen for 7 seconds. The steps come from four whole meditations with
 a helper script on a PS5; Leonida itself has only done it with drawn pictures so far.
+
+**Saving** goes through the pause menu: Options, Game, Save. Leonida reads the whole list and overwrites only the save whose
+name you wrote under **Save over**, with the same percent, and only when the game's question names it too. It stops when two
+saves look alike, when it cannot read the name for sure, or when the question is another one. Square deletes a save in that
+list, so Leonida's controller sends no Square at all until the minimap is back. It does not save with the police after you, or
+within two minutes after police, a fight, "Wasted" or "Busted". Tick **Save after arriving** to save at the end of `Go to ...` and
+`Take a cab ...` as well. After saving, the game may show the save under a new name: write that one there for the next time. How the
+menu looks was only read in guides, so the first tries may well end with "not recognised". Loading a save often puts the
+character at home, not where the game was saved. **Make a second save by hand first.**
 
 **The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. In the
 **Controls** tab, **Most a cab may cost** is $50 at first. Leonida reads the price on the phone before it books. When the cab
