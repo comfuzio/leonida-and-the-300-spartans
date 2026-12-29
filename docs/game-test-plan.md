@@ -108,7 +108,7 @@ Leave **Dry run** ticked for the whole part.
 The most useful step. Leonida knows these signs only from a description, and does not press anything it does not recognise. Leonida is not needed here: take the pictures with the **Create button** of your controller.
 
 - **Settings first:** PS5 → Settings → Captures and Broadcasts → Captures → Screenshot format **PNG**. If HDR is on, take one picture with HDR and one without.
-- **Partner:** hold D-pad right for the partner menu, once while the partner is with you and once while not. Then stand right beside the partner: one picture with the L2 sign, one while you hold L2. **Do not press Square** when the L2 sign is not there: it is a punch.
+- **Partner:** hold D-pad right for the partner menu: once while the partner is with you on foot, once while they are not, once right after splitting up ("Meet up" is grey then), and once in the car with the partner beside it. Then stand right beside the partner: one picture with the L2 sign, one while you hold L2. **Do not press Square** when the L2 sign is not there: it is a punch.
 - **Gym:** the Triangle sign at the bench press and at the kettlebell. The choice of the weight. During the exercise: "REPS x/y" with the stamina bar full, and with it nearly empty.
 - **Phone:** the Fitness app, once for each character.
 - **Stop when:** you have them, or after 10 minutes.

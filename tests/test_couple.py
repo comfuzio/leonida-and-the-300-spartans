@@ -6,6 +6,8 @@ import random
 import time
 from types import SimpleNamespace as NS
 
+import cv2
+import numpy as np
 import pytest
 
 import agent as agent_mod
@@ -15,12 +17,13 @@ from agent import COUPLE_ACTIONS, OFFER_S
 from claude_brain import Action, system_rules
 from controller import Controller
 from defence import PROMPT, _icon, struggle_prompt
-from couple import MENU, PERSON, Couple
+from couple import MENU, PERSON, WORDS, Couple, menu_words
 from profiles import GAME_PROFILES
 from test_agent_targets import decision, feed, make_agent
-from test_signs import paste, scenery
+from test_signs import paste, scenery, seen_through_the_stream
 
 FRAMES, READ = {}, {}
+LOOK = signs.look  # for pictures that come only once
 
 
 @pytest.fixture(autouse=True)
@@ -35,8 +38,56 @@ def read_every_picture_once(monkeypatch):
         monkeypatch.setattr(signs, name, once)
 
 
+def write(f, text, x, y, side, grey=235, font=620, narrow=0.8, high=13.5):
+    """Capitals beside the button at x, y (as in a picture 1024 wide), dark round the edge, like the game writes them."""
+    page = np.zeros((120, 2000), np.uint8)
+    cv2.putText(page, text, (30, 90), 255, cv2.FontFace("sans"), 70, font)
+    bx, by, bw, bh = cv2.boundingRect(page)
+    tall = np.zeros_like(page)
+    cv2.putText(tall, "H", (30, 90), 255, cv2.FontFace("sans"), 70, font)
+    k = high * 1.875 / 1.5 / cv2.boundingRect(tall)[3]
+    ink = cv2.resize(page[by - 4:by + bh + 4, bx - 4:bx + bw + 4], None, fx=k * narrow, fy=k, interpolation=cv2.INTER_AREA)
+    ink = cv2.copyMakeBorder(ink, 3, 3, 3, 3, cv2.BORDER_CONSTANT)
+    h, w = ink.shape
+    x0 = round(1.875 * (x - 16)) - w if side == "left" else round(1.875 * (x + 16))
+    y0 = round(1.875 * y) - h // 2
+    x0, ink = max(0, x0), ink[:, :1920 - max(0, x0)]
+    part = f[y0:y0 + h, x0:x0 + ink.shape[1]]
+    rim = cv2.dilate(ink, np.ones((3, 3), np.uint8)).astype(np.float32)[..., None] / 255
+    a = ink.astype(np.float32)[..., None] / 255
+    part[:] = (part * (1 - 0.7 * rim)) * (1 - a) + grey * a
+
+
+# Every row of the menu as it was seen on a PS5: the button, its words, where they stand and how bright they are.
+MEET, CHECK, BACKUP = ("Y", "MEET UP"), ("X", "CHECK IN"), ("Y", "CALL FOR BACKUP")
+GREY = ("Y", "MEET UP", 120)
+FOLLOW, TAKE = ("X", "FOLLOW ME"), ("Y", "SPLIT UP & TAKE")
+DRIVE, SPLIT = ("A", "YOU DRIVE"), ("Y", "SPLIT UP")
+
+
+def menu(*rows, seed=1, light=0.45, at=(520, 250), corner=(905, 452), faces=True, **look):
+    """The open partner menu in a picture of 1920 x 1080."""
+    f = scenery(seed, light)
+    if faces:
+        paste(f, "RB", 905, 530)
+    for i, (button, text, *grey) in enumerate(rows):
+        apart = (button, text) in (MEET, CHECK, BACKUP)
+        x, y = (corner[0], corner[1] + 28 * i) if apart else (at[0], at[1] + 28 * i)
+        paste(f, button, x, y)
+        write(f, text, x, y, "left" if apart else "right", *(grey or (235,)), **look)
+        if text.endswith("TAKE"):  # the little car
+            cv2.rectangle(f, (round(1.875 * x) + 230, round(1.875 * y) - 6), (round(1.875 * x) + 256, round(1.875 * y) + 7), (235,) * 3, -1)
+    if any(r in (FOLLOW, TAKE) for r in rows):
+        write(f, "LUCIA", at[0] - 16, at[1] - 30, "right")
+    return f
+
+
 def picture(*names):
     """The game with these signs on the screen (drawn once)."""
+    if names and isinstance(names[0], tuple):
+        if names not in FRAMES:
+            FRAMES[names] = signs.fit(menu(*names))
+        return FRAMES[names]
     key = tuple(sorted(names))
     if key not in FRAMES:
         f = scenery()
@@ -51,7 +102,7 @@ def picture(*names):
     return FRAMES[key]
 
 
-APART, TOGETHER = ("X", "Y", "RB"), ("A", "Y", "RB")
+APART, TOGETHER, IN_CAR = (MEET, CHECK), (DRIVE, SPLIT), (FOLLOW, TAKE)
 LIST = ("LT", "X", "heart", "A", "RT")
 
 
@@ -79,9 +130,12 @@ class World:
         self.menu, self.near, self.spoil = menu, near, spoil
         self.pressed = []  # button, signs in the picture it was pressed on, L2 at that moment
         self.shown = ()
+        self.after = {}  # button -> the menu after it was pressed
 
     def signs(self):
         s = self.pad.state
+        for b in s.buttons:
+            self.menu = self.after.get(b, self.menu)
         if "DPAD_RIGHT" in s.buttons:
             return self.menu
         if s.lt > 0.5 and self.near:
@@ -114,8 +168,9 @@ class World:
 
 
 @pytest.mark.parametrize("action, menu, button", (
-    ("partner_message", APART, "X"), ("partner_meet", APART, "Y"), ("partner_switch", APART, "RB"),
-    ("partner_drive", TOGETHER, "A"), ("partner_split", TOGETHER, "Y"), ("partner_switch", TOGETHER, "RB")))
+    ("partner_message", APART, "X"), ("partner_message", (BACKUP, CHECK), "X"), ("partner_message", (GREY, CHECK), "X"),
+    ("partner_drive", TOGETHER, "A"), ("partner_split", TOGETHER, "Y"), ("partner_split", IN_CAR, "Y"),
+    ("partner_switch", APART, "RB"), ("partner_switch", TOGETHER, "RB"), ("partner_switch", IN_CAR, "RB")))
 def test_the_partner_menu(tmp_path, monkeypatch, action, menu, button):
     w = World(tmp_path, monkeypatch, menu)
     assert w.run(action) == ["DPAD_RIGHT", button]
@@ -124,13 +179,100 @@ def test_the_partner_menu(tmp_path, monkeypatch, action, menu, button):
 
 @pytest.mark.parametrize("action, menu, told", (
     ("partner_message", TOGETHER, "together already"), ("partner_meet", TOGETHER, "together already"),
+    ("partner_meet", IN_CAR, "together already"), ("partner_message", IN_CAR, "together already"),
+    ("partner_meet", (GREY, CHECK), "is grey"), ("partner_drive", IN_CAR, "not what was wanted"),
     ("partner_drive", APART, "not with you"), ("partner_split", APART, "not with you"),
-    ("partner_message", (), "not recognised"), ("partner_message", ("X",), "not recognised"),
+    ("partner_split", (BACKUP, CHECK), "not with you"),
+    ("partner_message", (), "not recognised"), ("partner_message", ("X", "Y"), "not recognised"),
+    ("partner_meet", ("X", "Y", "RB"), "not recognised"), ("partner_split", ("A", "Y", "RB"), "not recognised"),
+    ("partner_meet", (("Y", "MEET US"), ("X", "CHECK OUT")), "not recognised"),
     ("partner_switch", ("A", "Y"), "not recognised")))
 def test_the_menu_shows_something_else(tmp_path, monkeypatch, action, menu, told):
     w = World(tmp_path, monkeypatch, menu)
     assert w.run(action) == ["DPAD_RIGHT"]
     assert told in w.agent._foot_event and any("not done" in s for s in w.logs)
+
+
+@pytest.mark.parametrize("then, ok, told", (((GREY, CHECK), True, "on the way"), (IN_CAR, True, "with you already"),
+                                            (TOGETHER, True, "with you already"), (APART, False, "still offers it"),
+                                            ((), True, "could not be read")))
+def test_after_meet_up_it_looks_again_and_presses_nothing_more(tmp_path, monkeypatch, then, ok, told):
+    """The partner may already stand beside the car, and then the same button would split them up."""
+    w = World(tmp_path, monkeypatch, APART)
+    w.after["Y"] = then
+    assert w.run("partner_meet") == ["DPAD_RIGHT", "Y", "DPAD_RIGHT"]
+    assert told in w.agent._foot_event and ("is over" in w.agent._foot_event) == ok
+
+
+@pytest.mark.parametrize("then, pressed", ((APART, ["Y", "DPAD_RIGHT"]), ((BACKUP, CHECK), []), (IN_CAR, [])))
+def test_a_weapon_is_put_away_before_meet_up(tmp_path, monkeypatch, then, pressed):
+    """"Call for backup" is the same button, but the partner turns round again when there is no danger."""
+    w = World(tmp_path, monkeypatch, (BACKUP, CHECK))
+    w.after["LB"] = then
+    assert w.run("partner_meet") == ["DPAD_RIGHT", "LB", "DPAD_RIGHT", *pressed]
+    lb = next(s for s in w.pad.sent if "LB" in s.buttons)
+    assert "DPAD_RIGHT" not in lb.buttons  # with the menu closed
+
+
+def test_r1_comes_late_enough_and_is_held(tmp_path, monkeypatch):
+    w, times = World(tmp_path, monkeypatch, APART), {}
+    push = w.pad._push
+    w.pad._push = lambda: (push(), [times.setdefault(b, [w.now, 0]).__setitem__(1, w.now) for b in w.pad.state.buttons])
+    assert w.run("partner_switch") == ["DPAD_RIGHT", "RB"]
+    assert times["RB"][0] - times["DPAD_RIGHT"][0] >= 0.8 and times["RB"][1] - times["RB"][0] >= 0.4
+
+
+ROWS = {"apart": (MEET, CHECK), "weapon": (BACKUP, CHECK), "just split up": (GREY, CHECK), "in the car": (FOLLOW, TAKE),
+        "on foot": (DRIVE, SPLIT), "nothing": ()}
+
+
+@pytest.mark.parametrize("name", ROWS)
+@pytest.mark.parametrize("light", (0.15, 0.45, 0.75))
+def test_every_row_is_read(name, light):
+    f = signs.fit(seen_through_the_stream(cv2.resize(menu(*ROWS[name], light=light), (1024, 576), interpolation=cv2.INTER_AREA), noise=3))
+    words = menu_words(f, LOOK(f))
+    # Grey letters before something just as bright cannot be read; then nothing is pressed.
+    may_miss = {(*GREY[:2], False)} if light == 0.75 else set()
+    there = {(r[0], r[1], len(r) < 3) for r in ROWS[name]}
+    assert there - may_miss <= {(b, w.text, w.lit) for b, w in words.items()} <= there
+
+
+def random_menu(rnd):
+    """What stands there, and a picture of it: bad light, noise, compression, another size of the letters, and at times
+    other words beside the same buttons, or buttons and words that do not belong together."""
+    name = rnd.choice(list(ROWS))
+    rows = list(ROWS[name])
+    if rows and rnd.random() < 0.25:
+        i = rnd.randrange(len(rows))
+        rows[i] = rows[i][0], rnd.choice(("MEET", "SKIP", "CHECK OUT", "SPLIT", "FOLLOW", "GET IN", "HURRY UP", "TALK", "STAND UP"))
+    elif rnd.random() < 0.15:
+        rows = [(rnd.choice("AXY"), rnd.choice(list(WORDS))) for _ in range(2)]
+    rnd.shuffle(rows)
+    f = menu(*rows, seed=rnd.randrange(40), light=rnd.uniform(0.1, 1.0), at=(rnd.randint(120, 640), rnd.randint(120, 330)),
+             corner=(905 + rnd.randint(-15, 15), 452 + rnd.randint(-25, 10)), faces=rnd.random() < 0.8,
+             font=rnd.choice((450, 620, 750)), narrow=rnd.uniform(0.66, 1.0), high=rnd.uniform(11.5, 14.5))
+    f = cv2.resize(f, rnd.choice(((1024, 576), (1024, 576), (1280, 720))), interpolation=cv2.INTER_AREA)
+    noise = np.random.default_rng(rnd.randrange(10 ** 6)).normal(0, rnd.uniform(0, 14), f.shape[:2])[..., None]
+    f = np.clip(f + noise, 0, 255).astype(np.uint8)
+    return rows, signs.fit(cv2.imdecode(cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, rnd.randint(35, 95)])[1], 1))
+
+
+@pytest.mark.parametrize("part", range(20))
+def test_a_thousand_random_menus_give_no_wrong_press(part):
+    rnd, right, could = random.Random(part), 0, 0
+    for _ in range(50):
+        rows, f = random_menu(rnd)
+        there = {(r[0], r[1]): len(r) < 3 for r in rows}
+        words = menu_words(f, LOOK(f))
+        for button, w in words.items():
+            assert there.get((button, w.text)) is w.lit, (rows, words)
+        for what, (button, wanted) in MENU.items():  # what Leonida would press on this one picture
+            w = words.get(button)
+            if wanted and w is not None and w.lit and w.text in wanted:
+                assert there.get((button, w.text)), (what, rows)
+                right += 1
+            could += any(there.get((button, t)) for t in wanted)
+    assert right > 0.4 * could  # and it does not only do nothing
 
 
 def test_signs_that_were_there_before_are_not_the_menu(tmp_path, monkeypatch):
@@ -191,7 +333,8 @@ def test_square_is_never_sent_without_the_l2_sign(tmp_path, monkeypatch, seed):
     on the open partner menu with Square and Triangle."""
     rnd, sent = random.Random(seed), 0
     w = World(tmp_path, monkeypatch, spoil=lambda s: tuple(
-        n for n in (*s, *rnd.choices(("X", "A", "Y", "heart", "RT"), k=1)) if rnd.random() < (0.95, 0.8)[seed % 2]))
+        n for n in (s if s and isinstance(s[0], tuple) else (*s, *rnd.choices(("X", "A", "Y", "heart", "RT"), k=1)))
+        if rnd.random() < (0.95, 0.8)[seed % 2]))
     for _ in range(3):
         for what in (*PERSON, "partner_message"):
             w.run(what)
@@ -199,7 +342,7 @@ def test_square_is_never_sent_without_the_l2_sign(tmp_path, monkeypatch, seed):
     for button, shown, l2 in w.pressed:
         if button == "X":
             sent += 1
-            assert {"LT", "X", "heart"} <= set(shown) if l2 == 1.0 else {"X", "Y"} <= set(shown) and "A" not in shown
+            assert {"LT", "X", "heart"} <= set(shown) if l2 == 1.0 else CHECK in shown
     assert all(s.lt == 1.0 or "DPAD_RIGHT" in s.buttons for s in w.pad.sent if "X" in s.buttons)
     assert seed % 2 or sent  # it does kiss when the signs are good enough
 

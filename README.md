@@ -266,7 +266,7 @@ If no marker is in sight all round, Leonida says so: go closer, or to another si
 
 ### Jason and Lucia, and workouts
 
-In GTA VI Leonida knows the partner menu (hold D-pad right: message, meet up, "You drive", split up, switch), and beside the partner a kiss, a chat and holding hands with L2. It presses a button only when it recognises its sign in the picture, because Square without the L2 sign is a punch. At the gym it starts the bench press or the kettlebell, lifts at the right pace, reads the counter (`REPS 8/14`) and stops when it is full.
+In GTA VI Leonida knows the partner menu (hold D-pad right: message, meet up, "You drive", split up, switch), and beside the partner a kiss, a chat and holding hands with L2. It presses a button only when it recognises its sign in the picture, because Square without the L2 sign is a punch. In the partner menu it also reads the words, because Triangle is "Meet up" when you are apart and "Split up" when you are together. At the gym it starts the bench press or the kettlebell, lifts at the right pace, reads the counter (`REPS 8/14`) and stops when it is full.
 
 The buttons and times were tried by hand on a PS5. How the signs look is drawn from that description, not from pictures of the game, so Leonida may not recognise them yet: then it presses none of the menu's buttons (it does hold D-pad right to open the menu, and L2 beside the partner), says so in the log with how near it was, and asks the AI.
 
