@@ -365,7 +365,7 @@ def test_a_name_in_another_script_can_be_finished(tmp_path):
     assert ProgressStore(tmp_path / "p.json").is_done("Письмо №12")
 
 
-def test_progress_that_cannot_be_read_for_a_moment_is_not_overwritten(tmp_path, monkeypatch):
+def test_progress_that_cannot_be_read_for_a_moment_is_not_overwritten(tmp_path, monkeypatch, caplog):
     path = tmp_path / "p.json"
     old = ProgressStore(path)
     for i in range(5):
@@ -381,10 +381,12 @@ def test_progress_that_cannot_be_read_for_a_moment_is_not_overwritten(tmp_path, 
     monkeypatch.setattr(type(path), "read_text", read)
     p = ProgressStore(path)
     p.mark("Letter 8")
+    p.mark("Letter 10")
+    assert caplog.text.count("could not be saved") == caplog.text.count("Could not read") == 1
     assert len(json.loads(path.read_bytes())["records"]) == 5  # still the old file
     locked[0] = False
     p.mark("Letter 9")
-    assert len(json.loads(path.read_bytes())["records"]) == 7
+    assert len(json.loads(path.read_bytes())["records"]) == 8
 
 
 def test_a_damaged_memory_does_not_stop_the_window(tmp_path, caplog):

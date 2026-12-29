@@ -62,14 +62,15 @@ class ProgressStore:
         self.load()
 
     def load(self) -> None:
-        self._unread = False
+        before, self._unread = self._unread, False
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             records = dict(data.get("records", {}))
         except FileNotFoundError:
             return  # the first start
         except OSError as exc:
-            log.warning("Could not read your progress (%s): %s", self.path, exc)
+            if not before:  # said once
+                log.warning("Could not read your progress (%s): %s", self.path, exc)
             self._unread = True
             return
         except (ValueError, TypeError, AttributeError) as exc:
@@ -101,6 +102,9 @@ class ProgressStore:
             self.load()
             self.records.update(new)
             if self._unread:
+                if not self._save_failed:
+                    log.warning("Your progress could not be saved (%s): the file there cannot be read", self.path)
+                self._save_failed = True
                 return
         with self._lock:
             payload = {"game": self.game, "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
