@@ -68,6 +68,8 @@ from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
 from calibration import HudOverrides
 import custom_games
+from setup_check import Facts, first_start, note_first_start
+from setup_dialog import SetupDialog
 
 log = logging.getLogger("leonida")
 from paths import LOG_DIR  # noqa: E402 - per-OS data folder
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Leonida Autopilot")
         self.resize(1560, 920)
         self.settings = QSettings("Leonida", "Autopilot")
+        note_first_start(self.settings)
         self.bridge = Bridge()
         self.controller: Controller | None = None  # created at START, per the dry-run box
         self.copilot: Copilot | None = None  # the player's own controller, passed through the virtual pad
@@ -255,7 +258,11 @@ class MainWindow(QMainWindow):
             header.addSpacing(6)
         self.about_btn = _button("About", "ghost", 30)
         self.about_btn.setToolTip(f"Made by {AUTHOR} · version, links and updates")
+        self.setup_btn = _button("Check my setup", "ghost", 30)
+        self.setup_btn.setToolTip("Is everything there that Leonida needs? Looks at the controller program, the picture, "
+                                  "the minimap and the AI, and says how to fix what is missing. Presses nothing.")
         header.addSpacing(4)
+        header.addWidget(self.setup_btn)
         header.addWidget(self.about_btn)
         outer.addLayout(header)
 
@@ -959,6 +966,8 @@ class MainWindow(QMainWindow):
         self._refresh_recordings()
         self._about: AboutDialog | None = None
         self.about_btn.clicked.connect(self.on_about)
+        self._setup: SetupDialog | None = None
+        self.setup_btn.clicked.connect(self.on_check_setup)
         self.bridge.update_checked.connect(self.on_update_checked)
         self.bridge.update_staged.connect(self.on_update_staged)
         last = float(self.settings.value("update_last_check", 0) or 0)
@@ -1009,6 +1018,46 @@ class MainWindow(QMainWindow):
         b.stopped.connect(self.on_agent_stopped)
         b.guide_done.connect(self.on_guide_done)
         b.hotkey.connect(self.on_emergency)
+
+    def first_start(self) -> None:
+        """Somebody who has never used Leonida sees the setup check once."""
+        if first_start(self.settings):
+            QTimer.singleShot(1500, self.on_check_setup)  # by then the picture is there, if there is one
+
+    def on_check_setup(self) -> None:
+        if self.agent is not None and self.agent.running:
+            QMessageBox.information(self, "Check my setup", "Stop the agent first.")
+            return
+        if self._setup is None:
+            self._setup = SetupDialog(self, self._setup_facts, self._to_controller_test)
+            ui.style_title_bar(self._setup)
+        self._setup.show()
+        self._setup.raise_()
+        self._setup.check()
+
+    def _setup_facts(self) -> Facts:
+        """What this window knows about the setup; setup_check looks up the rest."""
+        cap = self._preview_cap
+        frame = cap.grab() if cap is not None else None
+        tracker = GpsTracker(self._vision()[0])
+        if frame is not None:
+            tracker.analyze(frame)
+        prov = self._prov()
+        return Facts(pad_type=self._pad_type(), pc_game=self._profile().captures_game_window,
+                     card=self._source().startswith(CARD_PREFIX), titles=self._titles(), frame=frame,
+                     capture_error=getattr(cap, "error", None) or "", minimap=tracker.shown,
+                     own_pad_plugged=self.controller is not None and not self.controller.dry_run,
+                     copilot=self.copilot is not None,
+                     copilot_pads=tuple(p.name for p in self.copilot.pads) if self.copilot is not None else (),
+                     provider=prov, provider_name=PROVIDERS[prov].name, local_ai=PROVIDERS[prov].local,
+                     base_url=self.base_url.text().strip())
+
+    def _to_controller_test(self) -> None:
+        self.tabs.setCurrentIndex(self.tabs.indexOf(self.test_press_btn.parentWidget()))
+        self.test_btn_pick.setCurrentText("START")
+        self.test_press_btn.setFocus()
+        self._log("Controller test: turn your own controller off, untick Dry run (below the tabs), then press \"Press once\" "
+                  "next to Test input. The game's pause menu should open.")
 
     def _update_mode_pill(self) -> None:
         if self.dry_run.isChecked():
@@ -2931,6 +2980,8 @@ def main() -> int:
     ui.apply_theme(app)
     win = MainWindow()
     win.show()
+    if not testing:
+        win.first_start()
     watchdog = crashlog.FreezeWatchdog()  # writes every thread's stack to crash.log if the window hangs
     beat = QTimer()
     beat.timeout.connect(watchdog.beat)

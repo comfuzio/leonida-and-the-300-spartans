@@ -82,6 +82,7 @@ QPushButton:pressed {{ background: {SURFACE_2}; }}
 QPushButton:disabled {{ color: {FAINT}; background: {SURFACE_2}; border: 1px solid {SURFACE_3}; }}
 QPushButton#primary {{ background: {ACCENT}; color: #04211d; border: none; font-size: 11pt; }}
 QPushButton#primary:hover {{ background: {ACCENT_HOVER}; }}
+QPushButton#primary:disabled {{ background: {SURFACE_2}; color: {FAINT}; border: 1px solid {SURFACE_3}; }}
 QPushButton#secondary {{ color: {WARN}; font-size: 11pt; }}
 QPushButton#ghost {{ background: transparent; font-size: 11pt; }}
 QPushButton#danger {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #dc2626, stop:1 #b91c1c);

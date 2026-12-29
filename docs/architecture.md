@@ -71,6 +71,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
 | `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
 | `app.py` | PySide6 GUI |
+| `setup_check.py`, `setup_dialog.py` | "Check my setup": what is missing on this PC and how to fix it. Only looks |
 | `about.py`, `version.py` | About box, version number and project links |
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 | `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |
