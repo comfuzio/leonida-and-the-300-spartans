@@ -73,6 +73,7 @@ class World:
         self.agent, self.logs, *_ = make_agent(tmp_path)
         self.agent.cfg.couple = True
         self.pad = self.agent.pad = DryPad()
+        self.pad.dry_run = False  # else it does not even start; there is still no real pad to send to
         self.now = 100.0
         monkeypatch.setattr(agent_mod.time, "monotonic", lambda: self.now)
         self.menu, self.near, self.spoil = menu, near, spoil

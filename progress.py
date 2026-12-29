@@ -31,7 +31,8 @@ def normalize(name: str) -> str:
     """'Letter Scrap #12', 'letter scrap no. 12', 'Letter Scrap 12/50' -> 'letter scrap 12'."""
     s = name.lower()
     s = re.sub(r"(\d+)\s*/\s*\d+", r"\1", s)  # "7/50" -> "7"
-    s = re.sub(r"[^a-z0-9\u0370-\u03ff\u1f00-\u1fff]+", " ", s)  # Latin and Greek letters, digits
+    # Latin letters without accents, digits, and the letters of every other script
+    s = "".join(c if c.isascii() and c.isalnum() or c >= "\u0250" and c.isalnum() else " " for c in s)
     words = [w for w in s.split() if w not in _NUM_WORDS and w not in ("collected", "found", "the")]
     return " ".join(words)
 
@@ -56,18 +57,21 @@ class ProgressStore:
         self.game = game
         self._lock = threading.Lock()
         self._save_failed = False
+        self._unread = False  # the file is there, but could not be read
         self.records: dict[str, Record] = {}
         self.load()
 
     def load(self) -> None:
+        before, self._unread = self._unread, False
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             records = dict(data.get("records", {}))
         except FileNotFoundError:
             return  # the first start
         except OSError as exc:
-            log.warning("Could not read your progress (%s): %s", self.path, exc)
-            self._keep_copy()
+            if not before:  # said once
+                log.warning("Could not read your progress (%s): %s", self.path, exc)
+            self._unread = True
             return
         except (ValueError, TypeError, AttributeError) as exc:
             log.warning("Your progress file is damaged (%s): %s", self.path, exc)
@@ -93,6 +97,15 @@ class ProgressStore:
             log.warning("No copy of it could be kept: %s", exc)
 
     def save(self) -> None:
+        if self._unread:  # writing now would delete what is in the file
+            new = dict(self.records)
+            self.load()
+            self.records.update(new)
+            if self._unread:
+                if not self._save_failed:
+                    log.warning("Your progress could not be saved (%s): the file there cannot be read", self.path)
+                self._save_failed = True
+                return
         with self._lock:
             payload = {"game": self.game, "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
                        "records": {k: asdict(v) for k, v in sorted(self.records.items())}}
@@ -111,7 +124,7 @@ class ProgressStore:
         """Key of the record for an item. ``uid`` (guide address + '#' + target id) is the item's own
         record; without one, the name decides. A name also finds items recorded under a uid, so a plan
         made from another guide skips them too."""
-        plain = normalize(name)
+        plain = normalize(name) or name.strip().lower()
         found = [k for k in (UID_PREFIX + uid if uid else "", plain) if k and k in self.records]
         if not found and not uid and plain:
             found = [k for k, r in self.records.items() if k.startswith(UID_PREFIX) and normalize(r.name) == plain]
@@ -129,7 +142,7 @@ class ProgressStore:
              note: str = "", uid: str = "") -> tuple[Record, bool]:
         """Record an outcome. Returns (record, is_new) where is_new is False when it was already done
         (so repeated sightings of the same on-screen toast are not counted twice)."""
-        key = UID_PREFIX + uid if uid else normalize(name)
+        key = UID_PREFIX + uid if uid else normalize(name) or name.strip().lower()
         if not key:
             raise ValueError("empty name")
         old = self.get(name, uid)

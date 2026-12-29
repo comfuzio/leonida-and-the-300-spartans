@@ -199,7 +199,7 @@ def test_a_window_that_is_minimised_closed_or_cannot_be_copied(window):
 def test_a_stream_whose_window_changed_its_size(window):
     old, new = LIGHT, np.full((400, 900, 3), 60, np.uint8)
     new[20:380, 100:740] = np.random.default_rng(2).integers(90, 255, (360, 640, 3))
-    stream = NS(newest=Newest(), closed=False, name="s", crop=(0.1, 0.1, 0.9, 0.9), latest=None, frame_t=1.0, stop=lambda: None)
+    stream = NS(newest=Newest(), closed=False, name="s", resized=0, crop=(0.1, 0.1, 0.9, 0.9), latest=None, frame_t=1.0, stop=lambda: None)
     window.cap.grab()
     window.cap._wgc, window.cap.crop = stream, stream.crop
     stream.latest = lambda: old

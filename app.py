@@ -35,7 +35,8 @@ from autodrive import GTA_VI_COMBO, OLD_COMBO, ROLL_GAS, combo_text, press_plan
 from achievement_planner import PlanResult, plan_achievement, plan_from_guide, plan_without_ai
 from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, MAX_FPS, GlobalHotkey, list_capture_devices, make_capture
-from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
+from ai_providers import (DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, price_known,
+                          verify_key)
 from claude_brain import DEFAULT_MODEL, Action, estimate_cost, system_rules
 from controller import BUTTONS, pad_choices
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
@@ -146,6 +147,8 @@ class MainWindow(QMainWindow):
         self.footage: FootageRecorder | None = None
         self._last_report = None
         self._last_preview = 0.0
+        self._reflexes_t = 0.0
+        self._test_n = 0  # another number: what is left of a controller test must not be pressed any more
         self._watched = True  # the window is on the screen; the agent's thread reads it
         self._state = "idle"
 
@@ -494,7 +497,8 @@ class MainWindow(QMainWindow):
         self.stream_delay.setToolTip("How long the game's picture is on its way to this PC, and a button press back. Leonida "
                                      "steers and brakes for where the car will be by then. Remote Play: about 100. "
                                      "A game on this PC: 0. Too much makes the car turn in too early.")
-        self.stream_delay.setValue(self.settings.value("stream_delay", plat.stream_delay_ms, type=int))
+        self.stream_delay.setValue(self._saved_delay(plat))
+        self._delay_for = plat.key  # tuned for each platform on its own
         cf.addRow("Picture is", self.stream_delay)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
@@ -969,6 +973,10 @@ class MainWindow(QMainWindow):
         self.model.currentIndexChanged.connect(
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
         self._on_provider_changed()
+        for changed in (self.max_cost.valueChanged, self.stream_delay.valueChanged, self.keep_distance.toggled):
+            changed.connect(lambda _=None: self._live_settings())
+        # A window is opened for so many pictures per second, and Start takes over the preview's.
+        self.max_fps.editingFinished.connect(self._on_max_fps)
         self.start_btn.clicked.connect(self.on_start)
         self.pause_btn.clicked.connect(self.on_pause)
         self.stop_btn.clicked.connect(self.on_stop)
@@ -2194,6 +2202,21 @@ class MainWindow(QMainWindow):
     def _pad_type(self) -> str:
         return self.pad_kind.currentData() or self._profile().pad_type
 
+    def _saved_delay(self, prof) -> int:
+        return self.settings.value(f"stream_delay/{prof.key}", prof.stream_delay_ms, type=int)
+
+    def _on_max_fps(self) -> None:
+        cap = self._preview_cap
+        if self.agent is None and cap is not None and self.max_fps.value() != self._opened_fps:
+            self._start_preview()
+
+    def _live_settings(self) -> None:
+        """These count at once, also for a run that is going on or paused."""
+        if self.agent is not None:
+            cfg = self.agent.cfg
+            cfg.max_cost, cfg.keep_distance = self.max_cost.value(), self.keep_distance.isChecked()
+            cfg.stream_delay_s = self.stream_delay.value() / 1000
+
     def _on_platform_changed(self) -> None:
         prof = self._profile()
         self.windows.setText(", ".join(window_titles_for(prof.key, self._game().key)))
@@ -2201,7 +2224,9 @@ class MainWindow(QMainWindow):
         if sys.platform == "win32" and self._pad_type() in ("ds4", "xbox"):
             kind = "xbox" if prof.captures_game_window else "ds4"  # stays with ViGEmBus, as this player chose
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(kind)))
-        self.stream_delay.setValue(prof.stream_delay_ms)
+        self.settings.setValue(f"stream_delay/{self._delay_for}", self.stream_delay.value())
+        self._delay_for = prof.key
+        self.stream_delay.setValue(self._saved_delay(prof))
         if prof.captures_game_window:
             self.source.setCurrentIndex(0)  # PC: capture the game window itself
         self._log(f"Platform: {prof.name}. {prof.note}")
@@ -2255,6 +2280,7 @@ class MainWindow(QMainWindow):
             return
         self._preview_cap = make_capture(self._source(), self._titles(), crop=crop,
                                          game=self._profile().captures_game_window, fps=self.max_fps.value())
+        self._opened_fps = self.max_fps.value()
         self._preview_cap.set_fps(PREVIEW_FPS)
         self._preview_logged = None
         self._preview_timer.start(50)
@@ -2367,6 +2393,16 @@ class MainWindow(QMainWindow):
                   "apps ignore a controller while their window is in the background.")
         return 0
 
+    def _later(self, ms: int, step) -> None:
+        """One step of a controller test, unless F12 or Start comes first."""
+        number = self._test_n
+        QTimer.singleShot(ms, lambda: step() if number == self._test_n else None)
+
+    def _end_test(self) -> None:
+        self._test_n += 1
+        self._release()
+        self.test_combo_btn.setEnabled(True)
+
     def _test_press(self) -> None:
         name = self.test_btn_pick.currentText()
         if not self._test_allowed(f"one {name} press"):
@@ -2383,7 +2419,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1500, self._unplug_after_test)
             self._log(f"Test input: pressed {name} once ({PAD_LABELS.get(pad.pad_type, pad.pad_type)}).")
 
-        QTimer.singleShot(delay, press)
+        self._later(delay, press)
 
     def _test_combo(self) -> None:
         try:
@@ -2405,14 +2441,14 @@ class MainWindow(QMainWindow):
         delay = self._focus_input_window()
         self._log(f"Test input: sending {text}")
         if rolls:  # a firm press starts the engine, gentle gas keeps it rolling
-            QTimer.singleShot(delay, lambda: pad.set_axes(rt=0.7))
-            QTimer.singleShot(delay + 500, lambda: pad.set_axes(rt=ROLL_GAS))
+            self._later(delay, lambda: pad.set_axes(rt=0.7))
+            self._later(delay + 500, lambda: pad.set_axes(rt=ROLL_GAS))
             delay += 2500
         for op, name, pause in press_plan(steps, 0.6):  # all on the GUI timer
-            QTimer.singleShot(delay, lambda f=pad.hold if op == "hold" else pad.release, n=name: f(n))
+            self._later(delay, lambda f=pad.hold if op == "hold" else pad.release, n=name: f(n))
             delay += int(pause * 1000)
-        QTimer.singleShot(delay, pad.release_all)
-        QTimer.singleShot(delay, lambda: (self.test_combo_btn.setEnabled(True),
+        self._later(delay, pad.release_all)
+        self._later(delay, lambda: (self.test_combo_btn.setEnabled(True),
                                           self._log("Test input: sequence done."),
                                           self._unplug_after_test()))
 
@@ -2546,7 +2582,7 @@ class MainWindow(QMainWindow):
             return
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
                              game_name=game.name, game_context=game.ai_context(),
-                             behaviour=bcfg.prompt_section())
+                             behaviour=bcfg.prompt_section(), couple=game.couple, workout=game.workout)
         prov = self._prov()
         info = PROVIDERS[prov]
         m = info.model(self._model_id())
@@ -2577,6 +2613,7 @@ class MainWindow(QMainWindow):
         brain = self._make_brain(rules)
         if brain is None:
             return
+        self._end_test()
         self._save_settings()
         # Hand the open preview capture to the agent: a capture card can only be opened once.
         cap, self._preview_cap = self._preview_cap, None
@@ -2624,6 +2661,9 @@ class MainWindow(QMainWindow):
                           "-> Find guides, or paste its address under Guide and press Fetch.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
         self._log(f"START: {what} with {brain.model} (effort {brain.effort})")
+        if cfg.max_cost > 0 and not info.local and not price_known(prov, brain.model):
+            self._log(f"WARNING: The price of {brain.model} is not known, so \"Spend at most\" cannot stop this run. Look at "
+                      "the costs on the provider's page.")
         self._refresh_queue()
         self.agent.start()
         if self.agent is None:  # nothing left to do: start() already reported stopped
@@ -2647,6 +2687,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def on_emergency(self) -> None:
+        self._end_test()
         self._release()
         if self.agent:
             self.agent.emergency()
@@ -2729,6 +2770,12 @@ class MainWindow(QMainWindow):
 
     @Slot(dict)
     def on_stats(self, s: dict) -> None:
+        if s.get("reflexes") and self._logfile is not None and time.monotonic() - self._reflexes_t > 10.0:
+            self._reflexes_t = time.monotonic()
+            try:
+                self._logfile.write(s["reflexes"])  # only in the file: nobody could read the window's log otherwise
+            except OSError:
+                self._logfile = None
         action = s["action"]
         color = {"follow_gps": ui.ACCENT, "sprint": ui.ACCENT, "walk": ui.ACCENT, "approach": ui.ACCENT, "wait": ui.MUTED, "complete": ui.SUCCESS,
                  "PAUSED": ui.WARN, "E-STOP": ui.DANGER}.get(action.split(" ")[0], ui.VIOLET)
@@ -2760,7 +2807,7 @@ class MainWindow(QMainWindow):
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
-                     ("max_fps", self.max_fps.value()), ("stream_delay", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
+                     ("max_fps", self.max_fps.value()), (f"stream_delay/{self._delay_for}", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 

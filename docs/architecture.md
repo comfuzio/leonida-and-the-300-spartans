@@ -15,7 +15,7 @@ It reads nothing from the game itself: no game files, memory reading, injection 
 capture card ─(MSMF, direct)─┐
 viewer / game window ─(WGC)──┴► frame (≤1024 px)
                                    │
-              ┌──── 24 fps, local ─┴───────────────────────────────┐
+              ┌─ up to 60/s, local ┴───────────────────────────────┐
               │ vision_gps: minimap route + compass pin → PD steer │
               │ stuck detector, button sequences (autodrive)       │
               └───────────────┬────────────────────────────────────┘

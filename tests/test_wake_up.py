@@ -134,7 +134,7 @@ def test_the_window_stream_gets_the_limit_and_the_preview_a_lower_one(monkeypatc
 
     def open_stream(_hwnd, _width, _crop, _resize, fps):
         opened.append(fps)
-        return NS(name="fake", closed=False, crop=None, frame_t=0.0, stop=lambda: None, newest=Newest(fps),
+        return NS(name="fake", closed=False, resized=0, crop=None, frame_t=0.0, stop=lambda: None, newest=Newest(fps),
                   latest=lambda: PICTURE)
 
     monkeypatch.setattr(capture._plat, "list_windows", lambda: [(1, "Asobi")])

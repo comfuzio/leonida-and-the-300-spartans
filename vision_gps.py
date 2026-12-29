@@ -959,10 +959,11 @@ class RouteAhead:
         if now - self._t > 0.5:  # a new route
             self._shift = 0.0
         self._shift += (1 - math.exp(-max(0.0, min(0.5, now - self._t)) / self.SMOOTH_S)) * (
-            later.error - reading.error - self._shift)
+            math.remainder(later.angle - reading.angle, math.tau) - self._shift)
         self._t = now
-        error = max(-1.0, min(1.0, reading.error + self._shift))
-        return replace(later, error=error, angle=error * math.pi / 2)
+        # The whole angle, also beyond 90 degrees: ``for_vehicle`` subtracts the vehicle's heading from it.
+        angle = math.remainder(reading.angle + self._shift, math.tau)
+        return replace(later, error=max(-1.0, min(1.0, angle / (math.pi / 2))), angle=angle)
 
 
 class MapSpeed:

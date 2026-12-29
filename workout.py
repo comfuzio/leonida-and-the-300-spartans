@@ -30,6 +30,7 @@ TEXT_H = (10, 48)  # height of its letters in a picture 1536 wide
 STAMINA_AREA = (0.0, 0.0, 0.30, 0.16)  # the bar is somewhere here, lying flat, of one bright colour
 BAR_W, BAR_H = 45, (3, 14)  # at least so wide, so high, in a picture 1024 wide
 # ---- timing ----
+NO_PICTURE_S = 3.0  # after Triangle: without a new picture for so long, it is given up
 FIND_S = 2.0  # look for the prompt this long
 MENU_S = 5.0  # ... for the weight or the counter after Triangle
 READ_S = 1.0  # ... for the counter before the first repetition
@@ -329,6 +330,8 @@ class Workout:
         if self._count.at is not None:
             self._go(self._lift, now)
             return Pads()
+        if f is None and now - max(self._t, self._look_t) > NO_PICTURE_S:
+            return self._end(False, "no new picture came after the exercise was started")
         if f is None or now - self._t < 0.5:  # the picture is late: the old prompt may still be there
             return Pads()
         seen = self._prompt(f, "A")

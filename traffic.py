@@ -95,8 +95,10 @@ class Detector:
         result = []
         for i in np.asarray(cv2.dnn.NMSBoxes(boxes.tolist(), best.tolist(), threshold, 0.5)).ravel():
             x, y, bw, bh = boxes[i]
-            result.append(Box(KINDS[self._kinds[kind[i]]], float(best[i]), max(0.0, x / sw), max(0.0, y / sh),
-                              min(1.0, (x + bw) / sw), min(1.0, (y + bh) / sh)))
+            box = Box(KINDS[self._kinds[kind[i]]], float(best[i]), max(0.0, x / sw), max(0.0, y / sh),
+                      min(1.0, (x + bw) / sw), min(1.0, (y + bh) / sh))
+            if box.x0 < box.x1 and box.y0 < box.y1:  # else it lies wholly in the grey border
+                result.append(box)
         return result
 
 
@@ -184,7 +186,7 @@ class Walker:
 
     def fits(self, box: Box, now: float) -> bool:
         dt, high = now - self.seen[-1][0], self.box.y1 - self.box.y0
-        return (abs(box.cx - self.box.cx) < 0.03 + 0.4 * dt and abs(math.log((box.y1 - box.y0) / max(high, 1e-3))) < 0.25 + dt)
+        return (abs(box.cx - self.box.cx) < 0.03 + 0.4 * dt and abs(math.log(max(box.y1 - box.y0, 1e-3) / max(high, 1e-3))) < 0.25 + dt)
 
     def gaps(self) -> list[tuple[float, float]]:
         return [(t, max(0.0, ahead - (OWN_FRONT_M - OWN_M))) for t, _, ahead, _ in self.seen]
@@ -197,11 +199,21 @@ class Walker:
             return False
         # As if the camera had looked the same way all the time: a turn of 1 degree moves somebody 30 m away by 0.5 m.
         side, ahead = side * np.cos(turn) + ahead * np.sin(turn), ahead * np.cos(turn) - side * np.sin(turn)
-        (speed, at), (nearer, far) = np.polyfit(t, side, 1), np.polyfit(t, ahead, 1)
+        nearer, far = np.polyfit(t, ahead, 1)
+        # In a bend the vehicle itself moves sideways, and people on the pavement would seem to walk towards it.
+        # Whether the vehicle turned or only the camera is not known, so they have to cross either way.
+        own = max(0.0, -nearer) * np.sin(turn)
+        way = np.diff(t) * (own[1:] + own[:-1]) / 2
+        bend = np.append(np.cumsum(way[::-1])[::-1], 0.0)
+        gap, comes = far - (OWN_FRONT_M - OWN_M), max(3.0, -nearer)
+        self.crosses = all([self._walks_in(t, side, gap, comes), self._walks_in(t, side - bend, gap, comes)])
+        return self.crosses
+
+    def _walks_in(self, t: np.ndarray, side: np.ndarray, gap: float, comes: float) -> bool:
+        speed, at = np.polyfit(t, side, 1)
         unsure = math.sqrt(np.sum((side - at - speed * t) ** 2) / (len(t) - 2) / np.sum((t - t.mean()) ** 2))
         towards = -math.copysign(speed, at * speed) if at * speed > 0 else abs(speed)
-        self.crosses = self._crosses(abs(at), towards, unsure, far - (OWN_FRONT_M - OWN_M), max(3.0, -nearer))
-        return self.crosses
+        return self._crosses(abs(at), towards, unsure, gap, comes)
 
     def _crosses(self, side: float, towards: float, unsure: float, gap: float, speed: float) -> bool:
         if towards < max(WALKS, 2.5 * unsure) or not 0.0 < gap < 45.0:
