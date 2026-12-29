@@ -55,6 +55,17 @@ def test_the_newest_picture_is_kept_and_made_smaller(stream):
     assert stream.latest().shape == (720, 1280, 3) and stream.latest()[0, 0, 0] == 20 and stream.frame_t > 0
 
 
+def test_the_middle_is_kept_as_sharp_as_it_came():
+    f = np.random.default_rng(1).integers(0, 255, (1080, 1920, 3), np.uint8)
+    small = capture.resize_max_width(f)
+    assert small.shape == (576, 1024, 3) and np.array_equal(small.detail, capture.part(f, *capture.DETAIL))
+    assert small.copy().detail is None and small[:100].detail is None  # it would no longer belong to it
+    wide = np.zeros((1080, 2580, 3), np.uint8)
+    wide[:, 330:-330] = f  # an ultrawide game: the same place in its middle
+    assert np.array_equal(capture.resize_max_width(wide).detail, small.detail)
+    assert getattr(capture.resize_max_width(f[:576, :1024]), "detail", None) is None
+
+
 def test_another_size_forgets_the_video_area(stream):
     stream.auto_crop = True
     stream.send(1000, 600)

@@ -26,12 +26,13 @@ from ign_scraper import Guide, combine_guides, relevant_excerpt
 from looming import EVERY_S, Looming, Turning
 from learned import LearnedSteps, fingerprint, same_screen
 from behaviours import CARE_FOR_NEED, BehaviourConfig, CareRule
+from mapindex import Finder, look as map_open
 from missions import MissionQueue, Target
 from places import place_notes
 from progress import ProgressStore, normalize
 from reflex_timing import ReflexTiming
 from reports import SessionRecorder
-from goals import Goal, Rules, Seen, posture
+from goals import Goal, Rules, Seen, others, posture
 from homing import Hunt
 from autodrive import (BRAKE_AFTER_S, BRAKE_S, CAMERA_WAIT_S, CHECK_S, GONE_S, HANDBRAKE,
                        LEAVE_COMBO, MAX_FAILS, PROMPT_S, RETRY_S, ROLL_GAS, ROUTE_S, SETTLE_S, SLOW, STILL_S,
@@ -280,7 +281,7 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
-        self.task: Couple | Workout | None = None  # a small state machine that has the pad for a moment
+        self.task: Couple | Workout | Finder | None = None  # a small state machine that has the pad for a moment
         self._task_key = ""  # the button it keeps down
         self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
@@ -522,7 +523,7 @@ class Agent:
                     self.turn_round.reset()
                     self._warm_up_stuck()
                     label = "NO PICTURE"
-                elif (self.ride or self.scan or self.task) and t0 - self._came_t > BUSY_FROZEN_S:
+                elif (self.ride or self.scan or self.task) and t0 - self._came_t > getattr(self.task, "still_s", BUSY_FROZEN_S):
                     self._stop_blind(cap.source_name)
                     label = "NO NEW PICTURE"
                 elif self._too_late(t0):
@@ -842,7 +843,7 @@ class Agent:
 
     # ------------------------------------------------------------- goals without AI (goals.py)
     def _too_late(self, now: float) -> bool:
-        """End a workout or a scan that takes longer than the rules allow."""
+        """End a map, a workout or a scan that takes longer than the rules allow."""
         if self._rules is None or self.scan is None and self.task is None:
             return False
         self._goal_t = now
@@ -870,6 +871,8 @@ class Agent:
             self._map_speed.reset()
         looked = self._look_where(frame, reading, now) if rules.looking else None
         do = rules.update(Seen(looked=looked, blind="blind" in self._told, minimap=self.gps.shown,
+                               on_the_map=(rules.looking and self.goal.find is not None and now - self._came_t < Finder.still_s
+                                           and map_open(frame) is not None),
                                route=reading.found, pin=compass.found,
                                **self._destination(frame, reading, now),
                                beside="beside" in self._told, arrived="arrived" in self._told,
@@ -889,11 +892,14 @@ class Agent:
                 self._warm_up_stuck()
             elif is_stuck and do == "drive" and now >= self._unstuck_until:
                 self._reverse(now)
-        elif do in ("work", "scan"):
+        elif do in ("work", "scan", "map"):
             self.pad.release_all()
             self._ended, self.action = None, do
             if do == "scan":
                 self.scan = Hunt(now, self.pad.rumble)
+            elif do == "map":
+                self._task_key = ""
+                self.task = Finder(self.goal.find, now, self.cfg.open_map_button, others(self.goal.find))
             else:
                 self._task_key = ""
                 self.task = Workout(self.goal.exercise, now)

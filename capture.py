@@ -111,12 +111,30 @@ def focus_window(title_substrings: Iterable[str], game: bool = False) -> str | N
         return None
 
 # --------------------------------------------------------------------- capture
+DETAIL = (0.455, 0.472, 0.545, 0.560)  # below the middle: the distance to a chosen place on the map (mapindex.py)
+
+
+class Shot(np.ndarray):
+    """A picture that was made smaller. ``detail`` is its DETAIL as sharp as it came: small digits are lost otherwise.
+    Copies and parts of the picture do not have it."""
+
+    detail: np.ndarray | None = None
+
+
 def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarray:
     h, w = frame.shape[:2]
     if w <= max_width:
         return frame
     scale = max_width / w
-    return cv2.resize(frame, (max_width, round(h * scale)), interpolation=cv2.INTER_AREA)
+    small = cv2.resize(frame, (max_width, round(h * scale)), interpolation=cv2.INTER_AREA).view(Shot)
+    small.detail = part(middle_16_9(frame), *DETAIL).copy()
+    return small
+
+
+def part(frame: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
+    """A part of the picture, given as fractions."""
+    h, w = frame.shape[:2]
+    return frame[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)]
 
 
 WIDE = 1.85  # wider than this for its height: an ultrawide PC game, not 16:9 with a few rows cut off

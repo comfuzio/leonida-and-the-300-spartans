@@ -14,10 +14,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "sim")]
 
 import goals  # noqa: E402
+import places  # noqa: E402
+import test_mapindex  # noqa: E402
 import test_scan  # noqa: E402
 import test_workout  # noqa: E402
+from capture import resize_max_width  # noqa: E402
 from goals import Goal, NoAI, Rules, Seen, plain, posture, understand  # noqa: E402
 from long_run import Sim  # noqa: E402
+from mapindex import Find  # noqa: E402
 from picture import OWN, Picture  # noqa: E402
 from profiles import GAME_PROFILES  # noqa: E402
 from test_autodrive import picture as cinema  # noqa: E402
@@ -34,13 +38,19 @@ PERSON = Box("person", 0.8, 0.46, 0.45, 0.54, 0.80)
     ("please go to the marker on the map!", Goal("marker")),
     ("Work out", Goal("workout")), ("workout", Goal("workout")), ("Do a bench press", Goal("workout", "bench_press")),
     ("kettlebell", Goal("workout", "kettlebell")), ("lift weights here", Goal("workout")),
-    ("Scan this place", Goal("scan")), ("scan the nearest WAiNK place", Goal("scan")), ("Do a scan", Goal("scan"))))
+    ("Scan this place", Goal("scan")), ("scan the nearest WAiNK place", Goal("scan")), ("Do a scan", Goal("scan")),
+    ("Go to the nearest gym", Goal("place", find=Find("gym"))), ("drive to the closest gas station.", Goal("place", find=Find("gas"))),
+    ("Go to a food place", Goal("place", find=Find("food"))), ("take me to Muscle Sands", Goal("place", find=Find("gym", "Muscle Sands"))),
+    ("go to the bantam boxing gym, Hamlet", Goal("place", find=Find("gym", "Bantam Boxing Gym"))),
+    ("Go to Duke\u2019s Iron Boxing Gym in Rockridge", Goal("place", find=Find("gym", "Duke's Iron Boxing Gym")))))
 def test_what_needs_no_ai(text, goal):
     assert understand(text, GTA) == goal
 
 
 @pytest.mark.parametrize("text", (
-    "", "Go to the nearest gym", "Go to my marker and rob the store", "go to my marker, then work out", "work out until level 5",
+    "", "Go to the nearest gym in Hamlet", "go to the nearest gym and work out", "go to the nearest car", "go to Hamlet",
+    "go to the Arrow Gas Station", "go to Zenith and steal a car", "find Muscle Sands", "go to a cafe", "Muscle Sands",
+    "go to Pizza", "Go to my marker and rob the store", "go to my marker, then work out", "work out until level 5",
     "scan all places", "scan the place near the pier", "find Letter Scrap #12", "go to my house", "don't work out", "marker",
     "go to the gym and work out", "steal a car and go to my marker"))
 def test_everything_else_is_for_the_ai(text):
@@ -50,7 +60,8 @@ def test_everything_else_is_for_the_ai(text):
 def test_other_games_leave_it_to_the_ai():
     for key, game in GAME_PROFILES.items():
         if key != "gta_vi":
-            assert not any(understand(t, game) for t in ("go to my marker", "work out", "scan this place")), key
+            assert not any(understand(t, game) for t in ("go to my marker", "work out", "scan this place", "go to the nearest gym",
+                                                           "go to Muscle Sands")), key
 
 
 # ------------------------------------------------------------------ on foot or not
@@ -180,8 +191,37 @@ def test_the_workout_and_the_scan():
     assert play(r, 0.1) == "wait" and not r.done  # it did not say how it ended: from the start
 
 
+def test_every_name_means_one_place():
+    names = goals._named()
+    assert len({f.name for f in names.values()}) > 100
+    everything = [goals._same(p.name) for p in places.load()]
+    for typed, find in names.items():
+        assert understand("go to " + typed, GTA).find == find and everything.count(goals._same(find.name)) == 1
+        assert find.name not in goals.others(find)
+
+
+def test_the_destination_first_then_the_way():
+    r = Rules(Goal("place", find=Find("gym")), 0.0)
+    assert play(r, 1.2, looked="vehicle", minimap=True) == "map" and not r.late(100.0) and r.late(300.0)
+    assert play(r, 0.1, ended=(True, "the destination is set")) == "look"
+    assert play(r, 5, looked="vehicle", minimap=True) == "look"  # the route takes a moment
+    assert play(r, 0.2, looked="vehicle", **WAY) == "drive"
+    r = Rules(Goal("place", find=Find("gym")), 0.0)
+    play(r, 1.2, looked="foot", minimap=True)
+    play(r, 1, ended=(False, "the map was not recognised"))
+    assert r.done and not r.ok and "not recognised" in r.why
+    r = Rules(Goal("place", find=Find("gym")), 0.0)  # interrupted with the map open
+    play(r, 1.2, looked="foot", minimap=True)
+    assert play(r, 0.1, again=True) == "wait"
+    assert play(r, 0.2, on_the_map=True) == "map"
+    play(r, 0.1, ended=(True, ""))
+    play(r, 12, looked="foot", minimap=True)
+    assert r.done and "no route" in r.why
+
+
 def test_a_dry_run_only_says_what_it_would_do():
-    for goal, seen in ((Goal("marker"), dict(looked="vehicle", **WAY)), (Goal("workout"), {}), (Goal("scan"), dict(looked="foot", minimap=True))):
+    for goal, seen in ((Goal("marker"), dict(looked="vehicle", **WAY)), (Goal("workout"), {}), (Goal("scan"), dict(looked="foot", minimap=True)),
+                       (Goal("place", find=Find("gym")), dict(looked="foot", minimap=True))):
         r = Rules(goal, 0.0, dry_run=True)
         want = play(r, 3, **seen)
         assert r.done and not r.ok and "dry run" in r.why and want in ("look", "wait", "brake")
@@ -199,8 +239,8 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
     rng = np.random.default_rng(1)
     wants = set()
     for n in range(1000):
-        r = Rules(Goal(("marker", "workout", "scan")[n % 3]), 0.0)
-        t, own = 0.0, ("foot", "vehicle")[n // 3 % 2]
+        r = Rules(Goal(kind := ("marker", "workout", "scan", "place")[n % 4], find=Find("gym") if kind == "place" else None), 0.0)
+        t, own = 0.0, ("foot", "vehicle")[n // 4 % 2]
         yes = lambda p: bool(rng.random() < p)  # noqa: E731
         while not r.done:
             t += rng.uniform(0.02, 0.2) if yes(0.98) else rng.uniform(0, 60)
@@ -214,7 +254,7 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
             assert want != "walk" or not r.vehicle and (s.route or s.pin) and not s.police and not s.held
             assert t < goals.TOTAL_S + 200
         assert r.why
-    assert wants == {"", "look", "drive", "walk", "work", "scan", "wait", "brake"}
+    assert wants == {"", "look", "map", "drive", "walk", "work", "scan", "wait", "brake"}
 
 
 # ------------------------------------------------------------------ from start to finish, through the real loop
@@ -581,8 +621,10 @@ def test_start_works_without_a_key(tmp_path, monkeypatch):
         w.game.setCurrentIndex(w.game.findData("gta_vi"))
         w.queue = app.MissionQueue()
         w.dry_run.setChecked(True)
-        w.objective.setText("Go to the nearest gym")
+        w.objective.setText("Go to the nearest gym in Hamlet")
         assert w.no_ai.isHidden()
+        w.objective.setText("Go to the nearest gym")
+        assert not w.no_ai.isHidden()
         w.objective.setText("Go to my marker")
         assert not w.no_ai.isHidden()
         w.on_start()
@@ -597,3 +639,80 @@ def test_start_works_without_a_key(tmp_path, monkeypatch):
         w.agent = None
         w.recorder = None
         w.close()
+
+
+# ------------------------------------------------------------------ a destination from the map's Index
+class MapTown(Town):
+    """The same town with a map (test_mapindex.py). The route is only there once the destination is set."""
+
+    def __init__(self, folder, goal, game=None, **kw):
+        super().__init__(folder, goal, **kw)
+        self.game, self.down, self.marker = game or test_mapindex.Map(), set(), False
+        self.key = self.drawn = None
+
+    def grab(self):
+        g, now = self.game, set(self.pad.state.buttons)
+        for b in now - self.down:
+            if g.map or b == "BACK":
+                g.tap(b)
+        self.down = now
+        self.marker = g.destination is not None
+        if not g.map or self.shown != "road":
+            return super().grab()
+        self.moved = self.clock.now  # the world stands still meanwhile
+        self.n += 1
+        self.each(self)
+        self.frame_t = self.clock.now
+        key = (g.open, g.group, g.kind, g.i, g.focus, g.destination, g.spoil)
+        if key != self.key:
+            self.key, self.drawn = key, resize_max_width(g.picture())
+            assert self.drawn.shape == self.draw.draw(self.me, self.line, 1).shape
+        self.frame = self.drawn
+        return self.frame
+
+
+@pytest.fixture
+def map_town(tmp_path):
+    made = []
+
+    def make(*args, **kw):
+        made.append(MapTown(tmp_path, *args, **kw))
+        return made[-1]
+    yield make
+    for t in made:
+        t.close_all()
+
+
+@pytest.mark.parametrize("text, foot, place", (("go to the nearest gym", False, "Zenith"), ("go to the nearest gas station", False, "Arrow Gas - Hamlet"),
+                                               ("go to the nearest food place", True, "Hot Dogs"), ("go to Muscle Sands", False, "Muscle Sands")))
+def test_to_a_place_from_start_to_finish(map_town, text, foot, place):
+    t = map_town(understand(text, GTA), foot=foot, road=((25, 0), (142, 0)) if foot else ((60, 0), (30, 60), (160, 0)))
+    said = t.play()
+    assert said.startswith("DONE") and "No AI was asked" in said and t.game.destination == place and not t.game.map, t.logs[-12:]
+    assert t.left < 40 and abs(t.me.speed) < 1.0 and not t.game.wrong
+    assert t.recorder.counts() == {"collected": 1}
+
+
+@pytest.mark.parametrize("spoil", ("no map", "no groups", "wrong title", "no cross", "not taken"))
+def test_it_stops_at_the_map(map_town, spoil):
+    t = map_town(understand("go to the nearest gym", GTA), game=test_mapindex.Map(spoil=spoil))
+    said = t.play()
+    assert said.startswith("STOPPED") and not t.game.map and t.game.destination is None and t.me.speed == 0.0
+    assert t.recorder.counts() == {"not_found": 1}
+
+
+@pytest.mark.parametrize("what", ("black", "gone", "frozen", "pause", "emergency"))
+def test_an_interruption_with_the_map_open(map_town, what):
+    state = NS(until=None)
+
+    def each(t):
+        if state.until is None and t.game.map and t.game.kind:
+            state.until = t.clock.now + 7
+            {"pause": lambda: t.a.set_paused(True), "emergency": t.a.emergency}.get(what, lambda: setattr(t, "shown", what))()
+        elif state.until and t.clock.now > state.until:
+            state.until, t.shown = 0, "road"
+            if t.a.paused:
+                t.a.set_paused(False)
+    t = map_town(understand("go to the nearest gym", GTA), each=each)
+    said = t.play()
+    assert said.startswith("DONE") and t.game.destination == "Zenith" and state.until == 0, t.logs[-12:]
