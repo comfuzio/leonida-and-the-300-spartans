@@ -43,6 +43,7 @@ from couple import ACTIONS as COUPLE_ACTIONS, Couple
 from defence import MASH_S, Danger
 from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
+from meditate import Meditate
 from workout import ACTIONS as WORKOUT_ACTIONS, Workout
 from vision_gps import (CompassConfig, CompassReading, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, RouteAhead, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
@@ -286,7 +287,7 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
-        self.task: Couple | Workout | Finder | Cab | None = None  # a small state machine that has the pad for a moment
+        self.task: Couple | Workout | Meditate | Finder | Cab | None = None  # a small state machine that has the pad for a moment
         self._task_key = ""  # the button it keeps down
         self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
@@ -900,7 +901,7 @@ class Agent:
                 self._warm_up_stuck()
             elif is_stuck and do == "drive" and now >= self._unstuck_until:
                 self._reverse(now)
-        elif do in ("work", "scan", "map", "cab"):
+        elif do in ("work", "calm", "scan", "map", "cab"):
             self.pad.release_all()
             self._ended, self.action = None, do
             if do == "scan":
@@ -913,7 +914,7 @@ class Agent:
                 self.task = Cab(now, self.cfg.cab_limit if rules.may_ride else 0)
             else:
                 self._task_key = ""
-                self.task = Workout(self.goal.exercise, now)
+                self.task = Meditate(now) if do == "calm" else Workout(self.goal.exercise, now)
         elif do in ("wait", "brake", "look"):
             if self.action != "wait":
                 self.steer.reset()
@@ -1923,7 +1924,7 @@ class Agent:
             self.pad.release_all()
             return
         rx = 0.4 * self.look.update(steering_source(reading, compass, prefer_compass=True), 0.5).steer if p.follow else p.rx
-        self.pad.set_axes(lx=p.lx, ly=p.ly, rx=rx, ry=0.0, lt=p.lt, rt=p.rt)
+        self.pad.set_axes(lx=p.lx, ly=p.ly, rx=rx, ry=p.ry, lt=p.lt, rt=p.rt)
         if p.keep != self._task_key:
             if self._task_key:
                 self.pad.release(self._task_key)

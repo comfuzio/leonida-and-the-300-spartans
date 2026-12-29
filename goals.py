@@ -1,7 +1,7 @@
 """Simple goals without any AI: "go to my marker", "go to the nearest gym", "take a cab to my marker", "work out",
-"scan this place" (GTA VI).
+"meditate", "scan this place" (GTA VI).
 
-Fixed rules join what Leonida can do anyway: set a destination, follow the route, take a cab, workouts, scans. ``understand``
+Fixed rules join what Leonida can do anyway: set a destination, follow the route, take a cab, workouts, meditating, scans. ``understand``
 says whether a goal is one of them; ``Rules`` decides from round to round what comes next. It only sees the answers of
 the parts that read the picture (``Seen``) and names what to do; agent.py does it. When something is unclear or takes
 too long it stops, lets go of everything and says why. It never guesses, never fights and never asks the AI.
@@ -16,19 +16,21 @@ from functools import lru_cache
 
 import cab
 import mapindex
+import meditate
 import places
 from claude_brain import Usage
 from mapindex import Find
 from traffic import RIDER, Box, _area, _overlap
 
 EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Go to the nearest gym", "gas '
-            'station" or "food place", "Work out" (stand at the equipment) and "Scan this place" (stand near it), all in '
+            'station" or "food place", "Work out" (stand at the equipment), "Meditate" (stand at the spot) and "Scan this place" (stand near it), all in '
             'GTA VI. "Take a cab to my marker" costs money of the game, up to the limit in the Controls tab.')
 
 # ---- limits, in seconds ----
 LOOK_S = 10.0  # to see where the character is
 FOOT_S, ROAD_S = 5 * 60.0, 30 * 60.0  # to walk, to drive. How far it is cannot be read from the picture
 WORK_S, SCAN_S = 4 * 60.0, 3 * 60.0
+CALM_S = meditate.MAX_S + 60.0  # it has a limit of its own
 MAP_S = mapindex.MAX_S + 30.0  # it has a limit of its own, and then closes the map
 CAB_S = cab.MAX_S + 30.0  # the same
 TOTAL_S = 40 * 60.0
@@ -46,7 +48,7 @@ RESTARTS = 5  # after a pause or a lost picture
 
 @dataclass(frozen=True)
 class Goal:
-    kind: str  # marker | place | workout | scan
+    kind: str  # marker | place | workout | meditate | scan
     exercise: str = "workout"  # bench_press | kettlebell | workout (whichever it stands at)
     find: Find | None = None  # for "place"
     cab: bool = False  # it was asked for; without that a cab is only taken when the player allows it and it is too far to walk
@@ -57,7 +59,7 @@ class Goal:
             return replace(self, cab=False).text.replace("go to", "take a cab to", 1)
         if self.find is not None:
             return f"go to {self.find.name or 'the nearest ' + _CALLED[self.find.kind]}"
-        return {"marker": "go to the marker on the map", "scan": "scan the place near by"}.get(
+        return {"marker": "go to the marker on the map", "scan": "scan the place near by", "meditate": "meditate"}.get(
             self.kind, {"bench_press": "bench press", "kettlebell": "kettlebell"}.get(self.exercise, "work out"))
 
 
@@ -67,6 +69,7 @@ _MARKER = re.compile(r"(?:(?:go|drive|walk|travel|head|get|take me|bring me|navi
                      r"|(?:follow|drive along) (?:my|the) (?:gps )?route")
 _WORKOUT = re.compile(r"(?:(?:do|start) (?:a|the|my) )?(?:work ?out|exercise|bench ?press|kettlebells?)(?: here)?"
                       r"|lift (?:the )?(?:weights?|kettlebells?)(?: here)?")
+_MEDITATE = re.compile(r"meditate(?: here)?|(?:do|start) (?:a|the|my) meditation(?: here)?")
 _SCAN = re.compile(r"scan (?:(?:the|this|a|the nearest|the closest) )?(?:wai?nk )?"
                    r"(?:place|landmark|curiosity|sculpture)(?: here| near ?by)?|(?:do|start) a (?:wai?nk )?scan(?: here)?")
 
@@ -131,6 +134,8 @@ def understand(text: str, game) -> Goal | None:
         return Goal("place", find=find)
     if game.workout and _WORKOUT.fullmatch(said):
         return Goal("workout", "bench_press" if "bench" in said else "kettlebell" if "kettle" in said else "workout")
+    if game.meditate and _MEDITATE.fullmatch(said):
+        return Goal("meditate")
     if game.scan and _SCAN.fullmatch(said):
         return Goal("scan")
     return None
@@ -195,7 +200,7 @@ class Seen:
 
 
 class Rules:
-    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"."""
+    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "calm", "scan", "wait", "brake"."""
 
     def __init__(self, goal: Goal, now: float, dry_run: bool = False, cab_alone: bool = False) -> None:
         self.goal, self.dry_run = goal, dry_run
@@ -230,7 +235,7 @@ class Rules:
     @property
     def limit(self) -> float:
         """How long the step that is running may take."""
-        return {self._work: WORK_S if self.goal.kind == "workout" else SCAN_S, self._map: MAP_S, self._cab: CAB_S}.get(self._step, TOTAL_S)
+        return {self._work: {"workout": WORK_S, "meditate": CALM_S}.get(self.goal.kind, SCAN_S), self._map: MAP_S, self._cab: CAB_S}.get(self._step, TOTAL_S)
 
     @property
     def looking(self) -> bool:
@@ -276,7 +281,7 @@ class Rules:
 
     # -- 1. where is the character?
     def _look(self, s: Seen, now: float) -> str:
-        if self.goal.kind == "workout":  # the heart beside the Triangle prompt says more than any look round
+        if self.goal.kind in ("workout", "meditate"):  # the heart beside the Triangle prompt says more than any look round
             return self._begin(now)
         if s.blind:
             return self._end(False, "the car recognition does not work here (the log file says why), so it is not clear "
@@ -333,7 +338,7 @@ class Rules:
             what = "take a cab" if ride else f"{'drive' if self.vehicle else 'walk'} to the marker"
         else:
             what = {"place": "look for it in the map's Index", "scan": "scan the place",
-                    "workout": "start the exercise"}[self.goal.kind]
+                    "workout": "start the exercise", "meditate": "start to meditate"}[self.goal.kind]
         if self.dry_run:
             return self._end(False, f"this is a dry run, else Leonida would now {what}", now)
         self.log.append(f"Now: {what}." + (" It is near enough." if self.goal.cab and self._set and not ride and not self._rode else ""))
@@ -411,7 +416,7 @@ class Rules:
             return self._end(s.ended[0], plain(s.ended[1]), now)
         if not self._sent:
             self._sent = True
-            return "work" if self.goal.kind == "workout" else "scan"
+            return {"workout": "work", "meditate": "calm"}.get(self.goal.kind, "scan")
         return self._restart(now)  # it is not running and has not said why: a lost picture or a short pause
 
 
