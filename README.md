@@ -76,6 +76,8 @@ The code, the two loops and what each file does: **[docs/architecture.md](docs/a
 6. **Choose the AI**: without one, Leonida shows the picture and can test the controller, but it does not play. In the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
 7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
 
+**Check my setup** at the top of the window does these checks for you: it says in green, yellow or red what is there and how to fix the rest. It opens by itself at the very first start, presses nothing, installs nothing and costs nothing.
+
 **F12** or the red button lets go of all controls at once.
 
 ## Download (Windows)
