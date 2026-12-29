@@ -8,7 +8,7 @@ Distances are the exception: ``distance`` says how far at least and at most.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
 
@@ -18,7 +18,17 @@ from PIL import Image, ImageDraw, ImageFont
 
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789&"
 _GLYPH = (16, 22)
+DOUBT = 0.05  # a digit that is so nearly as likely may be the right one as well
 _ALIKE = str.maketrans({"0": "o", "1": "l", "i": "l", "j": "l", "5": "s", "8": "b", "2": "z", "|": "l", "q": "o"})
+
+
+@dataclass
+class Mark:
+    """One letter of a line, looked at as if it had to be a digit."""
+    digits: str  # the likeliest digit, and all others that it may be as well; "" for a dot
+    first: bool  # a new word begins here
+    high: float  # in heights of a capital letter
+    wide: float
 
 
 @dataclass
@@ -29,6 +39,7 @@ class Line:
     w: int
     h: int
     sure: float  # mean likeness of its letters
+    marks: list[Mark] = field(default_factory=list)
 
 
 def _norm(a: np.ndarray) -> np.ndarray:
@@ -98,25 +109,37 @@ def read(gray: np.ndarray, dark: bool = False, chars: str = CHARS) -> Line | Non
         return None
     pics, wide, top, high_, names = _letters()
     ok = np.array([n in chars for n in names])
-    text, sure, last = "", [], None
+    numbers = np.array([n.isdigit() for n in names])
+    text, sure, last, marks = "", [], None, []
     for x, y, w, h in b:
         if h < 0.35 * cap:
             if y > base - 0.35 * cap and w < 0.4 * cap and text:
                 text += "."
+                marks.append(Mark("", False, h / cap, w / cap))
                 last = x + w
             continue
         n = _norm(g[y:y + h, x:x + w])
         like = pics @ n - 0.25 * np.abs(wide - np.log(w / h)) - 0.6 * np.abs(top - (y - y0) / cap) - 0.6 * np.abs(high_ - h / cap)
+        first = last is None or x - last > 0.28 * cap
+        marks.append(Mark(_digits(like, numbers, names), first, h / cap, w / cap))
         like[~ok] = -9
         i = int(like.argmax())
-        if last is not None and x - last > 0.28 * cap:
+        if first and last is not None:
             text += " "
         text += names[i]
         sure.append(float(like[i]))
         last = x + w
     if not sure:
         return None
-    return Line(text, round(b[0][0] / k), round(b[0][1] / k), round((b[-1][0] + b[-1][2] - b[0][0]) / k), round(cap / k), float(np.mean(sure)))
+    return Line(text, round(b[0][0] / k), round(b[0][1] / k), round((b[-1][0] + b[-1][2] - b[0][0]) / k), round(cap / k), float(np.mean(sure)), marks)
+
+
+def _digits(like: np.ndarray, numbers: np.ndarray, names: list[str]) -> str:
+    best: dict[str, float] = {}
+    for i in np.flatnonzero(numbers):
+        best[names[i]] = max(best.get(names[i], -9.0), float(like[i]))
+    ranked = sorted(best, key=best.__getitem__, reverse=True)
+    return "".join(d for d in ranked if best[d] > best[ranked[0]] - DOUBT)
 
 
 def plain(text: str) -> str:
