@@ -139,7 +139,8 @@ def progress_report(store: ProgressStore) -> Path:
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     recs = sorted(store.records.values(), key=lambda r: (r.kind, r.name.lower()))
     rows = "".join(f"<tr class='{'collected' if r.done else 'not_found'}'><td>{html.escape(r.kind)}</td>"
-                   f"<td><b>{html.escape(r.name)}</b></td><td>{html.escape(r.status.replace('_', ' '))}</td>"
+                   f"<td><b>{html.escape(r.name)}</b></td><td>{html.escape(r.status.replace('_', ' '))}"
+                   f"{' ' + html.escape(r.note) if r.kind == 'trophy' and r.note else ''}</td>"
                    f"<td>{html.escape(r.how)}</td><td>{html.escape(r.at)}</td></tr>" for r in recs) \
         or "<tr><td colspan=5>Nothing recorded yet.</td></tr>"
     tiles = "".join(f"<div class='tile'><div class='v'>{v}</div><div class='k'>{html.escape(k)}</div></div>"

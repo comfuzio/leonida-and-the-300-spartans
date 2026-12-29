@@ -61,6 +61,7 @@ from leonida_guides import same_game
 from missions import MissionQueue, Target
 from ign_scraper import covers, numbered_item
 from learned import FAILED, open_steps
+from trophy_dialog import TrophyDialog
 from notes_dialog import NotesDialog
 from places import place_notes
 from progress import ProgressStore
@@ -906,18 +907,21 @@ class MainWindow(QMainWindow):
         self.report_btn.setToolTip("Open the report of the last session (finds, skips, trophies, cost)")
         self.progress_btn = _button("Progress report", "", 32)
         self.progress_btn.setToolTip("All-time list of what is recorded as collected / unlocked")
+        self.trophies_btn = _button("Trophy list", "", 32)
+        self.trophies_btn.setToolTip("Read the PS5's trophy list from the picture into your records, without AI")
         self.clear_log_btn = _button("Clear log", "", 32)
         self.clear_log_btn.setToolTip("Empty the log on screen (for a fresh retry or a clean screenshot). "
                                       "The log file in the log folder keeps everything.")
         self.clear_log_btn.clicked.connect(self.on_clear_log)
-        # "Clear log" acts on the log itself, so it sits in the card header; the three report buttons
+        # "Clear log" acts on the log itself, so it sits in the card header; the report buttons
         # then fit on one row of the ~470 px panel without clipping.
         self.clear_log_btn.setStyleSheet("padding: 3px 12px;")
         log_head.addWidget(self.clear_log_btn)
         log_btns = QHBoxLayout()
         log_btns.setSpacing(8)
-        for b in (self.report_btn, self.progress_btn, self.logs_btn):
+        for b in (self.report_btn, self.progress_btn, self.trophies_btn, self.logs_btn):
             b.setMinimumHeight(36)
+            b.setStyleSheet("padding: 3px 6px;")  # four of them
             log_btns.addWidget(b, 1)
         log_card.body.addLayout(log_btns)
         rl.addWidget(log_card, 1)
@@ -940,6 +944,7 @@ class MainWindow(QMainWindow):
         self.q_clear_btn.clicked.connect(self.on_queue_clear)
         self.report_btn.clicked.connect(self.on_open_report)
         self.progress_btn.clicked.connect(self.on_progress_report)
+        self.trophies_btn.clicked.connect(self.on_trophy_list)
         self.bridge.plan_done.connect(self.on_plan_done)
         self.bridge.plan_needs_ai.connect(self._plan_with_ai)
         self.bridge.guide_queue.connect(self.on_guide_queue)
@@ -1651,6 +1656,17 @@ class MainWindow(QMainWindow):
         self.store.load()
         path = progress_report(self.store)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def on_trophy_list(self) -> None:
+        self.store.load()
+        known = [r.name for r in self.store.records.values() if r.kind == "trophy"]
+        known += [t.name for t in self.queue.targets if t.kind == "trophy"]
+        dlg = TrophyDialog(self.store, lambda: self._preview_cap.grab() if self._preview_cap is not None else None,
+                           known, self)
+        ui.style_title_bar(dlg)
+        if dlg.exec():
+            self._log(f"Trophy list: {dlg.saved} trophies added or updated in your records.")
+            self._refresh_queue()
 
     # ------------------------------------------------------------ about / updates
     def on_about(self) -> None:
