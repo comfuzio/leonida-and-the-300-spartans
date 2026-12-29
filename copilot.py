@@ -252,6 +252,11 @@ class Copilot:
                         pad.set_state(out.forward)
                 self._stop.wait(1.0 / POLL_HZ)
         finally:
+            if self.mixer.player_has_control:  # else the last buttons stay pressed and the AI waits for ever
+                self.mixer.player_has_control = False
+                pad = self.pad_getter()
+                if pad is not None:
+                    pad.set_state(PadState())
             reader.shutdown()
 
     def _scan(self, reader, now: float) -> None:

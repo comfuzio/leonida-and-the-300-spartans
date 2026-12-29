@@ -62,7 +62,7 @@ class Street:
             self.now += 0.05
 
 
-@pytest.mark.parametrize("behind", [170.0, -170.0, 120.0, -120.0])
+@pytest.mark.parametrize("behind", [160.0, -160.0, 120.0, -120.0])  # nearer to 180 it may turn either way
 def test_turns_round_until_the_route_is_back(monkeypatch, tmp_path, behind):
     g = Street(monkeypatch, tmp_path, behind)
     g.run(20)
@@ -73,7 +73,7 @@ def test_turns_round_until_the_route_is_back(monkeypatch, tmp_path, behind):
 
 
 def test_backs_away_from_a_fence_without_asking_the_ai(monkeypatch, tmp_path):
-    g = Street(monkeypatch, tmp_path, 170.0, wall_at=(103.0, 108.0))
+    g = Street(monkeypatch, tmp_path, 160.0, wall_at=(103.0, 108.0))
     asked = []
     g.a._pool = NS(submit=lambda *a: asked.append(a))
     g.run(25)

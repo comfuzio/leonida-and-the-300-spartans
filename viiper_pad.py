@@ -49,9 +49,12 @@ INSTALL_HINT = ("VIIPER is not running. Install or update it in PowerShell with:
                 "Or download viiper-windows-amd64.exe from github.com/Alia5/VIIPER/releases and run it with "
                 "'install'. Then start VIIPER (tray icon) and try again.")
 LINUX_INSTALL_CMD = "curl -fsSL https://alia5.github.io/VIIPER/stable/install.sh | sh"
-LINUX_INSTALL_HINT = ("VIIPER is not running. If it is installed, start it with: sudo systemctl start viiper. "
+LINUX_START_CMD = "sudo systemctl start viiper"
+LINUX_INSTALL_HINT = (f"VIIPER is not running. If it is installed, start it with: {LINUX_START_CMD}. "
                       f"If not, install or update it with: {LINUX_INSTALL_CMD} - this also sets up the usbip tool, "
                       "the vhci-hcd kernel module and the service. See the README's Linux section.")
+USBIP_HINT = ("The usbip tool is missing or does not fit your kernel. Install it (Ubuntu: "
+              "sudo apt install linux-tools-$(uname -r); Debian, Arch, Fedora: package usbip) and try again.")
 VHCI = Path("/sys/devices/platform/vhci_hcd.0")  # there once the kernel's USB/IP client is loaded
 
 
@@ -70,16 +73,23 @@ def _usbip_works() -> bool:
         return False
 
 
-def attach_hint() -> str:
-    """Linux: why a running VIIPER could not plug the controller in."""
+def attach_problem() -> tuple[str, str]:
+    """Linux: what will keep VIIPER from plugging a controller in, and the command against it ("" if nothing)."""
     if not VHCI.exists():
-        return ("The kernel module vhci-hcd is not loaded. Load it now and at every start with: "
+        return ("The kernel module vhci-hcd is not loaded. Load it now and at every start with:",
                 "sudo modprobe vhci-hcd && echo vhci-hcd | sudo tee /etc/modules-load.d/viiper.conf")
     if not _usbip_works():
-        return ("The usbip tool is missing or does not fit your kernel. Install it (Ubuntu: "
-                "sudo apt install linux-tools-$(uname -r); Debian, Arch, Fedora: package usbip) and try again.")
+        return USBIP_HINT, "sudo apt install linux-tools-$(uname -r)"
+    return "", ""
+
+
+def attach_hint() -> str:
+    """Linux: why a running VIIPER could not plug the controller in."""
+    text, command = attach_problem()
+    if text:
+        return text if text == USBIP_HINT else f"{text} {command}"
     return ("Plugging in needs root, so VIIPER has to run as the system service: quit a VIIPER that you started "
-            "yourself, then: sudo systemctl start viiper.")
+            f"yourself, then: {LINUX_START_CMD}.")
 
 # ------------------------------------------------------------------ encoders
 _XBOX_BITS = {"DPAD_UP": 0x0001, "DPAD_DOWN": 0x0002, "DPAD_LEFT": 0x0004, "DPAD_RIGHT": 0x0008,
@@ -275,7 +285,7 @@ class ViiperPad:
             self.dev = str(dev["devId"])
             sock = socket.create_connection((host, port), timeout=3.0)
             sock.sendall(f"bus/{self.bus}/{self.dev}\0".encode())
-            sock.settimeout(None)
+            sock.settimeout(SEND_TIMEOUT)  # without it a VIIPER that hangs would block Stop as well
             self._sock = sock
         except Exception:
             self._remove_bus()
@@ -339,7 +349,7 @@ class ViiperPad:
         try:
             sock.shutdown(socket.SHUT_WR)
         except OSError:
-            pass
+            pass  # the other side has closed it already
         self._drainer.join(timeout=1.0)
         try:
             sock.close()

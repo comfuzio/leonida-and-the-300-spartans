@@ -15,7 +15,7 @@ It reads nothing from the game itself: no game files, memory reading, injection 
 capture card ─(MSMF, direct)─┐
 viewer / game window ─(WGC)──┴► frame (≤1024 px)
                                    │
-              ┌──── 24 fps, local ─┴───────────────────────────────┐
+              ┌─ up to 60/s, local ┴───────────────────────────────┐
               │ vision_gps: minimap route + compass pin → PD steer │
               │ stuck detector, button sequences (autodrive)       │
               └───────────────┬────────────────────────────────────┘
@@ -39,8 +39,17 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `shooting_range.py`, `tools/range_sim.py` | Groundwork, not used by the app yet: whom to shoot at a range and when, and a pretended range to try it |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `goals.py` | Simple goals without any AI: which sentences count, and the fixed rules from step to step |
+| `mapindex.py` | Sets a destination with the map's Index: goes through the lists with the D-pad, checks every press on the screen, compares the distances |
+| `cab.py` | Books a RydeMe cab on the phone, walks to it, gets in and waits until the ride is over; checks every step on the screen |
+| `minimap_icons.py` | Finds the waiting cab and the ring round the destination on the minimap, with drawn pictures of them |
+| `menutext.py` | Reads one line of menu text, and the distance on the map, by comparing it with drawn letters (no model, no download) |
 | `homing.py` | Walks closer to a place to scan by the controller's vibration |
+| `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |
+| `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
+| `workout.py` | Bench press and kettlebell: starts, lifts at the right pace, reads the counter and stops when it is full |
+| `fitness.py` | Reads the phone's Fitness app from a tilted phone (level, ring, goal, workout window) and picks the next kind of exercise. Tried on drawn pictures only, not used by the agent yet |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
 | `autodrive.py` | The game's own autodrive: button presses, and what the cinematic camera's bars and prompt say about it |
 | `behaviours.py` | Behaviour tab settings: polite / de-escalation rules for the AI, care detours, characters |
@@ -62,6 +71,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
 | `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
 | `app.py` | PySide6 GUI |
+| `setup_check.py`, `setup_dialog.py` | "Check my setup": what is missing on this PC and how to fix it. Only looks |
 | `about.py`, `version.py` | About box, version number and project links |
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |
 | `build.py` | Builds, self-tests and zips the packaged Windows app (PyInstaller) |

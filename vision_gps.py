@@ -11,9 +11,14 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 import cv2
 import numpy as np
+
+from capture import width_16_9
+
+TUNED_AT = 24.0  # pictures per second when the steering below was tuned; it works the same at any other rate
 
 HsvRange = tuple[tuple[int, int, int], tuple[int, int, int]]
 
@@ -68,7 +73,7 @@ class MinimapConfig:
     # arrow (white on a black disc, always at ``center``) to tell which size is on screen, or that
     # the game is hiding the minimap; ``roi``/``center`` above is the first candidate.
     alternatives: tuple[MinimapLayout, ...] = ()
-    hide_after: int = 10  # frames without the arrow before the minimap counts as hidden
+    hide_after_s: float = 0.4  # so long without the arrow before the minimap counts as hidden
 
 
 @dataclass
@@ -88,6 +93,40 @@ class GpsReading:
     # far along the route (fractions of the minimap half-size; about 40 m each on GTA VI's big minimap).
     turn: float = 0.0
     turn_at: float = math.inf
+    # The route's points in pixels from the player's arrow, AIM_STEP apart, and what is needed to aim at them.
+    way: tuple[tuple[float, float], ...] = ()
+    half: float = 1.0  # the minimap's half-size in pixels
+    aim_off: float = 3.0  # pixels
+
+    def after(self, lead: float) -> "GpsReading":
+        """The same route as it will look when the vehicle has followed it for another ``lead`` (minimap
+        half-sizes). The picture is late: by the time the stick moves, the vehicle is there already. It keeps
+        its distance from the line on the way, and turns as much as the road does."""
+        lead = min(lead, MOST_LEAD)
+        steps = lead / AIM_STEP
+        if not self.found or lead <= 0.0 or len(self.way) <= BEND + 1:
+            return self
+        way, last = self.way, len(self.way) - 1
+
+        def at(i: float) -> tuple[float, float]:
+            a, part = min(int(i), last), i % 1
+            b = min(a + 1, last)
+            return way[a][0] * (1 - part) + way[b][0] * part, way[a][1] * (1 - part) + way[b][1] * part
+
+        def direction(i: float) -> float:
+            (x0, y0), (x1, y1) = at(i), at(min(i + BEND, last))
+            return math.atan2(x1 - x0, y0 - y1)
+
+        (x0, y0), (x1, y1) = way[0], at(steps)
+        bend = math.remainder(direction(steps) - direction(0), math.tau)
+        px, py, c, s = x1 - x0, y1 - y0, math.cos(bend), math.sin(bend)
+        first = round(steps)
+        most = len(way) - round(MOST_LEAD / AIM_STEP)  # as far beyond the vehicle as without a delay
+        x, y = aim_point([((x - px) * c + (y - py) * s, (y - py) * c - (x - px) * s)
+                          for x, y in way[first:first + max(1, most)]], (0.0, 0.0), self.aim_off)
+        angle = math.atan2(x, -y)
+        return replace(self, angle=angle, error=max(-1.0, min(1.0, angle / (math.pi / 2))),
+                       turn_at=max(0.0, self.turn_at - lead))
 
     def for_vehicle(self) -> "GpsReading":
         """The same route with the error measured from the vehicle's nose instead of the camera."""
@@ -97,6 +136,8 @@ class GpsReading:
         return replace(self, error=max(-1.0, min(1.0, turn / (math.pi / 2))))
 
 
+BEND = 6  # steps over which the road's direction is measured
+AIM_STEP, MOST_LEAD = 0.05, 0.3  # minimap half-sizes; 0.3 is 0.4 s at 100 km/h on GTA VI's big minimap
 TURN_STEP, TURN_REACH = 0.15, 1.65  # the route is measured every step up to there (minimap half-sizes)
 SHARP_TURN = math.radians(45)  # gentler bends need no braking
 
@@ -129,7 +170,45 @@ def aim_point(way: list[tuple[float, float]], player: tuple[float, float], off: 
     return best
 
 
+@lru_cache(maxsize=8)
+def _wide_layouts(layouts: tuple[MinimapLayout, ...], part: float) -> tuple[MinimapLayout, ...]:
+    """Where the minimap can be in an ultrawide picture, of which 16:9 would be this ``part``: in the corner, or
+    where 16:9 has it. Nobody knows, so the player arrow has to tell."""
+    return tuple(MinimapLayout((left + lay.roi[0] * part, lay.roi[1], left + lay.roi[2] * part, lay.roi[3]), lay.center)
+                 for left in (0.0, (1.0 - part) / 2) for lay in layouts)
+
+
+def _washed_out(gray: np.ndarray) -> tuple[float, float] | None:
+    """(black, white) of a part of the picture with a HUD arrow in it, when neither is what it should be: HDR
+    that is shown without being converted. None for a normal picture: the arrow and its disc are black and white."""
+    lo, hi, _, _ = cv2.minMaxLoc(gray)
+    return (lo, hi) if lo > 36 and 60 < hi - lo and hi < 225 else None
+
+
+def _restored(picture: np.ndarray, levels: tuple[float, float] | None) -> np.ndarray:
+    """The picture with its black and white where they belong, so that the measured colours hold again."""
+    if levels is None:
+        return picture
+    lo, hi = levels
+    return cv2.LUT(picture, np.uint8(np.clip(15 + (np.arange(256) - lo) * min(1.7, 235 / (hi - lo)), 0, 255)))
+
+
 _RING = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+
+
+def _gray_around(frame: np.ndarray, layouts: tuple[MinimapLayout, ...]) -> np.ndarray:
+    """A grey picture as large as the frame, but only filled in where the minimap can be: the rest is not
+    needed and takes most of the time."""
+    h, w = frame.shape[:2]
+    gray = np.zeros((h, w), np.uint8)
+    for lay in layouts:
+        x0, y0, x1, y1 = lay.roi
+        room = 0.15 * (y1 - y0) * h + 4  # an arrow at the edge of the box
+        ax, bx = max(0, int(x0 * w - room)), min(w, int(x1 * w + room))
+        ay, by = max(0, int(y0 * h - room)), min(h, int(y1 * h + room))
+        if ax < bx and ay < by:
+            gray[ay:by, ax:bx] = cv2.cvtColor(frame[ay:by, ax:bx], cv2.COLOR_BGR2GRAY)
+    return gray
 
 
 def _arrow_score(gray: np.ndarray, lay: MinimapLayout) -> int:
@@ -149,16 +228,14 @@ def _disc_score(gray: np.ndarray, cx: float, cy: float, radius: float) -> int:
     if not (pad < cx < w - pad - 1 and pad < cy < h - pad - 1):
         return 0
     core = max(1, round(radius / 2.2))
-    best = 0
-    for dx in (-1, 0, 1):
-        for dy in (-1, 0, 1):
-            px, py = round(cx) + dx, round(cy) + dy
-            ring = gray[np.rint(py + radius * np.sin(_RING)).astype(int),
-                        np.rint(px + radius * np.cos(_RING)).astype(int)]
-            centre = gray[py - core:py + core + 1, px - core:px + core + 1]
-            best = max(best, int(centre.max()) - int(np.percentile(ring, 80)),
-                       int(np.percentile(ring, 20)) - int(centre.min()))
-    return best
+    # All nine places at once: one call for each of them takes three times as long.
+    px = (round(cx) + np.array([-1, -1, -1, 0, 0, 0, 1, 1, 1]))[:, None]
+    py = (round(cy) + np.array([-1, 0, 1, -1, 0, 1, -1, 0, 1]))[:, None]
+    rings = gray[np.rint(py + radius * np.sin(_RING)).astype(int), np.rint(px + radius * np.cos(_RING)).astype(int)]
+    low, high = np.percentile(rings, (20, 80), axis=1).astype(int)
+    yy, xx = np.mgrid[-core:core + 1, -core:core + 1].reshape(2, 1, -1)
+    centres = gray[py + yy, px + xx].astype(int)
+    return max(0, int((centres.max(axis=1) - high).max()), int((low - centres.min(axis=1)).max()))
 
 
 _ARROW_N = 96  # side of the arrow picture below
@@ -183,7 +260,7 @@ _ARROW = _arrow_picture()
 _ANGLES = np.deg2rad(np.arange(0, 360, 5)).astype(np.float32)
 
 
-def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
+def _arrow_heading(gray: np.ndarray, lay: MinimapLayout, least: float = 0.8) -> float | None:
     """Which way the player arrow points: radians, 0 = minimap up, + = right. Compares the arrow with
     a picture of it at every angle; it is only ~6 pixels tall, too few to look for its tip."""
     h, w = gray.shape[:2]
@@ -231,7 +308,7 @@ def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
     seen = seen - seen.mean()
     score = want @ seen / (np.linalg.norm(want, axis=1) * float(np.linalg.norm(seen)) + 1e-6)
     i = int(np.argmax(score))
-    if score[i] < 0.8:
+    if score[i] < least:
         return None
     a, b, c = float(score[i - 1]), float(score[i]), float(score[(i + 1) % len(score)])
     bend = a - 2 * b + c
@@ -240,25 +317,31 @@ def _arrow_heading(gray: np.ndarray, lay: MinimapLayout) -> float | None:
 
 
 ARROW_CONTRAST = 140  # _disc_score on real footage: ~210 with the arrow there, under 100 without
+ARROW_WEAK = 100  # from here on it counts too if it has the arrow's shape: small and pointing sideways, or pale
+ARROW_SURE = 0.9  # how much like it: drawn arrows 0.97 and more, round specks in the scenery up to 0.83
 
 
 class _HudPresence:
     """Is this HUD part on screen? Judged by its arrow marker. An icon can cover the marker for a
-    moment, so it takes ``hide_after`` misses in a row; and if the marker was never found (unusual
+    moment, so it takes ``hide_after_s`` without it; and if the marker was never found (unusual
     HUD), its absence proves nothing and the part counts as visible."""
 
     def __init__(self) -> None:
         self.hidden = False
         self.seen = False  # ever
         self._misses = 0
+        self._seen_t = 0.0
+        self.score = 0  # of the last picture
 
-    def update(self, score: int, hide_after: int) -> bool:
+    def update(self, score: int, hide_after_s: float, now: float) -> bool:
         """Feed one frame's marker score; returns True when the marker is there now."""
+        self.score = score
         if score >= ARROW_CONTRAST:
-            self.seen, self._misses, self.hidden = True, 0, False
+            self.seen, self._misses, self.hidden, self._seen_t = True, 0, False, now
             return True
         self._misses += 1
-        self.hidden = self.seen and self._misses >= hide_after
+        # After a gap in the video one picture alone does not count.
+        self.hidden = self.seen and self._misses >= 3 and now - self._seen_t >= hide_after_s
         return False
 
 
@@ -268,6 +351,8 @@ class GpsTracker:
         self.layout = 0  # which of cfg.roi + cfg.alternatives is on screen
         self._presence = _HudPresence()
         self._heading: float | None = None  # of the arrow in the current frame
+        self._levels: tuple[float, float] | None = None  # its black and white when it is washed out
+        self._wide = False  # ultrawide: the arrow has to say in every picture where the minimap is
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self._weights: np.ndarray | None = None
 
@@ -282,19 +367,40 @@ class GpsTracker:
         the arrow was never found)."""
         return self._presence.seen and not self._presence.hidden
 
-    def _pick_layout(self, frame: np.ndarray) -> MinimapLayout:
+    def _pick_layout(self, frame: np.ndarray, now: float) -> MinimapLayout:
         self._heading = None
+        self._levels, self._wide = None, False
         layouts = (MinimapLayout(self.cfg.roi, self.cfg.center), *self.cfg.alternatives)
         if len(layouts) == 1:
             return layouts[0]
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        width = width_16_9(frame)
+        if width != frame.shape[1]:
+            self._wide, layouts = True, _wide_layouts(layouts, width / frame.shape[1])
+        gray = _gray_around(frame, layouts)
         scores = [_arrow_score(gray, lay) for lay in layouts]
         best = int(np.argmax(scores))
-        if self._presence.update(scores[best], self.cfg.hide_after):
-            self._heading = _arrow_heading(gray, layouts[best])
+        score = scores[best]
+        if ARROW_WEAK <= score < ARROW_CONTRAST:
+            self._heading = _arrow_heading(gray, layouts[best], ARROW_SURE)
+            if self._heading is not None:
+                score = ARROW_CONTRAST
+        if self._presence.update(score, self.cfg.hide_after_s, now):
+            if self._heading is None:
+                self._heading = _arrow_heading(gray, layouts[best])
             if best != self.layout:
                 self.layout, self._weights = best, None
-        return layouts[self.layout]
+        self.layout = min(self.layout, len(layouts) - 1)
+        lay = layouts[self.layout]
+        if self.shown:
+            h, w = gray.shape
+            self._levels = _washed_out(gray[int(lay.roi[1] * h):int(lay.roi[3] * h), int(lay.roi[0] * w):int(lay.roi[2] * w)])
+        return lay
+
+    def again(self, last: GpsReading) -> GpsReading:
+        """No new picture has come: the last reading still holds, but the time without a minimap goes on."""
+        if self.cfg.alternatives:
+            self._presence.update(self._presence.score, self.cfg.hide_after_s, time.monotonic())
+        return GpsReading(False, 0.0, 0.0, 0, last.roi_px, last.center_px) if self.hidden else last
 
     def _lines_only(self, mask: np.ndarray, min_len: float) -> np.ndarray:
         """Drop the pieces of ``mask`` that are too short to be a route (icons, leaves)."""
@@ -309,7 +415,10 @@ class GpsTracker:
     def _points_ahead(self, mask: np.ndarray, cx: int, cy: int, reaches: list[float]) -> list[tuple[float, float]]:
         """The points this many pixels (ascending) along the route, walking along the line from the player.
         Averaging the whole visible route instead would cut across bends and react to turns that come
-        later. The route's end is the last point, however far it was meant to be."""
+        later. The route's end is the last point, however far it was meant to be.
+        Each step only looks at the few pixels around the last one: on the whole minimap this walk took most of
+        the time of a picture."""
+        h, w = mask.shape[:2]
         road = cv2.dilate(mask, self._kernel)  # bridges one-pixel breaks
         ys, xs = np.nonzero(road)
         if xs.size == 0:
@@ -317,23 +426,30 @@ class GpsTracker:
         d = np.hypot(xs - cx, ys - cy)
         i = int(np.argmin(d))
         gap = float(d[i])  # the line starts a little ahead of the arrow
-        front = np.zeros_like(road)
-        front[ys[i], xs[i]] = 255
-        seen, edge = front, front
+        x0, y0 = int(xs[i]), int(ys[i])  # the box that ``edge`` lies in
+        edge = np.full((1, 1), 255, np.uint8)
+        road[y0, x0] = 0  # what was walked over is taken out
         steps, points = 0.0, []
         for reach in reaches:
             while steps < reach - gap:
-                grown = cv2.bitwise_and(cv2.dilate(seen, self._kernel), road)
-                new = cv2.subtract(grown, seen)
-                if not new.any():  # the visible route ends here: aim at its end
-                    return [*points, self._middle(edge)]
-                seen, edge = grown, new
+                left, up = min(1, x0), min(1, y0)
+                right, down = min(1, w - x0 - edge.shape[1]), min(1, h - y0 - edge.shape[0])
+                here = road[y0 - up:y0 + edge.shape[0] + down, x0 - left:x0 + edge.shape[1] + right]
+                new = cv2.bitwise_and(cv2.dilate(cv2.copyMakeBorder(edge, up, down, left, right, cv2.BORDER_CONSTANT,
+                                                                    value=0), self._kernel), here)
+                bx, by, bw, bh = cv2.boundingRect(new)
+                if not bw:  # the visible route ends here: aim at its end
+                    return [*points, self._middle(edge, x0, y0)]
+                here[new > 0] = 0
+                edge = new[by:by + bh, bx:bx + bw]
+                x0, y0 = x0 - left + bx, y0 - up + by
                 steps += 1.0
-            points.append(self._middle(edge))
+            points.append(self._middle(edge, x0, y0))
         return points
 
     @staticmethod
-    def _middle(edge: np.ndarray) -> tuple[float, float]:
+    def _middle(edge: np.ndarray, x0: int = 0, y0: int = 0) -> tuple[float, float]:
+        """``x0``, ``y0``: where the piece ``edge`` starts."""
         ey, ex = np.nonzero(edge)
         # Near a fork or with the player mid-line the front has two ends: take the one further ahead.
         n, labels = cv2.connectedComponents(edge, connectivity=8)
@@ -341,7 +457,7 @@ class GpsTracker:
             of = labels[ey, ex]
             k = min(range(1, n), key=lambda c: float(ey[of == c].mean()))
             ey, ex = ey[of == k], ex[of == k]
-        return float(ex.mean()), float(ey.mean())
+        return float((ex + x0).mean()), float((ey + y0).mean())
 
     def _annulus_weights(self, h: int, w: int, center: tuple[float, float]) -> np.ndarray:
         if self._weights is not None and self._weights.shape == (h, w):
@@ -355,9 +471,9 @@ class GpsTracker:
         self._weights = weights
         return weights
 
-    def analyze(self, frame: np.ndarray) -> GpsReading:
+    def analyze(self, frame: np.ndarray, now: float | None = None) -> GpsReading:
         fh, fw = frame.shape[:2]
-        lay = self._pick_layout(frame)
+        lay = self._pick_layout(frame, time.monotonic() if now is None else now)
         x0, y0, x1, y1 = lay.roi
         rx0, ry0, rx1, ry1 = int(x0 * fw), int(y0 * fh), int(x1 * fw), int(y1 * fh)
         roi = frame[ry0:ry1, rx0:rx1]
@@ -365,10 +481,10 @@ class GpsTracker:
         cx, cy = int(lay.center[0] * w), int(lay.center[1] * h)
         center_px = (rx0 + cx, ry0 + cy)
         empty = GpsReading(False, 0.0, 0.0, 0, (rx0, ry0, rx1, ry1), center_px)
-        if h < 8 or w < 8 or self.hidden:
+        if h < 8 or w < 8 or self.hidden or self._wide and self._heading is None:
             return empty
 
-        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(_restored(roi, self._levels), cv2.COLOR_BGR2HSV)
         weights = self._annulus_weights(h, w, lay.center)
         # "name~1" ranges belong to "name" (a sampled colour whose hue wraps around red).
         masks: dict[str, np.ndarray] = {}
@@ -391,9 +507,12 @@ class GpsTracker:
         route = np.where(weights > 0, mask, 0).astype(np.uint8)
         half = 0.5 * min(h, w)
         near, far = min(self.cfg.aim_nearest, self.cfg.look_ahead), self.cfg.look_ahead
-        steps = max(1, round((far - near) / 0.05))
-        way = self._points_ahead(route, cx, cy, [half * (near + (far - near) * i / steps) for i in range(steps + 1)])
-        px, py = aim_point(way, (cx, cy), max(3.0, self.cfg.aim_off * half)) if way else (cx, cy - 1)
+        steps = max(1, round((far - near) / AIM_STEP))
+        more = round(MOST_LEAD / AIM_STEP)  # for ``GpsReading.after``
+        way = self._points_ahead(route, cx, cy,
+                                 [half * (near + (far - near) * i / steps) for i in range(steps + 1 + more)])
+        off = max(3.0, self.cfg.aim_off * half)
+        px, py = aim_point(way[:steps + 1], (cx, cy), off) if way else (cx, cy - 1)
         reaches = [half * (0.3 + TURN_STEP * i) for i in range(round((TURN_REACH - 0.3) / TURN_STEP) + 1)]
         k = 2 if h >= 150 else 1  # half the size is plenty for this, and about 8 times faster
         small = mask if k == 1 else np.where(cv2.resize(mask, (w // k, h // k), interpolation=cv2.INTER_AREA) > 90,
@@ -403,7 +522,7 @@ class GpsTracker:
         angle = math.atan2(mx, -my)  # 0 = up, +right
         error = max(-1.0, min(1.0, angle / (math.pi / 2)))
         return GpsReading(True, angle, error, n, empty.roi_px, center_px, color, mask, self._heading,
-                          turn, turn_at)
+                          turn, turn_at, tuple((x - cx, y - cy) for x, y in way), half, off)
 
 
 @dataclass
@@ -418,7 +537,7 @@ class CompassConfig:
     min_area: float = 0.000012  # blob area as a fraction of the frame (~7 px at 1024x576)
     pin_y: tuple[float, float] = (0.045, 0.07)  # pins sit on one row: anything above/below is scenery
     heading: tuple[float, float] = (0.5, 0.034)  # the arrow in the middle of the bar, frame fractions
-    hide_after: int = 10  # frames without that arrow before the bar counts as hidden
+    hide_after_s: float = 0.4  # so long without that arrow before the bar counts as hidden
     ring: float = 0.055  # width (fraction of the frame height) of the selected pin with its ring
     # GTA VI: the destination is a drop with a hole (or any icon inside a ring). Other teal icons are the
     # player's own car and home. Close by, the drop leaves the bar and stands in the picture itself.
@@ -498,21 +617,30 @@ class CompassTracker:
                 groups.append([x, y, x + w, y + h, area])
         return [((g[0] + g[2]) / 2, (g[1] + g[3]) / 2, g[4]) for g in groups]
 
-    def analyze(self, frame: np.ndarray) -> CompassReading:
+    def analyze(self, frame: np.ndarray, now: float | None = None) -> CompassReading:
         fh, fw = frame.shape[:2]
         x0, y0, x1, y1 = self.cfg.roi
-        rx0, ry0, rx1, ry1 = int(x0 * fw), int(y0 * fh), int(x1 * fw), int(y1 * fh)
-        cx = int(self.cfg.center_x * fw)
+        # The bar is in the middle, as large as in 16:9. About a game that somebody else described, nothing is known.
+        wide = width_16_9(frame) if self.cfg.drop_pin else fw
+        left = (fw - wide) / 2
+        rx0, ry0, rx1, ry1 = int(left + x0 * wide), int(y0 * fh), int(left + x1 * wide), int(y1 * fh)
+        cx = int(left + self.cfg.center_x * wide)
         empty = CompassReading(False, 0.0, None, (rx0, ry0, rx1, ry1), cx)
         roi = frame[ry0:ry1, rx0:rx1]
         if not self.cfg.enabled or roi.size == 0:
             return empty
         band = cv2.cvtColor(frame[:max(ry1, 1)], cv2.COLOR_BGR2GRAY)
         hx, hy = self.cfg.heading
-        self._presence.update(_disc_score(band, hx * fw, hy * fh, 0.0078 * fh), self.cfg.hide_after)
-        if self._presence.hidden:
+        score = _disc_score(band, left + hx * wide, hy * fh, 0.0078 * fh)
+        levels = _washed_out(band[ry0:ry1, rx0:rx1])
+        if levels is not None and score >= ARROW_WEAK:
+            score = int(score * 235 / (levels[1] - levels[0]))
+        self._presence.update(score, self.cfg.hide_after_s, time.monotonic() if now is None else now)
+        if self._presence.hidden or wide != fw and not self._presence.seen:
             return empty
-        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        if not self._presence.seen:
+            levels = None
+        hsv = cv2.cvtColor(_restored(roi, levels), cv2.COLOR_BGR2HSV)
         min_area = self.cfg.min_area * fw * fh
         best: tuple[float, float, float, str] | None = None  # area, x, y, colour
         for name, (lo, hi) in self.cfg.hsv_ranges.items():
@@ -526,17 +654,24 @@ class CompassTracker:
                         and (best is None or area > best[0])):
                     best = (area, x, y, name)
         if self.cfg.drop_pin and (best is None or best[3] != "teal"):
-            near = self._in_picture(frame, empty)
+            near = self._in_picture(frame, empty, levels)
             if near is not None:
                 return near
         if best is None:
             return empty
         _, mx, my, color = best
         mx_px, my_px = int(rx0 + mx), int(ry0 + my)
-        err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * fw)))
+        err = max(-1.0, min(1.0, (mx_px - cx) / (self.cfg.half_span * wide)))
         return CompassReading(True, err, (mx_px, my_px), empty.roi_px, cx, color)
 
-    def _in_picture(self, frame: np.ndarray, empty: CompassReading) -> CompassReading | None:
+    def again(self, last: CompassReading) -> CompassReading:
+        """See GpsTracker."""
+        if self.cfg.enabled:
+            self._presence.update(self._presence.score, self.cfg.hide_after_s, time.monotonic())
+        return CompassReading(False, 0.0, None, last.roi_px, last.center_x_px) if self._presence.hidden else last
+
+    def _in_picture(self, frame: np.ndarray, empty: CompassReading,
+                    levels: tuple[float, float] | None = None) -> CompassReading | None:
         """The destination's drop in the picture, with the distance below it. When the destination is out
         of view, the drop waits at the left or right edge."""
         if "teal" not in self.cfg.hsv_ranges or not self._presence.seen:
@@ -548,7 +683,7 @@ class CompassTracker:
         top = int(0.10 * h)  # below the bar, above the minimap
         view = img[top:int(0.75 * h)]
         lo, hi = self.cfg.hsv_ranges["teal"]
-        hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(_restored(view, levels), cv2.COLOR_BGR2HSV)
         found = None
         for x, y, _, like in _drops(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)), h):
             at_edge = min(x, w - x) < 0.03 * w
@@ -563,7 +698,7 @@ class CompassTracker:
         x, y, _, at_edge = found
         side = x / w - self.cfg.center_x
         # The bar shows about 83 degrees to each side; bring the angle in the picture to that scale.
-        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side / self.cfg.focal)) / 83
+        err = math.copysign(1.0, side) if at_edge else math.degrees(math.atan(side * fw / width_16_9(frame) / self.cfg.focal)) / 83
         return CompassReading(True, err, (int(x / scale), int((y + top) / scale)), empty.roi_px, empty.center_x_px, "teal")
 
 
@@ -606,6 +741,7 @@ def _minimap_drops(frame: np.ndarray, reading: GpsReading) -> list[tuple[float, 
     chart = frame[y0:y1, x0:x1]
     if chart.size == 0:
         return []
+    chart = _restored(chart, _washed_out(cv2.cvtColor(chart, cv2.COLOR_BGR2GRAY)))
     lo, hi = ROUTE_COLORS["teal"]
     mask = cv2.inRange(cv2.cvtColor(chart, cv2.COLOR_BGR2HSV), np.array(lo, np.uint8), np.array(hi, np.uint8))
     return [(x, y) for x, y, *_ in _drops(mask, frame.shape[0])]
@@ -668,7 +804,10 @@ class TurnAround:
 
 class SteeringController:
     """PD steering with EMA smoothing; throttle backs off in sharp turns. ``dead_zone``: games ignore
-    the first part of the stick's travel, so small corrections start just past it."""
+    the first part of the stick's travel, so small corrections start just past it. ``smooth``: how much of
+    the way the stick goes in 1/24 s, however many pictures come in that time."""
+
+    RATE_S = 0.03  # the rate of change needs two readings at least so far apart
 
     def __init__(self, kp: float = 1.4, kd: float = 5.0, smooth: float = 0.35,
                  cruise: float = 0.65, min_throttle: float = 0.25, search_throttle: float = 0.2,
@@ -684,12 +823,13 @@ class SteeringController:
         self._start_t = float("-inf")  # last firm press that starts the engine of a parked vehicle
         self._push = 0.0  # a little more gas after it, until the vehicle rolls
         self._brake_since: float | None = None
-        self._prev_err: float | None = None  # None: no reading just before, so no rate of change yet
+        self._errs: deque[tuple[float, float]] = deque()  # (time, error) lately; empty: no rate of change yet
         self._prev_t = time.monotonic()
         self._steer = 0.0
 
     def reset(self) -> None:
-        self._prev_err, self._steer = None, 0.0
+        self._errs.clear()
+        self._steer = 0.0
         self._brake_since = None
         self._turns.clear()
         self._turn_brake_until = 0.0
@@ -700,19 +840,23 @@ class SteeringController:
 
     def update(self, reading: GpsReading, speed_scale: float = 1.0) -> ReflexOutput:
         now = time.monotonic()
-        dt = max(1e-3, now - self._prev_t)
-        self._prev_t = now
+        dt, self._prev_t = now - self._prev_t, now
+        rounds = dt * TUNED_AT if 0.0 < dt < 0.25 else 1.0  # longer: it was not steering in between
         if not reading.found:
             # Lost the line: straighten out and coast slowly so the planner can re-assess.
-            self._steer *= 0.8
-            self._prev_err = None
+            self._steer *= 0.8 ** rounds
+            self._errs.clear()
             self._seen.clear()
             return ReflexOutput(self._stick(), self.search_throttle * speed_scale, 0.0)
         err = reading.error
-        d = 0.0 if self._prev_err is None else (err - self._prev_err) / dt
-        self._prev_err = err
+        # How fast the error changes, over about 1/24 s: between two pictures that follow each other more
+        # closely, the jitter of the reading would count for more than the change.
+        while len(self._errs) > 1 and now - self._errs[1][0] >= self.RATE_S:
+            self._errs.popleft()
+        d = (err - self._errs[0][1]) / max(self.RATE_S, now - self._errs[0][0]) if self._errs else 0.0
+        self._errs.append((now, err))
         raw = max(-1.0, min(1.0, self.kp * err + self.kd * d * 0.05))
-        self._steer += self.smooth * (raw - self._steer)
+        self._steer += (1.0 - (1.0 - self.smooth) ** rounds) * (raw - self._steer)
         a = abs(err)
         # The floor holds at any speed setting: less gas than this does not move a parked vehicle.
         throttle = max(self.min_throttle, self.cruise * (1.0 - 0.7 * a) * speed_scale) if speed_scale > 0 else 0.0
@@ -795,6 +939,31 @@ def _map_motion(old: np.ndarray, new: np.ndarray, arrow: tuple[float, float]):
     if fit is None or inliers.sum() < 8 or inliers.mean() < 0.35:
         return None
     return fit
+
+
+class RouteAhead:
+    """The route as it will look when the stick moves the car (``GpsReading.after``). The difference is smoothed
+    over ``SMOOTH_S``: straight from the picture it makes the stick restless."""
+
+    SMOOTH_S = 0.1
+
+    def __init__(self) -> None:
+        self._shift, self._t = 0.0, float("-inf")
+
+    def see(self, reading: GpsReading, lead: float, now: float) -> GpsReading:
+        """``lead``: how far the vehicle gets during the delay, in half-sizes of the minimap."""
+        if not reading.found or lead <= 0.0:
+            self._shift, self._t = 0.0, now
+            return reading
+        later = reading.after(lead)
+        if now - self._t > 0.5:  # a new route
+            self._shift = 0.0
+        self._shift += (1 - math.exp(-max(0.0, min(0.5, now - self._t)) / self.SMOOTH_S)) * (
+            math.remainder(later.angle - reading.angle, math.tau) - self._shift)
+        self._t = now
+        # The whole angle, also beyond 90 degrees: ``for_vehicle`` subtracts the vehicle's heading from it.
+        angle = math.remainder(reading.angle + self._shift, math.tau)
+        return replace(later, error=max(-1.0, min(1.0, angle / (math.pi / 2))), angle=angle)
 
 
 class MapSpeed:

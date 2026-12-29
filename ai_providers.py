@@ -141,6 +141,11 @@ def model_label(m: ModelInfo, currency: str = "$") -> str:
     return f"{m.id}   ·   {m.tier}   ·   {currency}{p_in:g} in / {currency}{p_out:g} out{note}"
 
 
+def price_known(provider: str, model: str) -> bool:
+    info = PROVIDERS.get(provider)
+    return info is not None and info.model(model) is not None
+
+
 def estimate(provider: str, model: str, input_tokens: int, output_tokens: int, cached: int = 0,
              cache_write: int = 0) -> float:
     """Cost estimate in the provider's currency. ``input_tokens`` excludes ``cached``."""
@@ -227,6 +232,9 @@ def _openai_error(exc: Exception) -> str:
     return repr(exc)
 
 
+OPENAI_MAX_OUT = 16000
+
+
 class OpenAIBrain(BaseBrain):
     """OpenAI Responses API with Structured Outputs (``responses.parse``)."""
 
@@ -242,8 +250,12 @@ class OpenAIBrain(BaseBrain):
 
     def _parse(self, instructions: str, content: list[dict], schema: type[BaseModel], effort: str):
         return self.client.responses.parse(
-            model=self.model, instructions=instructions, text_format=schema, max_output_tokens=16000,
+            model=self.model, instructions=instructions, text_format=schema, max_output_tokens=OPENAI_MAX_OUT,
             input=[{"role": "user", "content": content}], reasoning={"effort": effort})
+
+    def _cut_off(self) -> float:
+        """The answer reached its limit and cannot be read. It was billed, but the library does not say how much."""
+        return self._account(self.model, 0, OPENAI_MAX_OUT, 0)
 
     def _tokens(self, resp) -> tuple[int, int, int]:
         u = resp.usage
@@ -261,6 +273,9 @@ class OpenAIBrain(BaseBrain):
             resp = self._parse(self._system(guide_excerpt), content, Decision, self.effort)
         except openai.APIError as exc:
             return self._fail(t0, _openai_error(exc))
+        except ValidationError:
+            return BrainResult(None, time.monotonic() - t0, self._cut_off(), 0, OPENAI_MAX_OUT, self.model,
+                               "The answer was cut off")
         inp, out, cached = self._tokens(resp)
         served = getattr(resp, "model", None) or self.model
         cost = self._account(self.model, inp, out, cached)
@@ -279,6 +294,8 @@ class OpenAIBrain(BaseBrain):
             resp = self._parse(system, [{"type": "input_text", "text": text}], schema, effort)
         except openai.APIError as exc:
             return StructuredResult(None, error=_openai_error(exc))
+        except ValidationError:
+            return StructuredResult(None, self._cut_off(), self.model, "The answer was cut off")
         inp, out, cached = self._tokens(resp)
         cost = self._account(self.model, inp, out, cached)
         obj = resp.output_parsed
@@ -317,6 +334,8 @@ class CompatBrain(BaseBrain):
                 return resp.choices[0].message.parsed, resp
             except Exception as exc:  # noqa: BLE001
                 import openai
+                if isinstance(exc, openai.LengthFinishReasonError):  # cut off, but it was billed
+                    return None, exc.completion
                 if not (isinstance(exc, openai.BadRequestError) and "response_format" in str(exc).lower()
                         or isinstance(exc, openai.UnprocessableEntityError)):
                     raise

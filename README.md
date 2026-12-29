@@ -76,6 +76,8 @@ The code, the two loops and what each file does: **[docs/architecture.md](docs/a
 6. **Choose the AI**: without one, Leonida shows the picture and can test the controller, but it does not play. In the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
 7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
 
+**Check my setup** at the top of the window does these checks for you: it says in green, yellow or red what is there and how to fix the rest. It opens by itself at the very first start, presses nothing, installs nothing and costs nothing.
+
 **F12** or the red button lets go of all controls at once.
 
 ## Download (Windows)
@@ -235,7 +237,7 @@ The agent can use the game's own drive-to-waypoint feature. This is the cheapest
 
 **Long trips**: with **Let the game drive long trips** (on by default), Leonida switches to autodrive without asking Claude once it has followed the route to your own destination for about 8 seconds and the destination is not on the minimap yet. The game keeps to the traffic rules; Leonida's own steering does not know stop signs. Mission routes (yellow) are left out. If the cinematic camera ends on the way, the game lets go of the vehicle while it is still rolling: Leonida brakes, using the minimap to tell the speed, and then asks Claude what happened. It does not keep a distance to the vehicle in front while braking.
 
-**Keeping distance**: with **Keep distance to cars and people in front** (on by default), Leonida looks at the road about eight times a second while it steers a vehicle itself. A small recognition model on your PC finds cars, bikes and people, without AI calls. Leonida takes the gas away or brakes before it runs into them and waits behind a standing car. After 12 seconds it asks Claude whether that is a queue or a parked car; after 35 seconds it backs up and tries to get past. Distances are estimates from the size in the picture. Tested on a PS5 in GTA VI in daytime traffic with one pickup: it brakes, follows other cars and stops behind a queue at a red light. It still bumps into something now and then, for example trailers and trucks with an unusual load, which the small model does not always recognise. For those, Leonida also watches whether anything straight ahead grows in the picture, which tells how soon it would touch it without knowing what it is (`looming.py`). It needs to stand about as high as a car roof or higher, and it is left out in sharp bends. On a PS5 it braked for a truck and for trees that the pickup was heading for. When Leonida waits behind something that only reaches into the way from one side, such as a motorhome parked at the kerb, it steers round it if nobody is driving past there; this has not come up in the game yet. A car that stands right against the front is hidden behind your own roof: Leonida can then push against it for some seconds before it notices that it is stuck.
+**Keeping distance**: with **Keep distance to cars and people in front** (on by default), Leonida looks at the road up to 20 times a second (8 while it stands) while it steers a vehicle itself. A small recognition model on your PC finds cars, bikes and people, without AI calls. Leonida takes the gas away or brakes before it runs into them and waits behind a standing car. After 12 seconds it asks Claude whether that is a queue or a parked car; after 35 seconds it backs up and tries to get past. Distances are estimates from the size in the picture. Tested on a PS5 in GTA VI in daytime traffic with one pickup and an earlier version (looking more often, reckoning with the late picture and braking for people who step off the kerb were only simulated): it brakes, follows other cars and stops behind a queue at a red light. It still bumps into something now and then, for example trailers and trucks with an unusual load, which the small model does not always recognise. For those, Leonida also watches whether anything straight ahead grows in the picture, which tells how soon it would touch it without knowing what it is (`looming.py`). It needs to stand about as high as a car roof or higher, and it is left out in sharp bends. On a PS5 it braked for a truck and for trees that the pickup was heading for. When Leonida waits behind something that only reaches into the way from one side, such as a motorhome parked at the kerb, it steers round it if nobody is driving past there; this has not come up in the game yet. A car that stands right against the front is hidden behind your own roof: Leonida can then push against it for some seconds before it notices that it is stuck.
 
 In GTA VI the vehicle must already be moving, and Options is pressed while D-pad down is held: `DPAD_DOWN:0.7+START, B:1.5` (`+` = while holding the button before). Leonida reads the cinematic camera's black bars and the prompt in the lower one, so it only presses Circle when the camera is up, and it notices when autodrive did not start or has ended. After two failed starts it drives itself. Driven on a PS5 with scripted answers, not with the real AI yet.
 
@@ -262,6 +264,12 @@ If no marker is in sight all round, Leonida says so: go closer, or to another si
 
 **By vibration.** The controller vibrates about every 4 seconds near a place that you have not scanned yet, stronger the closer you are and the better you look towards it. With a VIIPER controller Leonida can feel that: when a scan finds nothing, it listens on all four sides, walks towards the strongest (up to 8 legs of about 8 m) and scans again, twice at most. It starts to feel a place from about 30 m. Tried on a PS5: from about 30 m, facing the wrong way, it walked right up to a monument in 56 seconds and then scanned it. While it walks it does not look out for traffic, so start it where no road lies between you and the place. The Remote Play app has to pass the vibration on: in Asobi, switch on *Haptics* in the settings of the console.
 
+### Jason and Lucia, and workouts
+
+In GTA VI Leonida knows the partner menu (hold D-pad right: message, meet up, "You drive", split up, switch), and beside the partner a kiss, a chat and holding hands with L2. It presses a button only when it recognises its sign in the picture, because Square without the L2 sign is a punch. At the gym it starts the bench press or the kettlebell, lifts at the right pace, reads the counter (`REPS 8/14`) and stops when it is full.
+
+The buttons and times were tried by hand on a PS5. How the signs look is drawn from that description, not from pictures of the game, so Leonida may not recognise them yet: then it presses none of the menu's buttons (it does hold D-pad right to open the menu, and L2 beside the partner), says so in the log with how near it was, and asks the AI.
+
 ### The last metres on foot
 
 Sprinting gets the character close but overshoots small targets, so near the target the AI switches to slower, more precise moves:
@@ -282,6 +290,36 @@ The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using
 3. **F12** (works system-wide) or **EMERGENCY RELEASE** zeroes every axis, trigger and button, cancels a running sequence and pauses the agent. These also release the pad: Pause, Stop, losing the video, and any error.
 
 Env `LEONIDA_DRY_RUN=1` forces dry run regardless of the checkbox.
+
+### Goals without AI (GTA VI)
+
+Some goals need no AI, no key and no money. **no AI needed** appears beside the goal while you type it:
+
+| Goal | Before you press Start |
+| --- | --- |
+| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand on foot: when it is too far to walk, Leonida takes a cab |
+| `Go to the nearest gym`, `gas station` or `food place` | Sit in your vehicle, or stand on foot, as above. Your character must have discovered such places: only those are in the map's Index |
+| `Go to Muscle Sands` (a gym, food place, gas station, workshop, Pay 'n' Spray or car wash by its name) | The same. A name that several places have is left to the AI |
+| `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
+| `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
+| `Scan this place` | Stand near a WAiNK place, on foot |
+
+Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
+grabs the character or it takes too long, Leonida stops, lets go of everything and says why in the log. **Resume** tries it
+again. It does not hand over to the AI by itself, takes no vehicle
+that is not yours, buys nothing except the cab and does not fight. Any word more in
+the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
+would do first. Not tried in the game yet.
+
+For a place, Leonida opens the map, looks through the Index, compares the distances, sets the destination and closes the map.
+With many places this takes a minute or two. If more than one distance in ten cannot be read, it stops, because the nearest
+place would be a guess; if fewer, the log says so. It needs the game's text in English.
+
+**The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. Leonida
+books it whenever you are on foot and the destination is not within the minimap, so sit in your vehicle first if you do not
+want that. It opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
+when the game says "to get in your ride", or right beside the icon when only one car is there. During the ride it presses
+nothing, so no extras are paid. It never books a second cab for the same goal. Built from public pictures and guides.
 
 ## Choosing the AI (AI tab)
 
@@ -357,7 +395,7 @@ The same works from the command line, with the keys saved in the app:
 ## Tuning
 
 - **Minimap box** is given as frame fractions `x0, y0, x1, y1`. HSV ranges, the steering annulus and the player-arrow centre are in `MinimapConfig`. The compass strip is in `CompassConfig`. PD gains are in `SteeringController`.
-- **Fewer AI calls** (AI tab, both on by default): **Ask the AI only when needed** lets Leonida follow the route by itself while it goes well; it asks when it is stuck twice, the route ends or something changes, and otherwise looks every 30 s. **Repeat what worked** keeps the menu and map steps that led to a finished objective and repeats them without the AI when the same screen comes back for the same objective. They stay on your PC (`learned.db` in the data folder); **Forget** deletes them. Dry runs always ask the AI.
+- **Fewer AI calls** (AI tab, both on by default): **Ask the AI only when needed** lets Leonida follow the route by itself while it goes well; it asks when it is stuck twice, the route ends or something changes, and otherwise looks every 30 s. **Repeat what worked** keeps the menu and map steps that led to a finished objective and repeats them without the AI when the same screen comes back for the same objective. They stay on your PC (`learned.db` in the data folder); **Forget** deletes them. Dry runs always ask the AI. **Spend at most** pauses a run that has cost this much by Leonida's own estimate (10 by default, in the currency of the Spend tile; 0 = no limit); **Resume** allows the same amount again. It cannot limit a model whose price Leonida does not know.
 - **Notes…** (AI tab): your own tips, such as `rydeme` → "hold L2 in the cab for the options". The AI reads a note when the goal contains its words. When Leonida finishes a goal or cannot find something, it writes a note itself, so the next try starts with what it already knows.
 - **Model**: `claude-sonnet-5-6` at effort `low` is the default. Opus 5.6 reasons better but is slower and costs about 2×. Haiku 5.5 is the cheapest. Opus 5.6 and Fable 5.2 need an Anthropic account that allows 30-day data retention (the normal setting). The log shows each call's tokens, latency and estimated cost.
 
@@ -370,7 +408,7 @@ The same works from the command line, with the keys saved in the app:
 - **IGN does not let AI fetchers read its pages at all**, so use **Paste guide**: open the guide in your own browser, press Ctrl+A then Ctrl+C, and press **Paste guide** (Mission tab, next to Fetch). Leonida keeps the page's headings, so it can pick the right entry ("#12") later. The address in the box is kept as the source.
 - If **Find guides** reports that your Anthropic organization limits web-search domains, Leonida retries without its site list and keeps only results from known guide sites.
 - Single-player only. Using automation online may break the game's terms.
-- **Crash or freeze**: Leonida writes `crash.log` in its log folder (Capture tab → Open log folder). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports.
+- **Crash or freeze**: Leonida writes `crash.log` in its log folder (Capture tab → Open log folder). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports. A session log is limited to twice 10 MB; the oldest part is dropped.
 - **"No virtual controller"**: Leonida cannot reach VIIPER, so nothing it chooses reaches the game. Start VIIPER from the Start menu. If it is not there, run `winget install Alia5.VIIPER` and restart Windows. On [Linux](#linux) the message says what to do. `VIGEM_ERROR_BUS_NOT_FOUND` means that a ViGEmBus controller is selected without its driver: choose a VIIPER one instead.
 
 ## Contributing

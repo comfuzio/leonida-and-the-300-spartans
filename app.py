@@ -19,10 +19,10 @@ import time
 import anthropic
 import cv2
 import numpy as np
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QSpinBox, QFileDialog, QFormLayout, QFrame,
     QGridLayout,
     QScrollArea, QSlider,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter,
@@ -34,15 +34,18 @@ import ui
 from autodrive import GTA_VI_COMBO, OLD_COMBO, ROLL_GAS, combo_text, press_plan
 from achievement_planner import PlanResult, plan_achievement, plan_from_guide, plan_without_ai
 from agent import Agent, AgentConfig, Callbacks
-from capture import CARD_PREFIX, KEY_STORE_NAME, GlobalHotkey, list_capture_devices, make_capture
-from ai_providers import DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, verify_key
-from claude_brain import DEFAULT_MODEL, estimate_cost, system_rules
+from capture import CARD_PREFIX, KEY_STORE_NAME, MAX_FPS, GlobalHotkey, list_capture_devices, make_capture
+from ai_providers import (DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, price_known,
+                          verify_key)
+from claude_brain import DEFAULT_MODEL, Action, estimate_cost, system_rules
 from controller import BUTTONS, pad_choices
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
                       platform_profile, window_titles_for)
 from controller import PAD_LABELS, Controller, PadState
 from copilot import Copilot
+from crashlog import SessionLog
+from goals import EXAMPLES, Goal, NoAI, understand
 import capture
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai, find_leonida_guide
 from guide_sources import SOURCES
@@ -65,6 +68,8 @@ from reports import REPORTS_DIR, SessionRecorder, progress_report
 from vision_gps import CompassTracker, GpsTracker, MinimapConfig, draw_overlay
 from calibration import HudOverrides
 import custom_games
+from setup_check import Facts, first_start, note_first_start
+from setup_dialog import SetupDialog
 
 log = logging.getLogger("leonida")
 from paths import LOG_DIR  # noqa: E402 - per-OS data folder
@@ -92,6 +97,9 @@ class Bridge(QObject):
     update_staged = Signal(object, str, str)  # release, staged folder, error
     plan_progress = Signal(str)
     queue_changed = Signal()
+
+
+PREVIEW_FPS = 20  # pictures per second while the agent does not run
 
 
 class QtLogHandler(logging.Handler):
@@ -130,6 +138,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Leonida Autopilot")
         self.resize(1560, 920)
         self.settings = QSettings("Leonida", "Autopilot")
+        note_first_start(self.settings)
         self.bridge = Bridge()
         self.controller: Controller | None = None  # created at START, per the dry-run box
         self.copilot: Copilot | None = None  # the player's own controller, passed through the virtual pad
@@ -142,6 +151,9 @@ class MainWindow(QMainWindow):
         self.footage: FootageRecorder | None = None
         self._last_report = None
         self._last_preview = 0.0
+        self._reflexes_t = 0.0
+        self._test_n = 0  # another number: what is left of a controller test must not be pressed any more
+        self._watched = True  # the window is on the screen; the agent's thread reads it
         self._state = "idle"
 
         self._preview_cap: WindowCapture | None = None
@@ -197,7 +209,7 @@ class MainWindow(QMainWindow):
     def _ensure_controller(self) -> Controller:
         want_dry = self.dry_run.isChecked()
         pad_type = self._pad_type()
-        if (self.controller is None or self.controller.dry_run != want_dry
+        if (self.controller is None or self.controller.dry_run != want_dry or self.controller.lost
                 or self.controller.pad_type != pad_type):
             if self.controller is not None:
                 self.controller.close()
@@ -246,7 +258,11 @@ class MainWindow(QMainWindow):
             header.addSpacing(6)
         self.about_btn = _button("About", "ghost", 30)
         self.about_btn.setToolTip(f"Made by {AUTHOR} · version, links and updates")
+        self.setup_btn = _button("Check my setup", "ghost", 30)
+        self.setup_btn.setToolTip("Is everything there that Leonida needs? Looks at the controller program, the picture, "
+                                  "the minimap and the AI, and says how to fix what is missing. Presses nothing.")
         header.addSpacing(4)
+        header.addWidget(self.setup_btn)
         header.addWidget(self.about_btn)
         outer.addLayout(header)
 
@@ -298,6 +314,12 @@ class MainWindow(QMainWindow):
         self.objective = QLineEdit(self.settings.value("objective", ""))  # empty at first: Start costs AI calls
         self.objective.setPlaceholderText("e.g. Go to the nearest gym")
         self.objective.setToolTip("What should the agent achieve?")
+        self.no_ai = QLabel("no AI needed")
+        self.no_ai.setObjectName("hint")
+        self.no_ai.setToolTip("Leonida reaches this goal by fixed rules: no key, no costs. "
+                              "When it cannot, it stops and says why.")
+        self.no_ai.hide()
+        self.objective.textChanged.connect(self._show_no_ai)
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
         self.fetch_btn = _button("Fetch", "", 36)
@@ -319,6 +341,7 @@ class MainWindow(QMainWindow):
         obj_row = QHBoxLayout()
         obj_row.setSpacing(8)
         obj_row.addWidget(self.objective, 1)
+        obj_row.addWidget(self.no_ai)
         obj_row.addWidget(self.find_btn)
         self.guide_status = QLabel("No guide loaded")
         self.guide_status.setObjectName("hint")
@@ -475,6 +498,23 @@ class MainWindow(QMainWindow):
                                       "them. No AI calls.")
         self.keep_distance.setChecked(self.settings.value("keep_distance", True, type=bool))
         cf.addRow("", self.keep_distance)
+        self.max_fps = QSpinBox()
+        self.max_fps.setRange(15, 120)
+        self.max_fps.setSuffix(" pictures/s")
+        self.max_fps.setToolTip("Leonida reacts to every new picture of the game, up to so many per second. A lower "
+                                "limit takes load off a slow PC, but Leonida then steers and brakes later.")
+        self.max_fps.setValue(self.settings.value("max_fps", MAX_FPS, type=int))
+        cf.addRow("React to", self.max_fps)
+        self.stream_delay = QSpinBox()
+        self.stream_delay.setRange(0, 400)
+        self.stream_delay.setSingleStep(10)
+        self.stream_delay.setSuffix(" ms late")
+        self.stream_delay.setToolTip("How long the game's picture is on its way to this PC, and a button press back. Leonida "
+                                     "steers and brakes for where the car will be by then. Remote Play: about 100. "
+                                     "A game on this PC: 0. Too much makes the car turn in too early.")
+        self.stream_delay.setValue(self._saved_delay(plat))
+        self._delay_for = plat.key  # tuned for each platform on its own
+        cf.addRow("Picture is", self.stream_delay)
         # Manual input test: check the console really receives the virtual pad, and tune the
         # autodrive timings, without spending Claude calls. Always asks before sending anything.
         self.test_btn_pick = QComboBox()
@@ -675,6 +715,12 @@ class MainWindow(QMainWindow):
         self.save_calls.setToolTip("While the route is followed without trouble, or the screen does not change, "
                                    "Leonida goes on by itself and looks every 30 s instead of every few seconds")
         self.save_calls.setChecked(self.settings.value("save_calls", True, type=bool))
+        self.max_cost = QDoubleSpinBox()
+        self.max_cost.setRange(0.0, 1000.0)
+        self.max_cost.setSpecialValueText("no limit")
+        self.max_cost.setToolTip("Leonida pauses when one run has cost this much by its own estimate, in the currency of "
+                                 "the Spend tile. Resume allows the same amount again; 0 = no limit")
+        self.max_cost.setValue(float(self.settings.value("max_cost", 10.0)))
         self.use_learned = QCheckBox("Repeat what worked")
         self.use_learned.setToolTip("Menu and map steps that led to a finished objective are kept on this PC and "
                                     "repeated without the AI when the same screen comes back for the same objective")
@@ -728,6 +774,7 @@ class MainWindow(QMainWindow):
         af.addRow("Effort", self.effort)
         af.addRow("Plan every", self.interval)
         af.addRow("Fewer calls", self.save_calls)
+        af.addRow("Spend at most", self.max_cost)
         af.addRow("", learned_row)
         af.addRow("Your tips", self.notes_btn)
         self._ai_form = af
@@ -919,6 +966,8 @@ class MainWindow(QMainWindow):
         self._refresh_recordings()
         self._about: AboutDialog | None = None
         self.about_btn.clicked.connect(self.on_about)
+        self._setup: SetupDialog | None = None
+        self.setup_btn.clicked.connect(self.on_check_setup)
         self.bridge.update_checked.connect(self.on_update_checked)
         self.bridge.update_staged.connect(self.on_update_staged)
         last = float(self.settings.value("update_last_check", 0) or 0)
@@ -941,6 +990,10 @@ class MainWindow(QMainWindow):
         self.model.currentIndexChanged.connect(
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
         self._on_provider_changed()
+        for changed in (self.max_cost.valueChanged, self.stream_delay.valueChanged, self.keep_distance.toggled):
+            changed.connect(lambda _=None: self._live_settings())
+        # A window is opened for so many pictures per second, and Start takes over the preview's.
+        self.max_fps.editingFinished.connect(self._on_max_fps)
         self.start_btn.clicked.connect(self.on_start)
         self.pause_btn.clicked.connect(self.on_pause)
         self.stop_btn.clicked.connect(self.on_stop)
@@ -965,6 +1018,46 @@ class MainWindow(QMainWindow):
         b.stopped.connect(self.on_agent_stopped)
         b.guide_done.connect(self.on_guide_done)
         b.hotkey.connect(self.on_emergency)
+
+    def first_start(self) -> None:
+        """Somebody who has never used Leonida sees the setup check once."""
+        if first_start(self.settings):
+            QTimer.singleShot(1500, self.on_check_setup)  # by then the picture is there, if there is one
+
+    def on_check_setup(self) -> None:
+        if self.agent is not None and self.agent.running:
+            QMessageBox.information(self, "Check my setup", "Stop the agent first.")
+            return
+        if self._setup is None:
+            self._setup = SetupDialog(self, self._setup_facts, self._to_controller_test)
+            ui.style_title_bar(self._setup)
+        self._setup.show()
+        self._setup.raise_()
+        self._setup.check()
+
+    def _setup_facts(self) -> Facts:
+        """What this window knows about the setup; setup_check looks up the rest."""
+        cap = self._preview_cap
+        frame = cap.grab() if cap is not None else None
+        tracker = GpsTracker(self._vision()[0])
+        if frame is not None:
+            tracker.analyze(frame)
+        prov = self._prov()
+        return Facts(pad_type=self._pad_type(), pc_game=self._profile().captures_game_window,
+                     card=self._source().startswith(CARD_PREFIX), titles=self._titles(), frame=frame,
+                     capture_error=getattr(cap, "error", None) or "", minimap=tracker.shown,
+                     own_pad_plugged=self.controller is not None and not self.controller.dry_run,
+                     copilot=self.copilot is not None,
+                     copilot_pads=tuple(p.name for p in self.copilot.pads) if self.copilot is not None else (),
+                     provider=prov, provider_name=PROVIDERS[prov].name, local_ai=PROVIDERS[prov].local,
+                     base_url=self.base_url.text().strip())
+
+    def _to_controller_test(self) -> None:
+        self.tabs.setCurrentIndex(self.tabs.indexOf(self.test_press_btn.parentWidget()))
+        self.test_btn_pick.setCurrentText("START")
+        self.test_press_btn.setFocus()
+        self._log("Controller test: turn your own controller off, untick Dry run (below the tabs), then press \"Press once\" "
+                  "next to Test input. The game's pause menu should open.")
 
     def _update_mode_pill(self) -> None:
         if self.dry_run.isChecked():
@@ -1153,7 +1246,12 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Remove API key", f"Remove the saved {name} key from this computer?") \
                 != QMessageBox.StandardButton.Yes:
             return
-        secrets_store.delete_key(self._prov())
+        try:
+            secrets_store.delete_key(self._prov())
+        except Exception as exc:  # noqa: BLE001 - each vault raises its own errors
+            log.warning("The %s key could not be removed from %s: %r. Remove it there by hand.", name, KEY_STORE_NAME, exc)
+            self._refresh_key_status()
+            return
         self._refresh_key_status()
         self._log(f"{name} key removed from {KEY_STORE_NAME}.")
 
@@ -1185,7 +1283,7 @@ class MainWindow(QMainWindow):
         self.log_view.add(text)
         if self._logfile is not None:
             try:
-                self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+                self._logfile.write(text)
             except OSError:
                 self._logfile = None
 
@@ -1194,7 +1292,7 @@ class MainWindow(QMainWindow):
         self.log_view.clear()
         if self._logfile is not None:
             try:
-                self._logfile.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  --- on-screen log cleared ---\n")
+                self._logfile.write("--- on-screen log cleared ---")
             except OSError:
                 self._logfile = None
 
@@ -1204,7 +1302,7 @@ class MainWindow(QMainWindow):
         try:
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             path = LOG_DIR / f"session-{time.strftime('%Y%m%d-%H%M%S')}.log"
-            self._logfile = open(path, "a", encoding="utf-8", buffering=1)
+            self._logfile = SessionLog(path)
             self._logpath = path
         except OSError as exc:
             log.warning("Could not create log file: %s", exc)
@@ -1334,7 +1432,7 @@ class MainWindow(QMainWindow):
         key = secrets_store.resolve_key(prov)
         # Claude may also use an `ant auth login` profile; a local OpenAI-compatible server may need no key.
         if key is None and prov not in ("claude", "custom") and not info.local:
-            QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.")
+            QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.\n\n{EXAMPLES}")
             self.tabs.setCurrentWidget(self.claude_tab)
             self.key_edit.setFocus()
             return None
@@ -1518,6 +1616,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _refresh_queue(self) -> None:
+        self._show_no_ai()
         self.queue_list.clear()
         for t in self.queue.targets:
             self.queue_list.addItem(t.label())
@@ -1702,7 +1801,8 @@ class MainWindow(QMainWindow):
         for path in list_recordings():
             try:
                 rec = Recording.load(path)
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                log.warning("The recording %s cannot be read and is left out: %r", path, exc)
                 continue
             self.lab_rec.addItem(rec.summary(), str(path))
         idx = self.lab_rec.findData(current) if current else -1
@@ -1792,9 +1892,7 @@ class MainWindow(QMainWindow):
             return
         s = rec.samples[self._lab_index()]
         actions = split_list(self.lab_actions.text())
-        allowed = {"follow_gps", "sprint", "walk", "approach", "look", "autodrive", "open_map", "map_cursor",
-                   "interact", "talk", "reps", "unstuck_reverse",
-                   "wait", "complete"}
+        allowed = set(get_args(Action))
         bad = [a for a in actions if a not in allowed]
         if bad:
             QMessageBox.warning(self, "Label", f"Unknown action(s): {', '.join(bad)}\n\nUse: {', '.join(sorted(allowed))}")
@@ -2007,6 +2105,7 @@ class MainWindow(QMainWindow):
             self._lab_show(self._lab_index())
 
     def _update_game_hint(self) -> None:
+        self._show_no_ai()
         game = self._game()
         notes = []
         if not self._hud(game).empty:
@@ -2162,6 +2261,21 @@ class MainWindow(QMainWindow):
     def _pad_type(self) -> str:
         return self.pad_kind.currentData() or self._profile().pad_type
 
+    def _saved_delay(self, prof) -> int:
+        return self.settings.value(f"stream_delay/{prof.key}", prof.stream_delay_ms, type=int)
+
+    def _on_max_fps(self) -> None:
+        cap = self._preview_cap
+        if self.agent is None and cap is not None and self.max_fps.value() != self._opened_fps:
+            self._start_preview()
+
+    def _live_settings(self) -> None:
+        """These count at once, also for a run that is going on or paused."""
+        if self.agent is not None:
+            cfg = self.agent.cfg
+            cfg.max_cost, cfg.keep_distance = self.max_cost.value(), self.keep_distance.isChecked()
+            cfg.stream_delay_s = self.stream_delay.value() / 1000
+
     def _on_platform_changed(self) -> None:
         prof = self._profile()
         self.windows.setText(", ".join(window_titles_for(prof.key, self._game().key)))
@@ -2169,6 +2283,9 @@ class MainWindow(QMainWindow):
         if sys.platform == "win32" and self._pad_type() in ("ds4", "xbox"):
             kind = "xbox" if prof.captures_game_window else "ds4"  # stays with ViGEmBus, as this player chose
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(kind)))
+        self.settings.setValue(f"stream_delay/{self._delay_for}", self.stream_delay.value())
+        self._delay_for = prof.key
+        self.stream_delay.setValue(self._saved_delay(prof))
         if prof.captures_game_window:
             self.source.setCurrentIndex(0)  # PC: capture the game window itself
         self._log(f"Platform: {prof.name}. {prof.note}")
@@ -2221,7 +2338,9 @@ class MainWindow(QMainWindow):
             self._log(str(exc))
             return
         self._preview_cap = make_capture(self._source(), self._titles(), crop=crop,
-                                         game=self._profile().captures_game_window)
+                                         game=self._profile().captures_game_window, fps=self.max_fps.value())
+        self._opened_fps = self.max_fps.value()
+        self._preview_cap.set_fps(PREVIEW_FPS)
         self._preview_logged = None
         self._preview_timer.start(50)
 
@@ -2231,7 +2350,14 @@ class MainWindow(QMainWindow):
             self._preview_cap.close()
             self._preview_cap = None
 
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._watched = not self.isMinimized()
+
     def _preview_tick(self) -> None:
+        if not self._watched:
+            return
         if self.tabs.currentWidget() is self.lab_tab:
             return  # the Lab shows recorded frames in the video view
         cap = self._preview_cap
@@ -2326,6 +2452,16 @@ class MainWindow(QMainWindow):
                   "apps ignore a controller while their window is in the background.")
         return 0
 
+    def _later(self, ms: int, step) -> None:
+        """One step of a controller test, unless F12 or Start comes first."""
+        number = self._test_n
+        QTimer.singleShot(ms, lambda: step() if number == self._test_n else None)
+
+    def _end_test(self) -> None:
+        self._test_n += 1
+        self._release()
+        self.test_combo_btn.setEnabled(True)
+
     def _test_press(self) -> None:
         name = self.test_btn_pick.currentText()
         if not self._test_allowed(f"one {name} press"):
@@ -2342,7 +2478,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1500, self._unplug_after_test)
             self._log(f"Test input: pressed {name} once ({PAD_LABELS.get(pad.pad_type, pad.pad_type)}).")
 
-        QTimer.singleShot(delay, press)
+        self._later(delay, press)
 
     def _test_combo(self) -> None:
         try:
@@ -2364,14 +2500,14 @@ class MainWindow(QMainWindow):
         delay = self._focus_input_window()
         self._log(f"Test input: sending {text}")
         if rolls:  # a firm press starts the engine, gentle gas keeps it rolling
-            QTimer.singleShot(delay, lambda: pad.set_axes(rt=0.7))
-            QTimer.singleShot(delay + 500, lambda: pad.set_axes(rt=ROLL_GAS))
+            self._later(delay, lambda: pad.set_axes(rt=0.7))
+            self._later(delay + 500, lambda: pad.set_axes(rt=ROLL_GAS))
             delay += 2500
         for op, name, pause in press_plan(steps, 0.6):  # all on the GUI timer
-            QTimer.singleShot(delay, lambda f=pad.hold if op == "hold" else pad.release, n=name: f(n))
+            self._later(delay, lambda f=pad.hold if op == "hold" else pad.release, n=name: f(n))
             delay += int(pause * 1000)
-        QTimer.singleShot(delay, pad.release_all)
-        QTimer.singleShot(delay, lambda: (self.test_combo_btn.setEnabled(True),
+        self._later(delay, pad.release_all)
+        self._later(delay, lambda: (self.test_combo_btn.setEnabled(True),
                                           self._log("Test input: sequence done."),
                                           self._unplug_after_test()))
 
@@ -2427,6 +2563,15 @@ class MainWindow(QMainWindow):
             self._unplug_pad()
             return
         self._unplug_pad()
+
+    def _simple_goal(self) -> Goal | None:
+        """The goal when fixed rules can reach it, without the AI. A queue always needs the AI."""
+        if any(not t.finished for t in self.queue.targets):
+            return None
+        return understand(self.objective.text(), self._game())
+
+    def _show_no_ai(self, _text: str = "") -> None:
+        self.no_ai.setVisible(self._simple_goal() is not None)
 
     def _nothing_says_where(self, target, objective: str, game: str) -> str:
         """Why the AI would have to look for a numbered item ('Letter Scrap #12') blindly, or "" when the
@@ -2486,10 +2631,11 @@ class MainWindow(QMainWindow):
                           autodrive_available=game.has_autodrive, autodrive_bars=game.autodrive_bars,
                           autodrive_faster=game.autodrive_faster,
                           struggle_button=game.struggle_button, wheelie=game.wheelie,
-                          run_button=game.run_button, scan=game.scan,
+                          run_button=game.run_button, scan=game.scan, couple=game.couple, workout=game.workout,
                           autodrive_long=self.autodrive_long.isChecked(),
+                          max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
-                          save_calls=self.save_calls.isChecked(),
+                          save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
@@ -2504,11 +2650,12 @@ class MainWindow(QMainWindow):
             return
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
                              game_name=game.name, game_context=game.ai_context(),
-                             behaviour=bcfg.prompt_section())
+                             behaviour=bcfg.prompt_section(), couple=game.couple, workout=game.workout)
         prov = self._prov()
         info = PROVIDERS[prov]
         m = info.model(self._model_id())
-        if m is not None and not m.vision:
+        goal = self._simple_goal()
+        if goal is None and m is not None and not m.vision:
             QMessageBox.warning(self, "Model", f"{m.id} is text only: it can plan achievements but cannot see "
                                 "the screen. Pick a model with vision in the AI tab to drive.")
             self.tabs.setCurrentWidget(self.claude_tab)
@@ -2521,10 +2668,10 @@ class MainWindow(QMainWindow):
                 "Start anyway?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
-        if prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
+        if goal is None and prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
             box = QMessageBox(QMessageBox.Icon.Information, "Claude API key",
                               "No Claude API key is saved yet.\n\nPaste one in the AI tab "
-                              "(Get a key ↗ opens the Anthropic Console).", parent=self)
+                              f"(Get a key ↗ opens the Anthropic Console).\n\n{EXAMPLES}", parent=self)
             add = box.addButton("Add key", QMessageBox.ButtonRole.AcceptRole)
             box.addButton("Continue anyway", QMessageBox.ButtonRole.RejectRole)
             box.exec()
@@ -2532,9 +2679,10 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentWidget(self.claude_tab)
                 self.key_edit.setFocus()
                 return
-        brain = self._make_brain(rules)
+        brain = NoAI() if goal is not None else self._make_brain(rules)
         if brain is None:
             return
+        self._end_test()
         self._save_settings()
         # Hand the open preview capture to the agent: a capture card can only be opened once.
         cap, self._preview_cap = self._preview_cap, None
@@ -2543,17 +2691,17 @@ class MainWindow(QMainWindow):
         if not pad.dry_run:
             self._focus_input_window()
         self.dry_run.setEnabled(False)  # mode is fixed while the agent runs
-        cb = Callbacks(frame=self._emit_frame, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
+        cb = Callbacks(frame=self._emit_frame, watched=lambda: self._watched, log=self.bridge.log.emit, stats=self.bridge.stats.emit,
                        stopped=self.bridge.stopped.emit, queue_changed=self.bridge.queue_changed.emit)
         self.store.load()
         self._fetch_client = self._claude_client()
         self.recorder = SessionRecorder(title=self.queue.title if use_queue and self.queue.title else objective,
-                                        model=f"{PROVIDERS[prov].name}: {brain.model}", dry_run=pad.dry_run,
+                                        model="no AI" if goal is not None else f"{PROVIDERS[prov].name}: {brain.model}", dry_run=pad.dry_run,
                                         currency=getattr(brain, "currency", "$"))
         if self.guide is not None:
             self.recorder.add_guide(self.guide.title, self.guide.url)
         self.footage = None
-        if self.record_footage.isChecked():
+        if self.record_footage.isChecked() and goal is None:  # it keeps what the AI was asked
             try:
                 self.footage = FootageRecorder({
                     "provider": prov, "model": brain.model, "effort": brain.effort, "rules": rules,
@@ -2568,20 +2716,24 @@ class MainWindow(QMainWindow):
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
                            learned=self.learned,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
-                           copilot=self.copilot)
+                           copilot=self.copilot, goal=goal)
         self._live_behaviour = bcfg
         on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
             ["de-escalate"] if bcfg.defuse else [])
         if on:
             self._log("Behaviour: " + ", ".join(on))
-        if self.guide is None and not use_queue:
+        if self.guide is None and not use_queue and goal is None:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
             if "guide" in objective.lower():
                 self._log("WARNING: the objective mentions a guide, but none is loaded, so the AI does not know "
                           "where the item is and can only search the map blindly. Load one first: Mission tab "
                           "-> Find guides, or paste its address under Guide and press Fetch.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
-        self._log(f"START: {what} with {brain.model} (effort {brain.effort})")
+        self._log(f"START: {what} without AI, by fixed rules" if goal is not None else
+                  f"START: {what} with {brain.model} (effort {brain.effort})")
+        if goal is None and cfg.max_cost > 0 and not info.local and not price_known(prov, brain.model):
+            self._log(f"WARNING: The price of {brain.model} is not known, so \"Spend at most\" cannot stop this run. Look at "
+                      "the costs on the provider's page.")
         self._refresh_queue()
         self.agent.start()
         if self.agent is None:  # nothing left to do: start() already reported stopped
@@ -2605,6 +2757,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def on_emergency(self) -> None:
+        self._end_test()
         self._release()
         if self.agent:
             self.agent.emergency()
@@ -2687,10 +2840,17 @@ class MainWindow(QMainWindow):
 
     @Slot(dict)
     def on_stats(self, s: dict) -> None:
+        if s.get("reflexes") and self._logfile is not None and time.monotonic() - self._reflexes_t > 10.0:
+            self._reflexes_t = time.monotonic()
+            try:
+                self._logfile.write(s["reflexes"])  # only in the file: nobody could read the window's log otherwise
+            except OSError:
+                self._logfile = None
         action = s["action"]
         color = {"follow_gps": ui.ACCENT, "sprint": ui.ACCENT, "walk": ui.ACCENT, "approach": ui.ACCENT, "wait": ui.MUTED, "complete": ui.SUCCESS,
                  "PAUSED": ui.WARN, "E-STOP": ui.DANGER}.get(action.split(" ")[0], ui.VIOLET)
-        self.t_action.set(action.replace("_", " "), f"{s['fps']:.0f} fps · motion {s['stuck_diff']:.1f}", color)
+        delay = "" if s.get("delay") is None else f" · pad after {s['delay'] * 1000:.0f} ms"
+        self.t_action.set(action.replace("_", " "), f"{s['fps']:.0f} fps · motion {s['stuck_diff']:.1f}{delay}", color)
         self._show_gps(s["gps"], s["err"], s["compass"], s["compass_err"])
         if s["planner_busy"]:
             self.t_claude.set(f"{s['calls']} calls", "thinking…", ui.INFO)
@@ -2712,12 +2872,12 @@ class MainWindow(QMainWindow):
                      ("windows", self.windows.text()), ("provider", self._prov()),
                      (f"model/{self._prov()}", self._model_id()), (f"base_url/{self._prov()}", self.base_url.text().strip()),
                      ("effort", self.effort.currentText()), ("interval", self.interval.value()),
-                     ("save_calls", self.save_calls.isChecked()), ("use_learned", self.use_learned.isChecked()),
+                     ("save_calls", self.save_calls.isChecked()), ("max_cost", self.max_cost.value()), ("use_learned", self.use_learned.isChecked()),
                      (f"roi/{self._game().key}", self.roi.text()),
                      ("video_area", self.video_area.text()), ("platform", self.platform.currentData()), ("game", self.game.currentData()),
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
-                     ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
+                     ("max_fps", self.max_fps.value()), (f"stream_delay/{self._delay_for}", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
@@ -2820,6 +2980,8 @@ def main() -> int:
     ui.apply_theme(app)
     win = MainWindow()
     win.show()
+    if not testing:
+        win.first_start()
     watchdog = crashlog.FreezeWatchdog()  # writes every thread's stack to crash.log if the window hangs
     beat = QTimer()
     beat.timeout.connect(watchdog.beat)

@@ -16,6 +16,7 @@ WIDTH = 960  # pixels the picture is shrunk to
 TOP, HORIZON = 0.36, 0.43  # parts of the height; sign gantries are above TOP when they come near
 HALF = 0.11  # width of the window to each side of the vehicle's middle
 POINTS = 8  # a group needs this many
+EVERY_S = 0.115  # between two pictures: closer together, too little has grown to be measured
 MAX_GAP_S = 0.5  # older pictures differ too much
 
 
@@ -28,6 +29,51 @@ def _group(p: np.ndarray, q: np.ndarray, dt: float, horizon: float) -> tuple[flo
     if inside.sum() < POINTS:
         return None
     return float(np.log(np.hypot(matrix[0, 0], matrix[1, 0]))) / dt, inside
+
+
+class Turning:
+    """How far the camera has turned, from the background: what is far away only moves when the camera turns."""
+
+    WIDE = 480  # pixels the picture is shrunk to
+    TOP, BOTTOM = 0.20, 0.42  # above the road
+    AGREE = 12  # so many points have to move together, else it is an empty sky or another place
+
+    def __init__(self, focal: float) -> None:
+        self.focal = focal  # of the camera, in picture widths
+        self._last: tuple[float, np.ndarray] | None = None
+        self.heading: float | None = None
+
+    def see(self, frame: np.ndarray, now: float) -> float | None:
+        """Radians to the right since some earlier moment; None when it cannot be told."""
+        h, w = frame.shape[:2]
+        part = frame[round(self.TOP * h):round(self.BOTTOM * h)]
+        grey = cv2.cvtColor(cv2.resize(part, (self.WIDE, max(16, round(part.shape[0] * self.WIDE / w))),
+                                       interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        last, self._last = self._last, (now, grey)
+        moved = None
+        if last is not None and last[1].shape == grey.shape and 0.0 <= now - last[0] <= MAX_GAP_S:
+            moved = self._moved(last[1], grey)
+        self.heading = None if moved is None else (self.heading or 0.0) - moved / (self.WIDE * self.focal)
+        return self.heading
+
+    def _moved(self, before: np.ndarray, after: np.ndarray) -> float | None:
+        """Pixels to the right in the middle of the picture; at the sides it also grows."""
+        p = cv2.goodFeaturesToTrack(before, 60, 0.02, 6)
+        if p is None or len(p) < self.AGREE:
+            return None
+        q, ok, _ = cv2.calcOpticalFlowPyrLK(before, after, p, None, winSize=(15, 15), maxLevel=3)
+        good = ok.ravel() > 0
+        x, dx = p[good, 0, 0] - self.WIDE / 2, (q - p)[good, 0, 0]
+        for limit in (3.0, 1.0, 0.7):  # what is near moves differently and is left out
+            if len(x) < self.AGREE:
+                return None
+            middle = np.median(dx) if limit == 3.0 else line[1] + line[0] * x
+            inside = np.abs(dx - middle) < limit
+            x, dx = x[inside], dx[inside]
+            if len(x) < self.AGREE or np.ptp(x) < 0.25 * self.WIDE:
+                return None
+            line = np.polyfit(x, dx, 1)
+        return float(line[1])
 
 
 class Looming:

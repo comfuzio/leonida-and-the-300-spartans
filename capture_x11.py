@@ -183,7 +183,7 @@ def window_minimised(wid: int) -> bool:
             return True
 
 
-def open_stream(handle: int, max_width: int, crop_frac, resize_max_width):
+def open_stream(handle: int, max_width: int, crop_frac, resize_max_width, fps: float = 60):
     """No background window stream on Linux: frames are copied from the screen (mss)."""
     return None
 
@@ -231,4 +231,4 @@ class GlobalHotkey:
             try:
                 self._listener.stop()
             except Exception:
-                pass
+                pass  # it has stopped already, e.g. with the X session
