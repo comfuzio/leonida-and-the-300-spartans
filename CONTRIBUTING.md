@@ -34,7 +34,7 @@ The tests need no console, controller, driver or API key, and cost nothing.
 | Rules for the AI, answers from the AI | `claude_brain.py`, `ai_providers.py`, `local_ai.py` |
 | What is special about each game | `profiles.py` |
 | Virtual controllers | `controller.py`, `viiper_pad.py` |
-| Window | `app.py`, `ui.py` |
+| Window | `app.py`, `window_*.py`, `ui.py` |
 
 Every file and how the two loops fit together: [docs/architecture.md](docs/architecture.md).
 
