@@ -1,5 +1,5 @@
 """Simple goals without any AI: "go to my marker", "go to the nearest gym", "take a cab to my marker", "work out",
-"meditate", "save my game", "scan this place" (GTA VI).
+"meditate", "refuel", "save my game", "scan this place" (GTA VI).
 
 Fixed rules join what Leonida can do anyway: set a destination, follow the route, take a cab, workouts, meditating, scans. ``understand``
 says whether a goal is one of them; ``Rules`` decides from round to round what comes next. It only sees the answers of
@@ -18,13 +18,14 @@ import cab
 import mapindex
 import meditate
 import places
+import refuel
 import savegame
 from claude_brain import Usage
 from mapindex import Find
 from traffic import RIDER, Box, _area, _overlap
 
 EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Go to the nearest gym", "gas '
-            'station" or "food place", "Work out" (stand at the equipment), "Meditate" (stand at the spot), "Save my game" (choose the save in the Controls tab) and "Scan this place" (stand near it), all in '
+            'station" or "food place", "Work out" (stand at the equipment), "Meditate" (stand at the spot), "Refuel" (stop beside a pump), "Save my game" (choose the save in the Controls tab) and "Scan this place" (stand near it), all in '
             'GTA VI. "Take a cab to my marker" costs money of the game, up to the limit in the Controls tab.')
 
 # ---- limits, in seconds ----
@@ -33,6 +34,7 @@ FOOT_S, ROAD_S = 5 * 60.0, 30 * 60.0  # to walk, to drive. How far it is cannot 
 WORK_S, SCAN_S = 4 * 60.0, 3 * 60.0
 CALM_S = meditate.MAX_S + 60.0  # it has a limit of its own
 MAP_S = mapindex.MAX_S + 30.0  # it has a limit of its own, and then closes the map
+FUEL_S = refuel.MAX_S  # the steps in it have limits, this one is for all
 SAVE_S = savegame.MAX_S + 30.0  # the same
 CALM_BEFORE_S, NOT_CALM_S = 4.0, 30.0  # so long everything has to be quiet before saving; and to wait for that
 CAB_S = cab.MAX_S + 30.0  # the same
@@ -51,9 +53,10 @@ RESTARTS = 5  # after a pause or a lost picture
 
 @dataclass(frozen=True)
 class Goal:
-    kind: str  # marker | place | workout | meditate | save | scan
+    kind: str  # marker | place | workout | meditate | refuel | save | scan
     exercise: str = "workout"  # bench_press | kettlebell | workout (whichever it stands at)
     find: Find | None = None  # for "place"
+    fuel: bool = False  # and refuel there
     cab: bool = False  # it was asked for; without that a cab is only taken when the player allows it and it is too far to walk
 
     @property
@@ -61,9 +64,9 @@ class Goal:
         if self.cab:
             return replace(self, cab=False).text.replace("go to", "take a cab to", 1)
         if self.find is not None:
-            return f"go to {self.find.name or 'the nearest ' + _CALLED[self.find.kind]}"
+            return f"go to {self.find.name or 'the nearest ' + _CALLED[self.find.kind]}" + " and refuel" * self.fuel
         return {"marker": "go to the marker on the map", "scan": "scan the place near by", "meditate": "meditate",
-                "save": "save the game"}.get(
+                "save": "save the game", "refuel": "refuel the vehicle"}.get(
             self.kind, {"bench_press": "bench press", "kettlebell": "kettlebell"}.get(self.exercise, "work out"))
 
 
@@ -74,6 +77,7 @@ _MARKER = re.compile(r"(?:(?:go|drive|walk|travel|head|get|take me|bring me|navi
 _WORKOUT = re.compile(r"(?:(?:do|start) (?:a|the|my) )?(?:work ?out|exercise|bench ?press|kettlebells?)(?: here)?"
                       r"|lift (?:the )?(?:weights?|kettlebells?)(?: here)?")
 _MEDITATE = re.compile(r"meditate(?: here)?|(?:do|start) (?:a|the|my) meditation(?: here)?")
+_REFUEL = r"(?:re ?fuel|fill (?:it )?up|get (?:some )?(?:gas|fuel|petrol))(?: (?:my|the) (?:car|vehicle|truck|bike|tank))?(?: here| there)?"
 _SAVE = re.compile(r"(?:quick ?)?save(?: (?:my|the) game| game| my progress)?(?: now)?")
 _SCAN = re.compile(r"scan (?:(?:the|this|a|the nearest|the closest) )?(?:wai?nk )?"
                    r"(?:place|landmark|curiosity|sculpture)(?: here| near ?by)?|(?:do|start) a (?:wai?nk )?scan(?: here)?")
@@ -132,7 +136,12 @@ def understand(text: str, game) -> Goal | None:
     said = re.sub(r"^please ", "", said)
     if ride := _TAKE_CAB.fullmatch(said):
         goal = understand(ride[2] or f"go {ride[1] or 'to my marker'}", game)
-        return replace(goal, cab=True) if goal is not None and goal.kind in ("marker", "place") else None
+        return replace(goal, cab=True) if goal is not None and goal.kind in ("marker", "place") and not goal.fuel else None
+    if game.refuel and re.fullmatch(_REFUEL, said):
+        return Goal("refuel")
+    if game.refuel and (there := re.fullmatch(rf"(.+?)(?:,| and|, and)(?: then)? {_REFUEL}", said)):
+        goal = understand(there[1], game)
+        return replace(goal, fuel=True) if goal is not None and goal.find is not None and goal.find.kind == "gas" and not goal.cab else None
     if _MARKER.fullmatch(said):  # how an arrival looks is only known there
         return Goal("marker") if game.search_name == "GTA VI" else None
     if game.search_name == "GTA VI" and (find := _find(said)):  # the only map whose Index is known
@@ -208,13 +217,14 @@ class Seen:
 
 
 class Rules:
-    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "calm", "save", "scan", "wait", "brake"."""
+    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "calm", "fuel", "save", "scan", "wait", "brake"."""
 
     def __init__(self, goal: Goal, now: float, dry_run: bool = False, cab_alone: bool = False, save_after: bool = False) -> None:
         self.goal, self.dry_run = goal, dry_run
         self.may_ride = goal.cab or cab_alone  # else it takes no cab, which costs money of the game
         self.save_after = save_after and goal.kind in ("marker", "place")
-        self._arrived = ""  # it has, and is saving now
+        self._after = ["refuel"] * goal.fuel + ["save"] * self.save_after  # still to do after arriving
+        self._doing, self._arrived = "", ""  # which of them; and what has been reached before
         self.done, self.ok, self.why = False, False, ""
         self.log: list[str] = []
         self.vehicle = self._drove = False
@@ -238,8 +248,8 @@ class Rules:
 
     def _end(self, ok: bool, why: str, now: float) -> str:
         """Stand first, then it is over."""
-        if self._arrived:
-            self.save_after, ok, why = False, True, f"{self._arrived}; {'' if ok else 'NOT saved: '}{why}"
+        if self._doing:
+            ok, why, self._doing = True, f"{self._arrived}; {'' if ok else _NOT[self._doing]}{why}", ""
         self.ok, self.why = ok, why
         self._go(self._halt, now)
         return "brake" if self._drove else "wait"
@@ -248,7 +258,7 @@ class Rules:
     def limit(self) -> float:
         """How long the step that is running may take."""
         return {self._work: {"workout": WORK_S, "meditate": CALM_S}.get(self.goal.kind, SCAN_S), self._map: MAP_S, self._cab: CAB_S,
-                self._save: SAVE_S}.get(self._step, TOTAL_S)
+                self._save: SAVE_S, self._refuel: FUEL_S}.get(self._step, TOTAL_S)
 
     @property
     def looking(self) -> bool:
@@ -272,7 +282,7 @@ class Rules:
                 return self._end(False, "somebody grabbed the character", now)
             if now - self._began > TOTAL_S:
                 return self._end(False, f"it was not finished after {TOTAL_S / 60:.0f} minutes", now)
-            if s.again and self._step in (self._quiet, self._save):  # the pause menu may be open: do not begin with Options again
+            if s.again and self._step in (self._quiet, self._save, self._refuel):  # the pause menu may be open: do not begin with Options again
                 return self._end(False, "it was interrupted", now)
             if s.again and self._step != self._look:
                 return self._restart(now)
@@ -291,13 +301,27 @@ class Rules:
             return ""
         if now - self._t < 0.3 or s.braking and now - self._t < STOP_S:
             return ""
-        if self.ok and self.save_after and not self._arrived:
-            self._arrived, self.ok = self.why, False
-            self._go(self._quiet, now)
-            self._calm_t = now
-            return "wait"
+        if self.ok and self._after:
+            if s.police or s.trouble:
+                self.why += "".join(f"; {_NOT[w]}there was trouble" for w in self._after)
+                self._after.clear()
+            else:
+                self._doing, self._arrived = self._after.pop(0), self.why
+                self._sent = False
+                self._go(self._quiet if self._doing == "save" else self._refuel, now)
+                self._calm_t = now
+                return "wait"
         self.done = True
         return "wait"
+
+    # -- refuelling, see refuel.py
+    def _refuel(self, s: Seen, now: float) -> str:
+        if s.ended is not None and self._sent:
+            return self._end(*s.ended, now)
+        if not self._sent:
+            self._sent = True
+            return "fuel"
+        return self._end(False, "it was interrupted", now)
 
     # -- saving, see savegame.py
     def _quiet(self, s: Seen, now: float) -> str:
@@ -360,6 +384,8 @@ class Rules:
 
     def _begin(self, now: float) -> str:
         """The step after looking round."""
+        if not self.vehicle and (self.goal.kind == "refuel" or self.goal.fuel):
+            return self._end(False, "the character does not sit in a vehicle: get into your own one first", now)
         if self.goal.kind == "save" and self.vehicle:
             return self._end(False, "the character sits in a vehicle: stop and get out first", now)
         if self.goal.kind == "scan" and self.vehicle:
@@ -384,7 +410,7 @@ class Rules:
         else:
             what = {"place": "look for it in the map's Index", "scan": "scan the place",
                     "workout": "start the exercise", "meditate": "start to meditate",
-                    "save": "save the game"}[self.goal.kind]
+                    "save": "save the game", "refuel": "refuel"}[self.goal.kind]
         if self.dry_run:
             return self._end(False, f"this is a dry run, else Leonida would now {what}", now)
         self.log.append(f"Now: {what}." + (" It is near enough." if self.goal.cab and self._set and not ride and not self._rode else ""))
@@ -392,6 +418,9 @@ class Rules:
             self._go(self._quiet, now)
             self._calm_t = now
             return "wait"
+        if self.goal.kind == "refuel":
+            self._go(self._refuel, now)
+            return ""
         self._go((self._cab if ride else self._travel) if self._set else self._map if self.goal.find else self._work, now)
         return ""
 
@@ -470,6 +499,7 @@ class Rules:
         return self._restart(now)  # it is not running and has not said why: a lost picture or a short pause
 
 
+_NOT = {"save": "NOT saved: ", "refuel": "NOT refuelled: "}
 _FOR_THE_AI = re.compile(r"\. If (?:you see one|the weights are shown),.*|: look how far it is, and use reps.*"
                          r"|, (?:confirm it with A, )?and (?:then )?use reps.*", re.DOTALL)
 

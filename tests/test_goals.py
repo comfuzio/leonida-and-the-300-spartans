@@ -18,6 +18,7 @@ import places  # noqa: E402
 import test_cab  # noqa: E402
 import test_mapindex  # noqa: E402
 import test_meditate  # noqa: E402
+import test_refuel  # noqa: E402
 import test_savegame  # noqa: E402
 import test_scan  # noqa: E402
 import test_workout  # noqa: E402
@@ -46,6 +47,7 @@ PERSON = Box("person", 0.8, 0.46, 0.45, 0.54, 0.80)
     ("go to the nearest gym by cab", Goal("place", find=Find("gym"), cab=True)),
     ("Work out", Goal("workout")), ("workout", Goal("workout")), ("Do a bench press", Goal("workout", "bench_press")),
     ("kettlebell", Goal("workout", "kettlebell")), ("lift weights here", Goal("workout")),
+    ("Refuel my car", Goal("refuel")), ("fill it up", Goal("refuel")), ("go to the nearest gas station and refuel", Goal("place", find=Find("gas"), fuel=True)),
     ("Save my game", Goal("save")), ("save the game now", Goal("save")), ("Meditate", Goal("meditate")), ("start a meditation here", Goal("meditate")),
     ("Scan this place", Goal("scan")), ("scan the nearest WAiNK place", Goal("scan")), ("Do a scan", Goal("scan")),
     ("Go to the nearest gym", Goal("place", find=Find("gym"))), ("drive to the closest gas station.", Goal("place", find=Find("gas"))),
@@ -62,7 +64,7 @@ def test_what_needs_no_ai(text, goal):
     "go to Pizza", "Go to my marker and rob the store", "go to my marker, then work out", "work out until level 5",
     "scan all places", "scan the place near the pier", "find Letter Scrap #12", "go to my house", "don't work out", "marker",
     "go to the gym and work out", "steal a car and go to my marker", "steal a cab", "take a cab and rob the driver",
-    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out", "meditate, then work out", "don't meditate", "save the girl", "save my game and quit", "save money", "go to a meditation spot"))
+    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out", "meditate, then work out", "don't meditate", "save the girl", "go to the nearest gym and refuel", "take a cab to the nearest gas station and refuel", "refuel and rob it", "save my game and quit", "save money", "go to a meditation spot"))
 def test_everything_else_is_for_the_ai(text):
     assert understand(text, GTA) is None
 
@@ -70,7 +72,7 @@ def test_everything_else_is_for_the_ai(text):
 def test_other_games_leave_it_to_the_ai():
     for key, game in GAME_PROFILES.items():
         if key != "gta_vi":
-            assert not any(understand(t, game) for t in ("go to my marker", "work out", "meditate", "save my game", "scan this place", "go to the nearest gym", "take a cab to my marker",
+            assert not any(understand(t, game) for t in ("go to my marker", "work out", "meditate", "save my game", "refuel", "go to the nearest gas station and refuel", "scan this place", "go to the nearest gym", "take a cab to my marker",
                                                            "go to Muscle Sands")), key
 
 
@@ -248,9 +250,10 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
     rng = np.random.default_rng(1)
     wants = set()
     for n in range(1000):
-        r = Rules(Goal(kind := ("marker", "workout", "scan", "place", "meditate", "save")[n % 6], find=Find("gym") if kind == "place" else None), 0.0,
-                  cab_alone=n % 5 > 1, save_after=n % 7 > 1)
-        t, own = 0.0, ("foot", "vehicle")[n // 6 % 2]
+        r = Rules(Goal(kind := ("marker", "workout", "scan", "place", "meditate", "save", "refuel")[n % 7], find=Find("gas") if kind == "place" else None,
+                       fuel=kind == "place" and n % 3 > 0), 0.0,
+                  cab_alone=n % 5 > 1, save_after=n % 4 > 0)
+        t, own = 0.0, ("foot", "vehicle")[n // 7 % 2]
         busy = kind != "save"
         yes = lambda p: bool(rng.random() < p)  # noqa: E731
         while not r.done:
@@ -266,7 +269,7 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
             assert want != "cab" or r.may_ride or s.passenger or s.phone
             assert t < goals.TOTAL_S + 200
         assert r.why
-    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "calm", "save", "scan", "wait", "brake"}
+    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "calm", "fuel", "save", "scan", "wait", "brake"}
 
 
 # ------------------------------------------------------------------ from start to finish, through the real loop
@@ -701,6 +704,54 @@ def test_it_has_arrived_but_cannot_save(save_town):
     t = save_town(MARKER, after=True, slot="Another One 90%")
     said, g = t.play(), t.game
     assert said.startswith("DONE") and "NOT saved: there is no save" in said and not g.saved and g.at == "game" and not t.squares
+
+
+def test_refuelling_from_low_to_full(tmp_path, monkeypatch):
+    a, logs, *_ = make_agent(tmp_path)
+    g, shown, held = test_refuel.Pump(early=1), [None], {}
+    a.pad = DryPad()
+    a.pad.dry_run = False  # else it does not even start; there is still no real pad to send to
+    monkeypatch.setattr(test_scan.agent_mod.time, "monotonic", lambda: 100.0 + g.t)
+    a.goal, a._eyes = understand("refuel", GTA), lambda *_: [OWN]
+    nothing = NS(found=False, error=0.0)
+
+    def move():
+        shown[0] = g.picture()
+        if a.task is not None:
+            a._task_on(shown[0], True, nothing, nothing)
+        s = a.pad.state
+        assert not s.rt or g.at == "fill" or g.speed < 1.5
+        for b in set(held) - s.buttons:
+            g.press(b, g.t - held.pop(b) + 0.04)
+        for b in s.buttons:
+            held.setdefault(b, g.t)
+        g.go(0.04, s.rt)
+        a.pad.tick()
+    move()
+    r = by_the_rules(a, lambda: shown[0], move, lambda: 100.0 + g.t)
+    s = a.pad.state
+    assert r.ok and "is full" in r.why and g.tank == 1.0 and set(g.paid) == {"REFUEL"} and not s.rt and not s.buttons, (r.why, logs[-6:])
+
+
+def test_first_the_way_then_the_fuel_then_the_save():
+    way = dict(looked="vehicle", minimap=True)
+    r = Rules(Goal("place", find=Find("gas"), fuel=True), 0.0, save_after=True)
+    assert any(play(r, 0.1, **way) == "map" for _ in range(50))
+    play(r, 0.1, ended=(True, ""))
+    assert any(play(r, 0.1, route=True, **way) == "drive" for _ in range(50))
+    play(r, 0.1, beside=True, **way)
+    assert any(play(r, 0.1, **way) == "fuel" for _ in range(20))
+    play(r, 0.1, ended=(False, "no pump"), **way)
+    assert any(play(r, 0.1, **way) == "save" for _ in range(100))
+    play(r, 0.1, ended=(True, "saved"), **way)
+    play(r, 1, **way)
+    assert r.done and r.ok and r.why == "the marker is right beside the vehicle; NOT refuelled: no pump; saved"
+
+
+@pytest.mark.parametrize("goal", (Goal("refuel"), Goal("place", find=Find("gas"), fuel=True)))
+def test_on_foot_there_is_nothing_to_refuel(goal):
+    r = Rules(goal, 0.0)
+    assert play(r, 10, looked="foot", minimap=True) not in ("fuel", "map") and r.done and "does not sit in a vehicle" in r.why
 
 
 @pytest.mark.parametrize("seen, why", ((dict(looked="vehicle"), "sits in a vehicle"), (dict(looked="foot", trouble=True), "trouble"),
