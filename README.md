@@ -302,6 +302,7 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 | `Go to Muscle Sands` (a gym, food place, gas station, workshop, Pay 'n' Spray or car wash by its name) | The same. A name that several places have is left to the AI |
 | `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
 | `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
+| `Meditate` | Stand at one of the meditation spots, so that the prompt `MEDITATE` with Triangle shows |
 | `Scan this place` | Stand near a WAiNK place, on foot |
 
 Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
@@ -314,6 +315,10 @@ would do first. Not tried in the game yet.
 For a place, Leonida opens the map, looks through the Index, compares the distances, sets the destination and closes the map.
 With many places this takes a minute or two. If more than one distance in ten cannot be read, it stops, because the nearest
 place would be a guess; if fewer, the log says so. It needs the game's text in English.
+
+**Meditating** takes about 3.5 minutes. Leonida holds Triangle, breathes with L2 and R2 as the two rings show it, holds the
+two dots with the sticks, and stops when neither has been seen for 7 seconds. The steps come from four whole meditations with
+a helper script on a PS5; Leonida itself has only done it with drawn pictures so far.
 
 **The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. In the
 **Controls** tab, **Most a cab may cost** is $50 at first. Leonida reads the price on the phone before it books. When the cab
