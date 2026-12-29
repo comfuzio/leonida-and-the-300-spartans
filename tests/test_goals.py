@@ -368,7 +368,7 @@ def town(tmp_path):
         made.append(Town(tmp_path, *args, **kw))
         return made[-1]
     yield make
-    for t in made:
+    for t in reversed(made):  # each puts back the clock that it found
         t.close_all()
 
 
@@ -739,7 +739,7 @@ def map_town(tmp_path):
         made.append(MapTown(tmp_path, *args, **kw))
         return made[-1]
     yield make
-    for t in made:
+    for t in reversed(made):  # each puts back the clock that it found
         t.close_all()
 
 
@@ -828,7 +828,7 @@ def cab_town(tmp_path):
         made.append(CabTown(tmp_path, *args, **kw))
         return made[-1]
     yield make
-    for t in made:
+    for t in reversed(made):  # each puts back the clock that it found
         t.close_all()
 
 
