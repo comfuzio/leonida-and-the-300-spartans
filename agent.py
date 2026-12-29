@@ -44,6 +44,7 @@ from defence import MASH_S, Danger
 from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
 from meditate import Meditate
+from savegame import Saver, over
 from workout import ACTIONS as WORKOUT_ACTIONS, Workout
 from vision_gps import (CompassConfig, CompassReading, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
                         ReflexOutput, RouteAhead, StuckDetector, TurnAround, destination_close, destination_on_minimap, draw_overlay, steering_source)
@@ -106,6 +107,8 @@ class AgentConfig:
     max_cost: float = 0.0  # pause when the run has cost this much, in the AI provider's currency; 0 = no limit
     cab_limit: int = 50  # the most a RydeMe cab may cost, in dollars of the game; 0 = book none (cab.py)
     cab_alone: bool = False  # goals without AI also take one when nobody asked for it, if it is too far to walk
+    save_slot: str = ""  # the save that goals without AI may overwrite, by its name in the game's list; "" = none (savegame.py)
+    save_after: bool = False  # ... also after arriving somewhere
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
@@ -132,6 +135,7 @@ class Callbacks:
     queue_changed: Callable[[], None] = lambda: None
 
 
+TROUBLE_S = 120.0  # so long after police, a fight, "Wasted" or "Busted" nothing is saved
 OFFER_S = 1.5  # after L2 is let go, the picture may still show the partner's Square sign
 BLACK_S = 1.5  # black for longer than a cut or a door: nothing can be seen, so nothing is pressed
 FROZEN_S = 2.0  # driving or walking, and not one new picture: the capture hangs
@@ -287,8 +291,10 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
-        self.task: Couple | Workout | Meditate | Finder | Cab | None = None  # a small state machine that has the pad for a moment
+        self.task: Couple | Workout | Meditate | Finder | Cab | Saver | None = None  # a small state machine that has the pad for a moment
         self._task_key = ""  # the button it keeps down
+        self._trouble_t = self._over_t = float("-inf")  # police, a fight, "Wasted": nothing is saved for a while; last looked for that
+        self._map_since: float | None = None  # the minimap is seen again since
         self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
         self._eyes: Detector | None = None
@@ -560,6 +566,7 @@ class Agent:
                                     reading.center_px)
                                 and time.monotonic() >= self._stuck_ready_at)
                     self._watch_autodrive(frame, reading, compass)
+                    self._menu_gone()
                     self._watch_danger(frame)
                     if self.goal is not None:
                         if blind is None:
@@ -866,11 +873,17 @@ class Agent:
         now = time.monotonic()
         again, self._goal_t = now - self._goal_t > 1.0, now
         if self._rules is None or self._rules.done:  # done: Resume tries it again
-            self._rules, again = Rules(self.goal, now, self.pad.dry_run, self.cfg.cab_alone), False
+            self._rules, again = Rules(self.goal, now, self.pad.dry_run, self.cfg.cab_alone, self.cfg.save_after), False
             self._told.clear()
             self._ended, self._stopping = None, False
             self.cb.log(f"Goal without AI: {self.goal.text}.")
         rules = self._rules
+        if (rules.goal.kind == "save" or rules.save_after) and now - self._over_t >= 0.5:
+            self._over_t = now
+            if over(frame):
+                self._trouble_t = now
+        if self.danger.held or self.danger.wanted:
+            self._trouble_t = now
         driven = bool(self.autodriving or self._macro or self._macro_held or self._cinema or self._autodrive_event)
         if self._stopping and not driven:
             self._stopping = False
@@ -888,7 +901,8 @@ class Agent:
                                passenger=cab is not None and cab.driver, phone=cab is not None and cab.phone != "",
                                braking=self._stopping or self._brake_t is not None,
                                stuck=is_stuck and self.action in ("follow_gps", "walk") and now >= self._unstuck_until,
-                               held=self.danger.held, police=self.danger.wanted, again=again, ended=self._ended), now)
+                               held=self.danger.held, police=self.danger.wanted, again=again, ended=self._ended,
+                               trouble=now - self._trouble_t < TROUBLE_S), now)
         self._told -= {"beside", "lost way"}
         for line in rules.log:
             self.cb.log(line)
@@ -901,7 +915,7 @@ class Agent:
                 self._warm_up_stuck()
             elif is_stuck and do == "drive" and now >= self._unstuck_until:
                 self._reverse(now)
-        elif do in ("work", "calm", "scan", "map", "cab"):
+        elif do in ("work", "calm", "scan", "map", "cab", "save"):
             self.pad.release_all()
             self._ended, self.action = None, do
             if do == "scan":
@@ -909,6 +923,11 @@ class Agent:
             elif do == "map":
                 self._task_key = ""
                 self.task = Finder(self.goal.find, now, self.cfg.open_map_button, others(self.goal.find))
+            elif do == "save":
+                self._task_key = ""
+                self.pad.block("X")  # it deletes a save in that list
+                self._map_since = None
+                self.task = Saver(self.cfg.save_slot, now)
             elif do == "cab":
                 self._task_key = ""
                 self.task = Cab(now, self.cfg.cab_limit if rules.may_ride else 0)
@@ -1792,6 +1811,15 @@ class Agent:
             self.cb.log("Autodrive: sequence sent - the game should be driving now.")
 
     # ------------------------------------------------------------- trouble with people
+    def _menu_gone(self) -> None:
+        """Square is only allowed again when the minimap is back for a while: a save menu may still be open."""
+        if not self.pad.blocked:
+            return
+        now = time.monotonic()
+        self._map_since = (self._map_since or now) if self.gps.shown else None
+        if self._map_since is not None and now - self._map_since > 1.5:
+            self.pad.block()
+
     def _watch_danger(self, frame: np.ndarray) -> None:
         """Somebody grabs the character, or the police are after them: no time to ask the AI first."""
         if not self.cfg.struggle_button or self.pad.dry_run:
@@ -1799,6 +1827,8 @@ class Agent:
         in_vehicle = self.action in ("follow_gps", "autodrive", "unstuck_reverse") or self.autodriving
         now = time.monotonic()
         event = self.danger.update(now, frame, in_vehicle or self.action == "fight", offer=now < self._offer_t)
+        if event in ("held", "police"):
+            self._trouble_t = now
         if event == "held":
             self.cb.log(f"Somebody is grabbing the character - pressing {self.cfg.struggle_button} to break free.")
             self._cancel_macro()

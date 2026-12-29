@@ -1,5 +1,5 @@
 """Simple goals without any AI: "go to my marker", "go to the nearest gym", "take a cab to my marker", "work out",
-"meditate", "scan this place" (GTA VI).
+"meditate", "save my game", "scan this place" (GTA VI).
 
 Fixed rules join what Leonida can do anyway: set a destination, follow the route, take a cab, workouts, meditating, scans. ``understand``
 says whether a goal is one of them; ``Rules`` decides from round to round what comes next. It only sees the answers of
@@ -18,12 +18,13 @@ import cab
 import mapindex
 import meditate
 import places
+import savegame
 from claude_brain import Usage
 from mapindex import Find
 from traffic import RIDER, Box, _area, _overlap
 
 EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Go to the nearest gym", "gas '
-            'station" or "food place", "Work out" (stand at the equipment), "Meditate" (stand at the spot) and "Scan this place" (stand near it), all in '
+            'station" or "food place", "Work out" (stand at the equipment), "Meditate" (stand at the spot), "Save my game" (choose the save in the Controls tab) and "Scan this place" (stand near it), all in '
             'GTA VI. "Take a cab to my marker" costs money of the game, up to the limit in the Controls tab.')
 
 # ---- limits, in seconds ----
@@ -32,6 +33,8 @@ FOOT_S, ROAD_S = 5 * 60.0, 30 * 60.0  # to walk, to drive. How far it is cannot 
 WORK_S, SCAN_S = 4 * 60.0, 3 * 60.0
 CALM_S = meditate.MAX_S + 60.0  # it has a limit of its own
 MAP_S = mapindex.MAX_S + 30.0  # it has a limit of its own, and then closes the map
+SAVE_S = savegame.MAX_S + 30.0  # the same
+CALM_BEFORE_S, NOT_CALM_S = 4.0, 30.0  # so long everything has to be quiet before saving; and to wait for that
 CAB_S = cab.MAX_S + 30.0  # the same
 TOTAL_S = 40 * 60.0
 UNCLEAR_S = 5.0  # neither a route nor a marker
@@ -48,7 +51,7 @@ RESTARTS = 5  # after a pause or a lost picture
 
 @dataclass(frozen=True)
 class Goal:
-    kind: str  # marker | place | workout | meditate | scan
+    kind: str  # marker | place | workout | meditate | save | scan
     exercise: str = "workout"  # bench_press | kettlebell | workout (whichever it stands at)
     find: Find | None = None  # for "place"
     cab: bool = False  # it was asked for; without that a cab is only taken when the player allows it and it is too far to walk
@@ -59,7 +62,8 @@ class Goal:
             return replace(self, cab=False).text.replace("go to", "take a cab to", 1)
         if self.find is not None:
             return f"go to {self.find.name or 'the nearest ' + _CALLED[self.find.kind]}"
-        return {"marker": "go to the marker on the map", "scan": "scan the place near by", "meditate": "meditate"}.get(
+        return {"marker": "go to the marker on the map", "scan": "scan the place near by", "meditate": "meditate",
+                "save": "save the game"}.get(
             self.kind, {"bench_press": "bench press", "kettlebell": "kettlebell"}.get(self.exercise, "work out"))
 
 
@@ -70,6 +74,7 @@ _MARKER = re.compile(r"(?:(?:go|drive|walk|travel|head|get|take me|bring me|navi
 _WORKOUT = re.compile(r"(?:(?:do|start) (?:a|the|my) )?(?:work ?out|exercise|bench ?press|kettlebells?)(?: here)?"
                       r"|lift (?:the )?(?:weights?|kettlebells?)(?: here)?")
 _MEDITATE = re.compile(r"meditate(?: here)?|(?:do|start) (?:a|the|my) meditation(?: here)?")
+_SAVE = re.compile(r"(?:quick ?)?save(?: (?:my|the) game| game| my progress)?(?: now)?")
 _SCAN = re.compile(r"scan (?:(?:the|this|a|the nearest|the closest) )?(?:wai?nk )?"
                    r"(?:place|landmark|curiosity|sculpture)(?: here| near ?by)?|(?:do|start) a (?:wai?nk )?scan(?: here)?")
 
@@ -136,6 +141,8 @@ def understand(text: str, game) -> Goal | None:
         return Goal("workout", "bench_press" if "bench" in said else "kettlebell" if "kettle" in said else "workout")
     if game.meditate and _MEDITATE.fullmatch(said):
         return Goal("meditate")
+    if game.save_menu and _SAVE.fullmatch(said):
+        return Goal("save")
     if game.scan and _SCAN.fullmatch(said):
         return Goal("scan")
     return None
@@ -196,15 +203,18 @@ class Seen:
     held: bool = False  # somebody holds the character
     police: bool = False
     again: bool = False  # nobody was looking for a while: a pause, a lost picture, the player drove
+    trouble: bool = False  # police, a fight, "Wasted" or "Busted" a short time ago
     ended: tuple[bool, str] | None = None  # the workout or the scan is over: worked, why
 
 
 class Rules:
-    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "calm", "scan", "wait", "brake"."""
+    """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "calm", "save", "scan", "wait", "brake"."""
 
-    def __init__(self, goal: Goal, now: float, dry_run: bool = False, cab_alone: bool = False) -> None:
+    def __init__(self, goal: Goal, now: float, dry_run: bool = False, cab_alone: bool = False, save_after: bool = False) -> None:
         self.goal, self.dry_run = goal, dry_run
         self.may_ride = goal.cab or cab_alone  # else it takes no cab, which costs money of the game
+        self.save_after = save_after and goal.kind in ("marker", "place")
+        self._arrived = ""  # it has, and is saving now
         self.done, self.ok, self.why = False, False, ""
         self.log: list[str] = []
         self.vehicle = self._drove = False
@@ -228,6 +238,8 @@ class Rules:
 
     def _end(self, ok: bool, why: str, now: float) -> str:
         """Stand first, then it is over."""
+        if self._arrived:
+            self.save_after, ok, why = False, True, f"{self._arrived}; {'' if ok else 'NOT saved: '}{why}"
         self.ok, self.why = ok, why
         self._go(self._halt, now)
         return "brake" if self._drove else "wait"
@@ -235,7 +247,8 @@ class Rules:
     @property
     def limit(self) -> float:
         """How long the step that is running may take."""
-        return {self._work: {"workout": WORK_S, "meditate": CALM_S}.get(self.goal.kind, SCAN_S), self._map: MAP_S, self._cab: CAB_S}.get(self._step, TOTAL_S)
+        return {self._work: {"workout": WORK_S, "meditate": CALM_S}.get(self.goal.kind, SCAN_S), self._map: MAP_S, self._cab: CAB_S,
+                self._save: SAVE_S}.get(self._step, TOTAL_S)
 
     @property
     def looking(self) -> bool:
@@ -259,6 +272,8 @@ class Rules:
                 return self._end(False, "somebody grabbed the character", now)
             if now - self._began > TOTAL_S:
                 return self._end(False, f"it was not finished after {TOTAL_S / 60:.0f} minutes", now)
+            if s.again and self._step in (self._quiet, self._save):  # the pause menu may be open: do not begin with Options again
+                return self._end(False, "it was interrupted", now)
             if s.again and self._step != self._look:
                 return self._restart(now)
         return self._step(s, now)
@@ -276,8 +291,36 @@ class Rules:
             return ""
         if now - self._t < 0.3 or s.braking and now - self._t < STOP_S:
             return ""
+        if self.ok and self.save_after and not self._arrived:
+            self._arrived, self.ok = self.why, False
+            self._go(self._quiet, now)
+            self._calm_t = now
+            return "wait"
         self.done = True
         return "wait"
+
+    # -- saving, see savegame.py
+    def _quiet(self, s: Seen, now: float) -> str:
+        """Never in a hurry: what is saved then may be worse than the old save."""
+        if s.trouble:
+            return self._end(False, "there was trouble a short time ago (police, a fight, \"Wasted\" or \"Busted\")", now)
+        if s.busy or s.braking or s.on_the_map or not s.minimap:
+            self._calm_t = now
+        if now - self._t > NOT_CALM_S:
+            return self._end(False, "the minimap is not on the screen", now)
+        if now - self._calm_t < CALM_BEFORE_S:
+            return "wait"
+        self._go(self._save, now)
+        self._sent = False
+        return "wait"
+
+    def _save(self, s: Seen, now: float) -> str:
+        if s.ended is not None and self._sent:
+            return self._end(*s.ended, now)
+        if not self._sent:
+            self._sent = True
+            return "save"
+        return self._end(False, "it was interrupted", now)
 
     # -- 1. where is the character?
     def _look(self, s: Seen, now: float) -> str:
@@ -317,6 +360,8 @@ class Rules:
 
     def _begin(self, now: float) -> str:
         """The step after looking round."""
+        if self.goal.kind == "save" and self.vehicle:
+            return self._end(False, "the character sits in a vehicle: stop and get out first", now)
         if self.goal.kind == "scan" and self.vehicle:
             return self._end(False, "the character sits in a vehicle: get out near the place first", now)
         if self._set:
@@ -338,10 +383,15 @@ class Rules:
             what = "take a cab" if ride else f"{'drive' if self.vehicle else 'walk'} to the marker"
         else:
             what = {"place": "look for it in the map's Index", "scan": "scan the place",
-                    "workout": "start the exercise", "meditate": "start to meditate"}[self.goal.kind]
+                    "workout": "start the exercise", "meditate": "start to meditate",
+                    "save": "save the game"}[self.goal.kind]
         if self.dry_run:
             return self._end(False, f"this is a dry run, else Leonida would now {what}", now)
         self.log.append(f"Now: {what}." + (" It is near enough." if self.goal.cab and self._set and not ride and not self._rode else ""))
+        if self.goal.kind == "save":
+            self._go(self._quiet, now)
+            self._calm_t = now
+            return "wait"
         self._go((self._cab if ride else self._travel) if self._set else self._map if self.goal.find else self._work, now)
         return ""
 

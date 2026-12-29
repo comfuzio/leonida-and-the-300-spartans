@@ -512,6 +512,17 @@ class MainWindow(QMainWindow):
         self.cab_alone.setChecked(self.settings.value("cab_alone", False, type=bool))
         cf.addRow("Most a cab may cost", self.cab_limit)
         cf.addRow("", self.cab_alone)
+        self.save_slot = QLineEdit(str(self.settings.value("save_slot", "")))
+        self.save_slot.setPlaceholderText("for example: Hamlet Nights 35%")
+        self.save_slot.setToolTip("GTA VI, goal \"Save my game\": the name of the save that Leonida may overwrite, exactly as the game's "
+                                  "list shows it, with the percent. Empty: it never saves. After saving, the game may give the save "
+                                  "another name: then write the new one here")
+        self.save_after = QCheckBox("Save after arriving")
+        self.save_after.setToolTip("GTA VI, goals without AI: when \"Go to ...\" or \"Take a cab ...\" has arrived and it is quiet, "
+                                   "Leonida saves over the save above")
+        self.save_after.setChecked(self.settings.value("save_after", False, type=bool))
+        cf.addRow("Save over", self.save_slot)
+        cf.addRow("", self.save_after)
         self.max_fps = QSpinBox()
         self.max_fps.setRange(15, 120)
         self.max_fps.setSuffix(" pictures/s")
@@ -1005,7 +1016,8 @@ class MainWindow(QMainWindow):
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
         self._on_provider_changed()
         for changed in (self.max_cost.valueChanged, self.stream_delay.valueChanged, self.keep_distance.toggled,
-                        self.cab_limit.valueChanged, self.cab_alone.toggled):
+                        self.cab_limit.valueChanged, self.cab_alone.toggled, self.save_slot.textChanged,
+                        self.save_after.toggled):
             changed.connect(lambda _=None: self._live_settings())
         # A window is opened for so many pictures per second, and Start takes over the preview's.
         self.max_fps.editingFinished.connect(self._on_max_fps)
@@ -2290,6 +2302,7 @@ class MainWindow(QMainWindow):
             cfg = self.agent.cfg
             cfg.max_cost, cfg.keep_distance = self.max_cost.value(), self.keep_distance.isChecked()
             cfg.cab_limit, cfg.cab_alone = self.cab_limit.value(), self.cab_alone.isChecked()
+            cfg.save_slot, cfg.save_after = self.save_slot.text(), self.save_after.isChecked()
             cfg.stream_delay_s = self.stream_delay.value() / 1000
 
     def _on_platform_changed(self) -> None:
@@ -2653,6 +2666,7 @@ class MainWindow(QMainWindow):
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
                           cab_limit=self.cab_limit.value(), cab_alone=self.cab_alone.isChecked(),
+                          save_slot=self.save_slot.text(), save_after=self.save_after.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
@@ -2896,6 +2910,7 @@ class MainWindow(QMainWindow):
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
                      ("max_fps", self.max_fps.value()), (f"stream_delay/{self._delay_for}", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
                      ("cab_limit", self.cab_limit.value()), ("cab_alone", self.cab_alone.isChecked()),
+                     ("save_slot", self.save_slot.text()), ("save_after", self.save_after.isChecked()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
