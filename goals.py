@@ -23,7 +23,7 @@ from traffic import RIDER, Box, _area, _overlap
 
 EXAMPLES = ('Without an AI, Leonida can do "Go to my marker" (set it on the map first), "Go to the nearest gym", "gas '
             'station" or "food place", "Work out" (stand at the equipment) and "Scan this place" (stand near it), all in '
-            'GTA VI. On foot and too far to walk, it takes a RydeMe cab, which costs money of the game.')
+            'GTA VI. "Take a cab to my marker" costs money of the game, up to the limit in the Controls tab.')
 
 # ---- limits, in seconds ----
 LOOK_S = 10.0  # to see where the character is
@@ -49,7 +49,7 @@ class Goal:
     kind: str  # marker | place | workout | scan
     exercise: str = "workout"  # bench_press | kettlebell | workout (whichever it stands at)
     find: Find | None = None  # for "place"
-    cab: bool = False  # it was asked for; without that a cab is only taken when it is too far to walk
+    cab: bool = False  # it was asked for; without that a cab is only taken when the player allows it and it is too far to walk
 
     @property
     def text(self) -> str:
@@ -197,8 +197,9 @@ class Seen:
 class Rules:
     """``update`` names what to do: "" (go on), "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"."""
 
-    def __init__(self, goal: Goal, now: float, dry_run: bool = False) -> None:
+    def __init__(self, goal: Goal, now: float, dry_run: bool = False, cab_alone: bool = False) -> None:
         self.goal, self.dry_run = goal, dry_run
+        self.may_ride = goal.cab or cab_alone  # else it takes no cab, which costs money of the game
         self.done, self.ok, self.why = False, False, ""
         self.log: list[str] = []
         self.vehicle = self._drove = False
@@ -326,6 +327,9 @@ class Rules:
             if self.goal.cab and self.vehicle:
                 return self._end(False, "the character sits in a vehicle: get out first, then a cab can come", now)
             ride = not self.vehicle and not self._on_map
+            if ride and not self.may_ride:
+                return self._end(False, "it is too far to walk: get into your vehicle first. Or write \"take a cab to ...\", or allow "
+                                        "cabs in the Controls tab", now)
             what = "take a cab" if ride else f"{'drive' if self.vehicle else 'walk'} to the marker"
         else:
             what = {"place": "look for it in the map's Index", "scan": "scan the place",

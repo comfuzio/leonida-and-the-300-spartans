@@ -117,12 +117,16 @@ DETAIL = (0.455, 0.472, 0.545, 0.560)  # below the middle: the distance to a cho
 CORNER = (0.0, 0.74, 0.26, 1.0)  # the minimap with its icons (minimap_icons.py)
 
 
+PHONE = (0.33, 0.38, 0.62, 0.86)  # what RydeMe on the character's phone says about the price (cab.py)
+
+
 class Shot(np.ndarray):
     """A picture that was made smaller. ``detail`` is its DETAIL as sharp as it came: small digits are lost otherwise.
-    ``corner`` is the same for CORNER, see ``sharp_corner``. Copies and parts of the picture do not have them."""
+    ``corner`` is the same for CORNER, see ``sharp_corner``, and ``phone`` for PHONE. Copies and parts of the picture do not have them."""
 
     detail: np.ndarray | None = None
     corner: np.ndarray | None = None
+    phone: np.ndarray | None = None
 
 
 def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarray:
@@ -133,6 +137,7 @@ def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarra
     small = cv2.resize(frame, (max_width, round(h * scale)), interpolation=cv2.INTER_AREA).view(Shot)
     small.detail = part(middle_16_9(frame), *DETAIL).copy()
     small.corner = part(frame, *CORNER).copy()
+    small.phone = part(middle_16_9(frame), *PHONE).copy()
     return small
 
 
