@@ -132,6 +132,7 @@ def pc(monkeypatch):
     for name, answer in dict(installed_viiper="C:/V/viiper.exe", usbip_installed=True, usbip_ready=True,
                              controllers=("DualSense",)).items():
         monkeypatch.setattr(sc, name, lambda answer=answer: answer)
+    monkeypatch.setattr(sc.os, "access", lambda *_: True)  # /dev/uinput, the usual way on Linux
     monkeypatch.setattr(sc, "find_app", lambda titles: next(iter(titles), ""))
     monkeypatch.setattr(viiper_pad, "version", lambda: "0.10.1")
     monkeypatch.setattr(viiper_pad, "attach_problem", lambda: ("no module", "modprobe"))
