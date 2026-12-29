@@ -1,6 +1,6 @@
 """Saves the game in the pause menu (GTA VI): Options, Game, Save, the slot that the user chose by its name.
 
-Square deletes a save in that list, so it is never pressed here, and agent.py blocks it at the controller as long as the
+Square deletes a save in that list, so it is never pressed here, and agent_goals.py blocks it at the controller as long as the
 menu may be open. Nobody has measured this menu for Leonida yet. So nothing is looked for at a fixed place: the marked
 row is a bright bar with dark letters, as in the map's Index, and everything else is a line of light letters. The marked
 row is read before every press, because the list goes round and the cursor can jump. Cross is only pressed on a row that
@@ -203,7 +203,7 @@ class Saver:
     name = "Save"
     offer = True  # the menu has a Square sign of its own, which is no struggle
     still_s = 12.0  # an open menu does not move
-    no_square = True  # agent.py: not even another part of Leonida may press it
+    no_square = True  # agent_goals.py: not even another part of Leonida may press it
 
     def __init__(self, slot: str, now: float) -> None:
         self.slot = " ".join(slot.split())

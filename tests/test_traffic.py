@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 from agent import Agent, AgentConfig, Callbacks
 from test_agent_targets import FakePad, decision
 from traffic import (ASK_S, FOCAL, METRES, OWN_FRONT_M, OWN_M, WAIT_S, Box, Detector, Traffic, distance, in_the_way,
@@ -136,7 +136,7 @@ class Pad(FakePad):
 
 def make(monkeypatch, boxes, growth=0.0, **cfg):
     clock, logs = NS(now=100.0), []
-    monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
+    agent_parts.replace(monkeypatch, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
     monkeypatch.setattr("vision_gps.time", NS(monotonic=lambda: clock.now))
     a = Agent(AgentConfig(objective="go", **{"keep_distance": True, **cfg}), Pad(),
               NS(usage=NS(calls=0, cost_usd=0.0), model="m"), None, Callbacks(log=logs.append))

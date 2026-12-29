@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 from test_traffic import OWN, make, seen
 from vision_gps import GpsReading
 
@@ -18,9 +18,9 @@ def brakes(monkeypatch, boxes, seconds, speed=14.0, start=100.0):
     """The times at which it steps on the brake. ``boxes(t)``: what the model sees besides the own vehicle."""
     a, *_ = make(monkeypatch, [])
     clock, jobs, out = NS(now=start), [], []
-    for where in (agent_mod, "vision_gps"):
-        fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
-        monkeypatch.setattr(where, "time", fake) if where is agent_mod else monkeypatch.setattr("vision_gps.time", fake)
+    fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
+    agent_parts.replace(monkeypatch, "time", fake)
+    monkeypatch.setattr("vision_gps.time", fake)
 
     def submit(what, *_):
         took, result = (0.012, [OWN, *boxes(clock.now - start)]) if what == a._look_ahead else (0.011, 0.0)

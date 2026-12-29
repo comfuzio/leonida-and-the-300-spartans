@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 import vision_gps as vg
 from test_agent_targets import decision, make_agent
 from test_foot import AxesPad
@@ -28,7 +28,7 @@ class Street:
     def __init__(self, monkeypatch, tmp_path, behind=170.0, wall_at=()):
         self.now, self.off, self.speed, self.wall_at, self.log = 100.0, behind, 0.0, list(wall_at), []
         clock = NS(monotonic=lambda: self.now, time=lambda: self.now)
-        monkeypatch.setattr(agent_mod, "time", clock)
+        agent_parts.replace(monkeypatch, "time", clock)
         monkeypatch.setattr(vg, "time", clock)
         self.a, self.logs, *_ = make_agent(tmp_path)
         self.a.pad = Pad()

@@ -44,7 +44,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
   - Settings: **Spend at most**, **Picture is** and **Keep distance** now count at once, also after Resume. "Picture is" is remembered for each platform. **React to** now also works for screen copies on Linux. Leonida says when it does not know a model's price, because then it cannot stop at your limit. AI answers that were cut off are counted.
   - A capture card comes back also when opening it fails once. The video area is right after the window was resized quickly. Signs are found on ultrawide pictures. Goals named in Cyrillic, Japanese and other scripts can be finished. A progress file that cannot be read for a moment is not overwritten, and a damaged memory file no longer stops the start.
   - Other games get shorter AI instructions, without GTA VI's partner and gym actions. Partner and gym actions are refused in a dry run.
-- For developers: `app.py` is split into eight files. Nothing in the window has changed.
+- For developers: `app.py` and `agent.py` are split into eight files each. Nothing in the window or in how Leonida plays has changed.
 
 ## 0.7.0-beta.1 - 2026-12-27 (test build)
 
