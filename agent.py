@@ -44,6 +44,7 @@ from defence import MASH_S, Danger
 from traffic import ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, Detector, Traffic
 from wheelie import Wheelie
 from meditate import Meditate
+from refuel import Refuel
 from savegame import Saver, over
 from workout import ACTIONS as WORKOUT_ACTIONS, Workout
 from vision_gps import (CompassConfig, CompassReading, CompassTracker, GpsTracker, MapSpeed, MinimapConfig, SteeringController,
@@ -291,7 +292,7 @@ class Agent:
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
         self._ride_n = 0
-        self.task: Couple | Workout | Meditate | Finder | Cab | Saver | None = None  # a small state machine that has the pad for a moment
+        self.task: Couple | Workout | Meditate | Finder | Cab | Refuel | Saver | None = None  # a small state machine that has the pad for a moment
         self._task_key = ""  # the button it keeps down
         self._trouble_t = self._over_t = float("-inf")  # police, a fight, "Wasted": nothing is saved for a while; last looked for that
         self._map_since: float | None = None  # the minimap is seen again since
@@ -915,7 +916,7 @@ class Agent:
                 self._warm_up_stuck()
             elif is_stuck and do == "drive" and now >= self._unstuck_until:
                 self._reverse(now)
-        elif do in ("work", "calm", "scan", "map", "cab", "save"):
+        elif do in ("work", "calm", "scan", "map", "cab", "fuel", "save"):
             self.pad.release_all()
             self._ended, self.action = None, do
             if do == "scan":
@@ -923,6 +924,9 @@ class Agent:
             elif do == "map":
                 self._task_key = ""
                 self.task = Finder(self.goal.find, now, self.cfg.open_map_button, others(self.goal.find))
+            elif do == "fuel":
+                self._task_key = ""
+                self.task = Refuel(now)
             elif do == "save":
                 self._task_key = ""
                 self.pad.block("X")  # it deletes a save in that list
