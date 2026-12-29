@@ -37,6 +37,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
+| `shooting_range.py`, `tools/range_sim.py` | Groundwork, not used by the app yet: whom to shoot at a range and when, and a pretended range to try it |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `homing.py` | Walks closer to a place to scan by the controller's vibration |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
