@@ -38,6 +38,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
+| `goals.py` | Simple goals without any AI: which sentences count, and the fixed rules from step to step |
 | `homing.py` | Walks closer to a place to scan by the controller's vibration |
 | `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |
 | `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |

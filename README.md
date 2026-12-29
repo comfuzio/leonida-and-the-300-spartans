@@ -289,6 +289,22 @@ The sequence format is `BUTTON` or `BUTTON:hold seconds`, comma-separated, using
 
 Env `LEONIDA_DRY_RUN=1` forces dry run regardless of the checkbox.
 
+### Goals without AI (GTA VI)
+
+Some goals need no AI, no key and no money. **no AI needed** appears beside the goal while you type it:
+
+| Goal | Before you press Start |
+| --- | --- |
+| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand so close that the marker is within the minimap |
+| `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
+| `Scan this place` | Stand near a WAiNK place, on foot |
+
+Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
+grabs the character or it takes too long, Leonida stops, lets go of everything and says why in the log. **Resume** tries it
+again. It does not hand over to the AI by itself, takes no other vehicle, buys nothing and does not fight. Any word more in
+the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
+would do first. Not tried in the game yet.
+
 ## Choosing the AI (AI tab)
 
 Claude is the default and the most tested brain. You can switch to another provider with your own key for that service. Every key is stored in Windows Credential Manager, one entry per provider.

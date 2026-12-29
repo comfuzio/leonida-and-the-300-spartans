@@ -21,8 +21,10 @@ from PIL import Image, ImageDraw, ImageFont
 import signs
 from signs import SIZE, Pads, Seen, U
 
-TIMES = {"bench_press": (1.6, 1.4), "kettlebell": (0.9, 0.9), "reps": (1.8, 1.4)}  # s down, s of rest
-ACTIONS = ("bench_press", "kettlebell")  # "reps" goes on with an exercise that has begun
+TIMES = {"bench_press": (1.6, 1.4), "kettlebell": (0.9, 0.9), "reps": (1.8, 1.4),
+         "workout": (1.6, 1.4)}  # s down, s of rest
+ACTIONS = ("bench_press", "kettlebell")  # "reps" goes on with an exercise that has begun; "workout" (goals.py) is
+ASKS_WEIGHT = ("bench_press", "workout")  # whichever of the two it stands at
 
 # ---- ASSUMPTIONS: not measured in the game ----
 WORD = "REPS"  # stands right in front of the numbers, in one line with them, white
@@ -335,7 +337,7 @@ class Workout:
         if f is None or now - self._t < 0.5:  # the picture is late: the old prompt may still be there
             return Pads()
         seen = self._prompt(f, "A")
-        if self.what == "bench_press" and not self._weight and "A" in seen:
+        if self.what in ASKS_WEIGHT and not self._weight and "A" in seen:
             if self._twice("lock" if "lock" in seen else "A", now):
                 if "lock" in seen:
                     return self._end(False, "the chosen weight has a padlock: choose another one with the D-pad, confirm it "
@@ -347,7 +349,7 @@ class Workout:
             return Pads()
         if now - self._t <= MENU_S:
             return Pads()
-        if self.what == "bench_press" and not self._weight:
+        if self.what in ASKS_WEIGHT and not self._weight:
             return self._end(False, "neither the question for the weight nor the counter was recognised, so nothing more was "
                              f"pressed ({self._near('A')}). If the weights are shown, confirm one with A, and then use reps")
         if "A" in seen and self._weight:

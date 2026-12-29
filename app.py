@@ -45,6 +45,7 @@ from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PR
 from controller import PAD_LABELS, Controller, PadState
 from copilot import Copilot
 from crashlog import SessionLog
+from goals import EXAMPLES, Goal, NoAI, understand
 import capture
 from guide_finder import GuideHit, fetch_many, find_guides, find_guides_openai, find_leonida_guide
 from guide_sources import SOURCES
@@ -306,6 +307,12 @@ class MainWindow(QMainWindow):
         self.objective = QLineEdit(self.settings.value("objective", ""))  # empty at first: Start costs AI calls
         self.objective.setPlaceholderText("e.g. Go to the nearest gym")
         self.objective.setToolTip("What should the agent achieve?")
+        self.no_ai = QLabel("no AI needed")
+        self.no_ai.setObjectName("hint")
+        self.no_ai.setToolTip("Leonida reaches this goal by fixed rules: no key, no costs. "
+                              "When it cannot, it stops and says why.")
+        self.no_ai.hide()
+        self.objective.textChanged.connect(self._show_no_ai)
         self.url = QLineEdit(self.settings.value("url", ""))
         self.url.setPlaceholderText("https://www.ign.com/wikis/...")
         self.fetch_btn = _button("Fetch", "", 36)
@@ -327,6 +334,7 @@ class MainWindow(QMainWindow):
         obj_row = QHBoxLayout()
         obj_row.setSpacing(8)
         obj_row.addWidget(self.objective, 1)
+        obj_row.addWidget(self.no_ai)
         obj_row.addWidget(self.find_btn)
         self.guide_status = QLabel("No guide loaded")
         self.guide_status.setObjectName("hint")
@@ -1375,7 +1383,7 @@ class MainWindow(QMainWindow):
         key = secrets_store.resolve_key(prov)
         # Claude may also use an `ant auth login` profile; a local OpenAI-compatible server may need no key.
         if key is None and prov not in ("claude", "custom") and not info.local:
-            QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.")
+            QMessageBox.information(self, "API key", f"No {info.name} key is saved yet.\n\nPaste one in the AI tab.\n\n{EXAMPLES}")
             self.tabs.setCurrentWidget(self.claude_tab)
             self.key_edit.setFocus()
             return None
@@ -1559,6 +1567,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _refresh_queue(self) -> None:
+        self._show_no_ai()
         self.queue_list.clear()
         for t in self.queue.targets:
             self.queue_list.addItem(t.label())
@@ -2047,6 +2056,7 @@ class MainWindow(QMainWindow):
             self._lab_show(self._lab_index())
 
     def _update_game_hint(self) -> None:
+        self._show_no_ai()
         game = self._game()
         notes = []
         if not self._hud(game).empty:
@@ -2505,6 +2515,15 @@ class MainWindow(QMainWindow):
             return
         self._unplug_pad()
 
+    def _simple_goal(self) -> Goal | None:
+        """The goal when fixed rules can reach it, without the AI. A queue always needs the AI."""
+        if any(not t.finished for t in self.queue.targets):
+            return None
+        return understand(self.objective.text(), self._game())
+
+    def _show_no_ai(self, _text: str = "") -> None:
+        self.no_ai.setVisible(self._simple_goal() is not None)
+
     def _nothing_says_where(self, target, objective: str, game: str) -> str:
         """Why the AI would have to look for a numbered item ('Letter Scrap #12') blindly, or "" when the
         objective, the guide, a note or the place list helps."""
@@ -2586,7 +2605,8 @@ class MainWindow(QMainWindow):
         prov = self._prov()
         info = PROVIDERS[prov]
         m = info.model(self._model_id())
-        if m is not None and not m.vision:
+        goal = self._simple_goal()
+        if goal is None and m is not None and not m.vision:
             QMessageBox.warning(self, "Model", f"{m.id} is text only: it can plan achievements but cannot see "
                                 "the screen. Pick a model with vision in the AI tab to drive.")
             self.tabs.setCurrentWidget(self.claude_tab)
@@ -2599,10 +2619,10 @@ class MainWindow(QMainWindow):
                 "Start anyway?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
-        if prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
+        if goal is None and prov == "claude" and secrets_store.load_key() is None and not secrets_store.env_key_present():
             box = QMessageBox(QMessageBox.Icon.Information, "Claude API key",
                               "No Claude API key is saved yet.\n\nPaste one in the AI tab "
-                              "(Get a key ↗ opens the Anthropic Console).", parent=self)
+                              f"(Get a key ↗ opens the Anthropic Console).\n\n{EXAMPLES}", parent=self)
             add = box.addButton("Add key", QMessageBox.ButtonRole.AcceptRole)
             box.addButton("Continue anyway", QMessageBox.ButtonRole.RejectRole)
             box.exec()
@@ -2610,7 +2630,7 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentWidget(self.claude_tab)
                 self.key_edit.setFocus()
                 return
-        brain = self._make_brain(rules)
+        brain = NoAI() if goal is not None else self._make_brain(rules)
         if brain is None:
             return
         self._end_test()
@@ -2627,12 +2647,12 @@ class MainWindow(QMainWindow):
         self.store.load()
         self._fetch_client = self._claude_client()
         self.recorder = SessionRecorder(title=self.queue.title if use_queue and self.queue.title else objective,
-                                        model=f"{PROVIDERS[prov].name}: {brain.model}", dry_run=pad.dry_run,
+                                        model="no AI" if goal is not None else f"{PROVIDERS[prov].name}: {brain.model}", dry_run=pad.dry_run,
                                         currency=getattr(brain, "currency", "$"))
         if self.guide is not None:
             self.recorder.add_guide(self.guide.title, self.guide.url)
         self.footage = None
-        if self.record_footage.isChecked():
+        if self.record_footage.isChecked() and goal is None:  # it keeps what the AI was asked
             try:
                 self.footage = FootageRecorder({
                     "provider": prov, "model": brain.model, "effort": brain.effort, "rules": rules,
@@ -2647,21 +2667,22 @@ class MainWindow(QMainWindow):
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
                            learned=self.learned,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
-                           copilot=self.copilot)
+                           copilot=self.copilot, goal=goal)
         self._live_behaviour = bcfg
         on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
             ["de-escalate"] if bcfg.defuse else [])
         if on:
             self._log("Behaviour: " + ", ".join(on))
-        if self.guide is None and not use_queue:
+        if self.guide is None and not use_queue and goal is None:
             self._log("No guide loaded - Claude will rely on the screen and objective only.")
             if "guide" in objective.lower():
                 self._log("WARNING: the objective mentions a guide, but none is loaded, so the AI does not know "
                           "where the item is and can only search the map blindly. Load one first: Mission tab "
                           "-> Find guides, or paste its address under Guide and press Fetch.")
         what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
-        self._log(f"START: {what} with {brain.model} (effort {brain.effort})")
-        if cfg.max_cost > 0 and not info.local and not price_known(prov, brain.model):
+        self._log(f"START: {what} without AI, by fixed rules" if goal is not None else
+                  f"START: {what} with {brain.model} (effort {brain.effort})")
+        if goal is None and cfg.max_cost > 0 and not info.local and not price_known(prov, brain.model):
             self._log(f"WARNING: The price of {brain.model} is not known, so \"Spend at most\" cannot stop this run. Look at "
                       "the costs on the provider's page.")
         self._refresh_queue()
