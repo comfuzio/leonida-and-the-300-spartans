@@ -18,7 +18,7 @@
 ## How it plays
 
 - **It sees what you see.** The picture comes from a capture card, a Remote Play window or the PC game's window. OpenCV follows the GPS line on the minimap and steers, on your own computer.
-- **It presses what you could press.** A virtual DualSense, DualShock 4 or Xbox 360 controller, and nothing else. No mods, no memory reading, no injection.
+- **It presses what you could press.** A virtual controller (a DualSense for the PS5, through [VIIPER](https://github.com/Alia5/VIIPER)), and nothing else. No mods, no memory reading, no injection.
 - **It plans with the AI you choose.** Bring your own API key, or run a local model with Ollama or LM Studio. The log shows what each call costs.
 - **You stay in charge.** Dry run is on at every start, and F12 lets go of all controls at once.
 
@@ -29,12 +29,16 @@
 | Following the GPS route on a motorbike | **Works.** 800 m through traffic on a PS5, with a right turn, without crashing |
 | Riding a motorbike on its back wheel | **Works.** 400 m wheelie on a PS5, done in two saved games |
 | Reading the minimap, always visible or dynamic | **Works** on recorded footage; driven so far only with the always-visible one |
-| Virtual controllers | **Work.** DualSense on a PS5 through Asobi; DualShock 4 and Xbox 360 checked on Windows |
+| The virtual controller | **Works.** A DualSense from VIIPER, many hours on a PS5 through Asobi. It also feels the vibration the game sends |
+| Scanning places with the WAiNK app | **Works.** 14 scans on a PS5 in 7 to 26 seconds each, without AI calls |
+| Running, feeling the way to a place by vibration | **Work** on a PS5; not in a release yet |
 | Guides and target queue, with E-Arena guides | **Works** without an AI call for E-Arena guides |
 | The AI travelling on its own | **In progress.** It sets a destination and calls a cab by itself, but has not finished a trip yet ([#42](https://github.com/comfuzio/leonida-and-the-300-spartans/pull/42)) |
-| Cars, GTA VI's autodrive, other games | **Not tested enough.** Reports are very welcome |
+| GTA VI's autodrive | **Works** from test scripts on a PS5, trips of several km by bike and car; the AI has hardly used it yet |
+| Shooting ranges and workouts | **Not in the app yet.** Test scripts won 8 gold medals at Rodgers Ranch and trained both characters |
+| Driving a car itself, other games | **Not tested enough.** Reports are very welcome |
 
-**Next:** trying the new slowing down before sharp turns on the road, walking to the cab icon without asking the AI at every step, and driving a car.
+**Next:** steering and braking earlier, the AI finishing a trip on its own, and moving the workouts and the shooting ranges from test scripts into the app.
 
 ## Help build it
 
@@ -65,18 +69,18 @@ The code, the two loops and what each file does: **[docs/architecture.md](docs/a
 ## First steps (Windows and a PS5)
 
 1. **Download** the app and unzip it (next section), then open `Leonida.exe`.
-2. **Install the controller driver**: `winget install --id ViGEm.ViGEmBus`. For a virtual DualSense, install [VIIPER](#video-source-capture-tab) instead.
+2. **Install the virtual controller**, [VIIPER](#the-virtual-controller): click the Windows Start button, type `powershell`, press Enter, and run `winget install Alia5.VIIPER`. Restart the PC, then start VIIPER from the Start menu.
 3. **Connect to the PS5** with a Remote Play app (PS Remote Play, Asobi, chiaki-ng) and start the game. Turn your own controller off, so that Leonida's becomes player 1.
 4. **Check the picture**: Leonida finds the Remote Play window by itself and shows it. The red corners should sit around the minimap. For a capture card, pick it in the **Capture** tab.
-5. **Check the controller**: untick **Dry run**, open the **Controls** tab and press **Test input → START → Press once**. The game's pause menu should open. This costs nothing.
-6. **Choose the AI**: in the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
+5. **Check the controller**: untick **Dry run**, open the **Controls** tab, choose **DualSense · VIIPER** and press **Test input → START → Press once**. The game's pause menu should open. This costs nothing.
+6. **Choose the AI**: without one, Leonida shows the picture and can test the controller, but it does not play. In the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
 7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
 
 **F12** or the red button lets go of all controls at once.
 
 ## Download (Windows)
 
-The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need the **ViGEmBus driver** (`winget install --id ViGEm.ViGEmBus`) and an AI key.
+The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need **VIIPER** for the virtual controller (`winget install Alia5.VIIPER`) and an AI: your own key, or a local model.
 
 - Windows may show a SmartScreen warning because the app is not code-signed yet: choose **More info → Run anyway**.
 - The packaged app updates itself from **About** (see [Updates](#updates)).
@@ -105,7 +109,7 @@ Check it with `python packaging/linux/uinput_check.py` from a source checkout: i
 - **Data** (logs, records, reports, footage) lives in `~/.local/share/Leonida`.
 - **From source**: as below, plus a C compiler and the kernel headers for `evdev` (`sudo apt install gcc python3-dev linux-libc-dev libevdev2`). A Docker image that runs the tests, an X11 capture check and the build is in `packaging/linux/` (`docker build -f packaging/linux/Dockerfile -t leonida-linux . && docker run --rm leonida-linux`).
 
-macOS isn't supported: it has no virtual-gamepad driver like ViGEmBus or uinput.
+macOS isn't supported: it has no virtual-gamepad driver like VIIPER or uinput.
 
 ## Setup (from source)
 
@@ -115,7 +119,7 @@ python -m venv .venv
 ```powershell
 $env:VGAMEPAD_SKIP_VIGEMBUS_INSTALL = "true"; .venv\Scripts\python -m pip install -U -r requirements.txt
 ```
-- **ViGEmBus driver** (1.22 or newer): `winget install --id ViGEm.ViGEmBus`, or `winget upgrade --id ViGEm.ViGEmBus` to stay current. The driver comes from winget only, which is why `pip install` is told to leave drivers alone. Close Leonida first; a reboot may be needed.
+- **Virtual controller**: `winget install Alia5.VIIPER`, then restart Windows; see [the virtual controller](#the-virtual-controller). (`pip` is told to leave the older ViGEmBus driver alone.)
 - **Claude API key**: create one at https://platform.claude.com/settings/keys. Paste it in the app's **AI** tab and press **Save**. It is stored in Windows Credential Manager, never in the project folder, settings or logs. **Test** checks it with a free call. `ANTHROPIC_API_KEY` also works. To use OpenAI, Gemini, Hetzner or another server instead, see [Choosing the AI](#choosing-the-ai-ai-tab).
 
 ```powershell
@@ -134,9 +138,9 @@ Tests (no game, capture card or API calls needed):
 ## Video source (Capture tab)
 
 - **How input reaches the console**: the capture card only carries video, so controls go through a Remote Play app connected to the console. Pick the virtual controller under **Controls → Controller**:
-  - **DualShock 4** for Sony's PS Remote Play app (the default; it ignores Xbox pads).
-  - **Xbox 360** for third-party clients such as Asobi (via Steam) or chiaki-ng, and for the PC game.
-  - **VIIPER** options (DualSense, DualShock 4 or Xbox 360): [VIIPER](https://github.com/Alia5/VIIPER) is a separate free program that emulates a real USB controller through USB/IP, and it is the only way to get a **DualSense**. Install or update it with winget: `winget install Alia5.VIIPER` (VIIPER 0.10 or newer; `winget upgrade Alia5.VIIPER` updates it). VIIPER's own installer also works, in PowerShell: `irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex`. Both install VIIPER to `%LOCALAPPDATA%\VIIPER\` and set up the signed usbip-win2 driver; **restart Windows** when it says "restart the system to finish installing USBIP". Alternatively, download `viiper-windows-amd64.exe` from [VIIPER's releases](https://github.com/Alia5/VIIPER/releases) and run `viiper-windows-amd64.exe install` from an administrator terminal. Keep VIIPER running (tray icon); Leonida talks to it on `127.0.0.1:3242`. VIIPER is GPL-3.0 and Leonida contains none of its code. It works on Linux too.
+  - **DualSense · VIIPER** for a PlayStation, through PS Remote Play or Asobi. This is what Leonida is tested with.
+  - **Xbox 360 · VIIPER** for games on this PC.
+  - The rest is under [the virtual controller](#the-virtual-controller).
   - **One controller at a time.** A PS5 game listens only to player 1. While Leonida drives, turn your own controller off (hold its PS button for about 10 s) and close tools like DSX that make extra virtual pads. Otherwise Leonida's pad becomes a guest ("Press L1+R1 to join in") and the game ignores it. The virtual pad stays connected between runs; **Controls → Unplug controller** disconnects it when you want to play yourself.
   - Remote Play apps and Steam Input often ignore a controller while their window is in the background. So **Test input** and a live **Start** bring the Remote Play client (Asobi, PS Remote Play, chiaki-ng) or the PC game to the front first. If that fails, the log says so: click the window yourself.
   - Use **Test input → START → Press once**: if the pause menu opens, input works. All Remote Play apps use Sony's Remote Play service, so keep more than one working option.
@@ -144,6 +148,20 @@ Tests (no game, capture card or API calls needed):
 - **Game** selects the game-specific parts: the game's window title (PC), the map button, the autodrive sequence, and what the AI is told about the HUD. The built-in profile is GTA VI. Other games need their own calibrated profile in `profiles.py` before Leonida can make navigation assumptions about them.
 - **Capture device: Elgato 4K X** reads the card directly. You don't need a viewer app and no overlay can get in the way. Only one program can use the card at a time, so **close Elgato Studio** first. The app shows the picture itself.
 - **Viewer / game window** grabs a window such as Elgato Studio, PS Remote Play or the PC game. The window may be behind others but must not be minimised. Elgato Studio's toolbar pops up whenever the mouse moves over it and covers the minimap, so keep the mouse out of that window or use the direct device instead.
+
+## The virtual controller
+
+Leonida plays through a controller that exists only in software. On Windows it uses [VIIPER](https://github.com/Alia5/VIIPER), a separate free program by Alia5 that is actively developed. To the PC it looks like a real USB controller, and it is the only option with a **DualSense** and with vibration.
+
+1. Install it with `winget install Alia5.VIIPER` (VIIPER 0.10 or newer). `winget upgrade Alia5.VIIPER` updates it.
+2. **Restart Windows** when it says so: that finishes the signed usbip-win2 driver.
+3. Start VIIPER from the Start menu and keep it running (icon near the clock). Leonida talks to it on `127.0.0.1:3242`, on this PC only.
+
+Without winget, use VIIPER's own installer in PowerShell, `irm https://alia5.github.io/VIIPER/stable/install.ps1 | iex`, or download `viiper-windows-amd64.exe` from [its releases](https://github.com/Alia5/VIIPER/releases) and run it with `install` from an administrator terminal. VIIPER is GPL-3.0; Leonida contains none of its code. Thank you, Alia5!
+
+**Older option: ViGEmBus.** Its project was [archived in 2023](https://github.com/nefarius/ViGEmBus) and gets no more fixes, so new users should not start with it. If you already have it, it keeps working: choose a **ViGEmBus (older driver)** entry under **Controls → Controller** (DualShock 4 for PS Remote Play, Xbox 360 for PC games). A controller you chose before stays chosen.
+
+**Linux** uses the kernel's own uinput instead and needs no extra program; see [Linux](#linux).
 
 ## PC games on this computer
 
@@ -336,7 +354,7 @@ The same works from the command line, with the keys saved in the app:
 - If **Find guides** reports that your Anthropic organization limits web-search domains, Leonida retries without its site list and keeps only results from known guide sites.
 - Single-player only. Using automation online may break the game's terms.
 - **Crash or freeze**: Leonida writes `crash.log` in its log folder (Capture tab → Open log folder). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports.
-- **"No virtual controller" / `VIGEM_ERROR_BUS_NOT_FOUND`**: the ViGEmBus driver is missing on that PC. Run `winget install --id ViGEm.ViGEmBus`, then restart Leonida (a reboot may be needed). Until then, nothing Leonida chooses reaches the game.
+- **"No virtual controller"**: Leonida cannot reach VIIPER, so nothing it chooses reaches the game. Start VIIPER from the Start menu. If it is not there, run `winget install Alia5.VIIPER` and restart Windows. `VIGEM_ERROR_BUS_NOT_FOUND` means that a ViGEmBus controller is selected without its driver: choose a VIIPER one instead.
 
 ## Contributing
 

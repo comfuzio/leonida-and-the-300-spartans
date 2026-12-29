@@ -4,6 +4,7 @@ import sys
 
 from capture import DEFAULT_WINDOW_TITLES
 from claude_brain import system_rules
+from controller import PAD_TYPES, pad_choices
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, game_profile,
                       platform_profile, window_titles_for)
 
@@ -30,8 +31,20 @@ def test_unknown_keys_fall_back_to_defaults():
 
 def test_per_os_controller_default():
     pad = PLATFORM_PROFILES["playstation"].pad_type
-    assert pad == ("ds4" if sys.platform == "win32" else "xbox")  # PS Remote Play vs chiaki-ng
-    assert PLATFORM_PROFILES["pc"].pad_type == "xbox"
+    win = sys.platform == "win32"
+    assert pad == ("viiper:dualsense" if win else "xbox")  # VIIPER vs the kernel's uinput
+    assert PLATFORM_PROFILES["pc"].pad_type == ("viiper:xbox" if win else "xbox")
+
+
+def test_viiper_first_and_the_older_drivers_still_there():
+    for platform in ("win32", "linux"):
+        kinds = [kind for _, kind in pad_choices(platform)]
+        assert sorted(kinds) == sorted(PAD_TYPES)  # nobody's saved choice disappears
+    win = pad_choices("win32")
+    assert win[0][1] == "viiper:dualsense"
+    assert all("older driver" in label for label, kind in win if not kind.startswith("viiper:"))
+    linux = pad_choices("linux")
+    assert linux[0][1] == "xbox" and not any("ViGEmBus" in label for label, _ in linux)
 
 
 def test_game_reaches_the_ai_prompt():
