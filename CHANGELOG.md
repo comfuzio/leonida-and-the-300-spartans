@@ -4,6 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **How the criminal profile works, as data (not used by the app yet)**: `assets/gta_vi_criminal_profile.json` lists what moves Jason and Lucia towards psycho or professional, by how many points, and how sure each number is. The numbers are unofficial: they come from a video by TheXclusiveAce (data mining and tests), not from Rockstar.
 - **Shooting range, groundwork (not in the app yet)**: a shooter that learns while playing how fast the view turns and how old the picture is, leads walking targets and never fires close to people who must not be hit. Tried only at a pretended range: `python tools/range_sim.py` plays 50 rounds and prints a table.
 - **Check my setup**: a new button at the top, and shown once at the very first start. It looks at the controller program and its driver, the Remote Play app, the picture, the minimap, other controllers and the AI, and says in one sentence how to fix what is missing, with a Copy button for commands. It presses nothing, installs nothing and costs nothing. Tested with made-up answers, not yet on a PC with VIIPER and a console.
 - **VIIPER is now the standard virtual controller on Windows**: a DualSense for the PlayStation, an Xbox 360 one for PC games. ViGEmBus was archived in 2023, so it is now an older option at the end of the list. It keeps working, and a controller you chose before stays chosen. Linux still uses uinput.

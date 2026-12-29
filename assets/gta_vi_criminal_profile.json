@@ -1,0 +1,60 @@
+{
+  "game": "Grand Theft Auto VI",
+  "topic": "criminal profile",
+  "updated": "2026-12-30",
+  "official": false,
+  "source": {
+    "title": "How Criminal Profiles REALLY Work in GTA 6! (With Actual Values!)",
+    "author": "TheXclusiveAce",
+    "url": "https://www.youtube.com/watch?v=GuyKIaMguyE",
+    "published": "2026-12-29",
+    "note": "Facts from the video in our own words. The author combines data-mined values with their own tests; Rockstar has not published any numbers."
+  },
+  "confidence": {
+    "data_mined": "the author names data-mined values for it",
+    "tested": "measured or repeatedly seen by the author",
+    "guess": "the author's estimate"
+  },
+  "scale": {
+    "min": -100,
+    "max": 10,
+    "order": ["psycho", "violent", "hardened", "professional"],
+    "icons": {"psycho": "grey with red eyes", "violent": "purple"},
+    "boundaries": null,
+    "confidence": "data_mined",
+    "note": "Where one profile ends and the next begins is not given in the video."
+  },
+  "irredeemable": {
+    "reversible": false,
+    "how": "Reach -100 and go on being psychotic. The game warns several times first.",
+    "note": "A separate state outside the scale: there is no way back. Every other profile can be improved."
+  },
+  "events": [
+    {"id": "civilian_hurt", "icon": "violent", "where": "anywhere", "points": -2, "confidence": "tested", "how": "Incapacitate a civilian, for example with a shot in the leg."},
+    {"id": "civilian_killed", "icon": "psycho", "where": "anywhere", "points": -2, "points_by_profile": {"professional": -5, "hardened": -5}, "confidence": "tested", "how": "Kill a civilian. It costs more while the profile is still good."},
+    {"id": "alarm_disabled", "icon": "professional", "where": "store", "points": 0.5, "confidence": "tested", "how": "Disable the alarm before the robbery."},
+    {"id": "footage_deleted", "icon": "professional", "where": "store", "points": 0.5, "confidence": "tested", "how": "Delete the CCTV footage."},
+    {"id": "store_controlled", "icon": "professional", "where": "store", "points": 2, "confidence": "tested", "how": "Everybody on their knees by threats only, nobody hit, and quickly in and out. Being slow seems to turn it into non-lethal."},
+    {"id": "store_non_lethal", "icon": "professional", "where": "store", "points": 1, "confidence": "tested", "how": "Rob a store without killing anybody, but not controlled."},
+    {"id": "undetected", "icon": "professional", "where": "illegal operation, bank", "points": 2, "confidence": "tested", "how": "Finish and leave the area before the police are called."},
+    {"id": "clean_getaway", "icon": "professional", "where": "illegal operation, bank", "points": 1, "confidence": "tested", "how": "The police are called, but you are gone before they see you. In a bank it can come on top of undetected."},
+    {"id": "no_casualties", "icon": "professional", "where": "illegal operation", "points": 4, "confidence": "tested", "how": "Nobody dies. Somebody who bleeds out later sometimes counts as dead."},
+    {"id": "low_casualties", "icon": "professional", "where": "illegal operation", "points": 2, "confidence": "tested", "how": "About two or three dead at most."},
+    {"id": "operation_non_lethal", "icon": "professional", "where": "illegal operation", "points": null, "confidence": "tested", "how": "Less than the 4 points of no casualties; exact value unknown."},
+    {"id": "lethal", "icon": "hardened", "where": "illegal operation", "points": 1, "points_by_profile": {"professional": -1}, "confidence": "tested", "how": "Many dead. Helps below professional, costs a point as professional."},
+    {"id": "stealth_bonus", "icon": "professional", "where": "illegal operation, bank", "points": 2, "confidence": "tested", "how": "Open the safe (in a bank: the safe, not the vault) undetected. An enemy who is stopped before shooting or alerting others does not count as detection."},
+    {"id": "stealth_takedown", "icon": "professional", "where": "illegal operation, bank", "points": 0.5, "confidence": "tested", "how": "Non-lethal melee takedown of a guard or gang member who has not noticed you."},
+    {"id": "bank_employee_takedown", "icon": "hardened", "where": "bank", "points": null, "confidence": "tested", "how": "Stealthy pistol whip of a bank employee: hardened, not violent. Helps a little below professional."},
+    {"id": "focus_incapacitated", "icon": "hardened", "where": "anywhere", "points": null, "points_by_profile": {"professional": -0.5}, "confidence": "guess", "how": "Sometimes appears after incapacitating an enemy in focus mode; never seen without focus."},
+    {"id": "bank_non_lethal", "icon": "professional", "where": "bank", "points": 1, "confidence": "tested", "how": "Leave the bank without killing anybody."},
+    {"id": "incognito", "icon": "professional", "where": "bank", "points": null, "points_range": [0.5, 1], "confidence": "data_mined", "how": "When the description is out: change clothes, take off the mask and lose the heat."},
+    {"id": "angel", "icon": "angel", "where": "anywhere", "points": 0, "confidence": "data_mined", "how": "Petting or feeding a dog, for example. Only a picture, no effect on the scale."}
+  ],
+  "advice": [
+    "Illegal operations are the fastest way up: usually 4 to 6 points, about 10 when done perfectly.",
+    "Use a suppressor, stay undetected, kill nobody, open the safe unseen and leave before the police are called.",
+    "Rob stores in between: alarm, footage, threats only, quickly out (3 points).",
+    "Banks are worth it only through a rear entrance: safe, not vault, and out the same way.",
+    "The author believes hardened is already enough for the good ending."
+  ]
+}
