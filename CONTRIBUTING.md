@@ -5,6 +5,7 @@ Every Spartan counts. Code, footage, working settings and clear bug reports all 
 ## Without writing code
 
 - **Report a problem** with the [issue form](https://github.com/comfuzio/leonida-and-the-300-spartans/issues/new/choose). A Lab recording or a screenshot with the minimap visible is the most useful thing you can add.
+- **Try it in the real game** with the [test plan](docs/game-test-plan.md): steps of about 5 minutes, the first ones without AI or button presses.
 - **Share settings** that work for your capture card, platform or game.
 - **Write a guide.** Leonida reads [E-Arena guides](https://e-arena.eu/leonida) directly.
 
