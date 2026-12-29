@@ -33,7 +33,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `paths.py` | Per-OS data folder (`%LOCALAPPDATA%\Leonida`, `~/.local/share/Leonida`) |
 | `capture.py` | Reads the capture card directly (MSMF), or a window via Windows Graphics Capture, which works even when the window is covered. Auto-crops the video area, encodes JPEG, and runs the global F12 keyboard hook |
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
-| `controller.py` | Thread-safe virtual pad (through VIIPER; uinput on Linux; ViGEmBus as an older option on Windows): non-blocking taps, `release_all()`, dry-run mode |
+| `controller.py` | Thread-safe virtual pad (through VIIPER; uinput by default on Linux; ViGEmBus as an older option on Windows): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |

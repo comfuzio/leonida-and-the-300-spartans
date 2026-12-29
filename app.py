@@ -459,8 +459,11 @@ class MainWindow(QMainWindow):
         self.pad_kind.setCurrentIndex(max(0, self.pad_kind.findData(saved_pad)))
         self.pad_kind.setToolTip("Which virtual controller Leonida plugs in. VIIPER (a separate free program, see the "
                                  "README) emulates a USB controller that looks like real hardware: DualSense for a "
-                                 "PlayStation, Xbox 360 for PC games. The ViGEmBus ones are for people who already use that "
-                                 "driver; it is no longer developed. If Test input does nothing, try another one.")
+                                 "PlayStation, Xbox 360 for PC games. "
+                                 + ("The ViGEmBus ones are for people who already use that driver; it is no longer "
+                                    "developed. " if sys.platform == "win32" else
+                                    "The uinput ones need no extra program, but cannot feel vibration. ")
+                                 + "If Test input does nothing, try another one.")
         cf.addRow("Controller", self.pad_kind)
         cf.addRow("Open map", self.open_map_btn)
         cf.addRow("Autodrive", self.combo)
