@@ -58,15 +58,17 @@ BUTTONS: dict[str, str] = {
 
 
 PAD_TYPES = ("xbox", "ds4", "viiper:xbox", "viiper:ds4", "viiper:dualsense")
-PAD_LABELS = {"xbox": "Xbox 360 (ViGEmBus)", "ds4": "DualShock 4 (ViGEmBus)", "viiper:xbox": "Xbox 360 (VIIPER)",
+_VG_DRIVER = "ViGEmBus" if sys.platform == "win32" else "uinput"
+PAD_LABELS = {"xbox": f"Xbox 360 ({_VG_DRIVER})", "ds4": f"DualShock 4 ({_VG_DRIVER})", "viiper:xbox": "Xbox 360 (VIIPER)",
               "viiper:ds4": "DualShock 4 (VIIPER)", "viiper:dualsense": "DualSense (VIIPER)"}
 
 def pad_choices(platform: str | None = None) -> list[tuple[str, str]]:
     """(label, pad_type) for the Controls tab, the recommended ones first."""
-    viiper = [("DualSense  ·  VIIPER  ·  PS Remote Play / Asobi", "viiper:dualsense"),
+    win = (platform or sys.platform) == "win32"
+    viiper = [("DualSense  ·  VIIPER  ·  " + ("PS Remote Play / Asobi" if win else "chiaki-ng"), "viiper:dualsense"),
               ("Xbox 360  ·  VIIPER  ·  PC game / chiaki-ng", "viiper:xbox"),
               ("DualShock 4  ·  VIIPER", "viiper:ds4")]
-    if (platform or sys.platform) == "win32":
+    if win:
         return viiper + [("DualShock 4  ·  ViGEmBus (older driver)", "ds4"),
                          ("Xbox 360  ·  ViGEmBus (older driver)", "xbox")]
     return [("Xbox 360  ·  uinput  ·  chiaki-ng / PC game", "xbox"), ("DualShock 4  ·  uinput", "ds4")] + viiper
@@ -113,8 +115,11 @@ def driver_hint(error: str | None, platform: str | None = None) -> str:
     if not error or error == "Dry-run requested":
         return ""
     if error.startswith("VIIPER"):
-        from viiper_pad import INSTALL_CMD, INSTALL_HINT
-        return error if INSTALL_CMD in error else f"{error}. {INSTALL_HINT}"
+        from viiper_pad import attach_hint, install_hint
+        hint = install_hint(platform)
+        if "auto-attach" in error and (platform or sys.platform).startswith("linux"):
+            hint = attach_hint()
+        return error if hint in error else f"{error}. {hint}"
     if (platform or sys.platform) == "win32":
         return ("The ViGEmBus driver is not installed or not running, so Leonida cannot plug in a virtual "
                 "controller and no button reaches the game. ViGEmBus is no longer developed: better install VIIPER "

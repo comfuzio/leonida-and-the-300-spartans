@@ -1,0 +1,94 @@
+# Plugs Leonida's VIIPER controllers into a real Linux kernel, presses every button and reads it back.
+# VIIPER (https://github.com/Alia5/VIIPER, GPL-3.0) is downloaded for the test and is no part of Leonida.
+name: VIIPER on Linux
+
+on:
+  pull_request:
+    branches: [main]
+    paths: [viiper_pad.py, controller.py, copilot.py, requirements.txt, packaging/linux/viiper_check.py,
+            .github/workflows/viiper-linux.yml]
+  schedule:  # every Monday with VIIPER's newest release
+    - cron: "47 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  controllers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          # SDL from Ubuntu: unlike the one of pysdl2-dll it can use hidraw, as chiaki-ng's does
+          sudo apt-get install -y --no-install-recommends "linux-tools-$(uname -r)" libevdev2 libsdl2-2.0-0
+
+      - name: Leonida's packages
+        run: python -m pip install -U -r requirements.txt
+
+      - name: Download VIIPER's newest release and check its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          arch=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo amd64)
+          mkdir "$RUNNER_TEMP/viiper" && cd "$RUNNER_TEMP/viiper"
+          gh release download -R Alia5/VIIPER -p "viiper-linux-$arch" -p "viiper-linux-$arch.SHA256SUMS"
+          sha256sum -c "viiper-linux-$arch.SHA256SUMS"
+          mv "viiper-linux-$arch" viiper && chmod +x viiper
+
+      - name: Without VIIPER, Leonida says how to get it
+        run: |
+          python -c "from controller import Controller; print(Controller(pad_type='viiper:dualsense').hint)" | tee hint.txt
+          grep -q "install.sh" hint.txt
+
+      - name: Install VIIPER with its own installer
+        run: |
+          sudo "$RUNNER_TEMP/viiper/viiper" install --quiet
+          sleep 2
+          systemctl is-active viiper
+          cat /etc/modules-load.d/viiper.conf
+
+      - name: Let this user read controllers, as a desktop session does
+        run: |
+          # the README's rule, but for everybody: nobody is logged in at a screen here
+          {
+            echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="054c", MODE="0666"'
+            echo 'KERNEL=="event*", SUBSYSTEM=="input", MODE="0666"'
+          } | sudo tee /etc/udev/rules.d/70-leonida-viiper.rules
+          sudo udevadm control --reload-rules
+
+      - name: Press every button and read it back
+        run: |
+          export PYSDL2_DLL_PATH="/usr/lib/$(uname -m)-linux-gnu"
+          python packaging/linux/viiper_check.py | tee check.txt
+          ! grep NOTE check.txt
+
+      - name: When VIIPER cannot plug in, Leonida says why
+        run: |
+          hint() { python -c "from controller import Controller; print(Controller(pad_type='viiper:xbox').hint)" | tee hint.txt; }
+          sudo systemctl stop viiper
+          "$RUNNER_TEMP/viiper/viiper" server > /dev/null 2>&1 &
+          sleep 1; hint; grep -q "needs root" hint.txt
+          kill %1; sleep 1
+          sudo modprobe -r vhci-hcd
+          sudo systemctl start viiper
+          sleep 1; hint; grep -q "modprobe vhci-hcd" hint.txt
+
+      - name: Logs
+        if: failure()
+        run: |
+          journalctl -u viiper --no-pager | grep -E 'WARN|ERROR' | tail -n 50 || true
+          sudo dmesg | grep -iE 'vhci|usb |input:|playstation|xpad' | tail -n 60 || true
