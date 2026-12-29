@@ -65,6 +65,7 @@ class GameProfile:
     couple: bool = False  # the partner menu of Jason and Lucia: buttons tried by hand, signs never read in the game (couple.py)
     workout: bool = False  # the exercises: buttons and pace tried by hand, the counter never read in the game (workout.py)
     meditate: bool = False  # the breathing and the dots: tried with a helper script, never by Leonida itself (meditate.py)
+    refuel: bool = False  # refuelling at a pump: done by hand on a PS5, signs never read in the game (refuel.py)
     save_menu: bool = False  # saving in the pause menu: worked out from guides, never tried in the game (savegame.py)
     calibrated: bool = True  # False: HUD numbers are estimates until checked on real footage
     platforms: tuple[str, ...] = ("playstation", "pc")  # where the game runs
@@ -166,6 +167,7 @@ GAME_PROFILES: dict[str, GameProfile] = {
         couple=True,
         workout=True,
         meditate=True,
+        refuel=True,
         save_menu=True,
         stick_dead_zone=0.25,  # measured on PS5: at 0.23 a pickup holds its line for seconds
         prompt_context=("Leonida's route and compass tracking are calibrated for this game's HUD: the minimap with "

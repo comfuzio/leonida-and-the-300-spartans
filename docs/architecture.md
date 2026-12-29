@@ -49,6 +49,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
 | `meditate.py` | Meditating: breathes with the triggers as the two rings show it, and holds the two dots with the sticks |
+| `refuel.py` | Refuels beside a pump: Services, Refuel, R2 while its sign is there; reads the fuel ring and tries once more |
 | `savegame.py` | Saves over one chosen save in the pause menu; reads every row and the question first, and never presses Square |
 | `workout.py` | Bench press and kettlebell: starts, lifts at the right pace, reads the counter and stops when it is full |
 | `fitness.py` | Reads the phone's Fitness app from a tilted phone (level, ring, goal, workout window) and picks the next kind of exercise. Tried on drawn pictures only, not used by the agent yet |

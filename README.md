@@ -303,13 +303,15 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 | `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
 | `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
 | `Meditate` | Stand at one of the meditation spots, so that the prompt `MEDITATE` with Triangle shows |
+| `Refuel` | Sit in your own vehicle, standing right beside a free pump |
+| `Go to the nearest gas station and refuel` | Sit in your own vehicle. It drives there first; when it does not stop close enough to a pump, drive up to one and write `Refuel` |
 | `Save my game` | Write the name of the save to overwrite under **Controls**, **Save over**. Stand on foot in a quiet place, with no mission running |
 | `Scan this place` | Stand near a WAiNK place, on foot |
 
 Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
 grabs the character or it takes too long, Leonida stops, lets go of everything and says why in the log. **Resume** tries it
 again. It does not hand over to the AI by itself, takes no vehicle
-that is not yours, buys nothing except the cab and does not fight. Any word more in
+that is not yours, buys nothing except the cab and the fuel, and does not fight. Any word more in
 the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
 would do first. Not tried in the game yet.
 
@@ -320,6 +322,11 @@ place would be a guess; if fewer, the log says so. It needs the game's text in E
 **Meditating** takes about 3.5 minutes. Leonida holds Triangle, breathes with L2 and R2 as the two rings show it, holds the
 two dots with the sticks, and stops when neither has been seen for 7 seconds. The steps come from four whole meditations with
 a helper script on a PS5; Leonida itself has only done it with drawn pictures so far.
+
+**Refuelling** holds Cross for "Services", chooses "Refuel", and holds R2 for at most 11 seconds. In a vehicle R2 is also the
+accelerator, so Leonida only holds it while the game shows its R2 sign, and lets go when the vehicle moves. Afterwards it reads
+the fuel ring above the minimap, and tries once more when the tank is not full. The fuel costs the game's money. Leonida cannot see
+whose vehicle it is: use it only in your own. Tried only with a pretended pump so far.
 
 **Saving** goes through the pause menu: Options, Game, Save. Leonida reads the whole list and overwrites only the save whose
 name you wrote under **Save over**, with the same percent, and only when the game's question names it too. It stops when two
