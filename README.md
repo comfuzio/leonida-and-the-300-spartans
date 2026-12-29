@@ -90,7 +90,9 @@ The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip
 
 Download `Leonida-<version>-linux-x64.tar.gz` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unpack it (`tar -xzf Leonida-*-linux-x64.tar.gz`) and run `./Leonida/Leonida`. It is built on Ubuntu 22.04, so it runs on that and newer distributions; a normal desktop already has the libraries it uses. On a minimal system, install them (Debian/Ubuntu names): `libgl1 libegl1 libfontconfig1 libdbus-1-3 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libevdev2`.
 
-**Virtual controller (uinput)**: Leonida creates its Xbox / DualShock 4 pad through the kernel's `/dev/uinput`, which needs a one-time setup:
+**Virtual controller**: there are two ways. **uinput** is the standard and needs no extra program. **VIIPER** plugs in a DualSense: choose it if you want the touchpad click (GTA VI's map button) in chiaki-ng, or vibration, which [WAiNK scans](#waink-scans) use to feel their way closer.
+
+**uinput**: Leonida creates its Xbox / DualShock 4 pad through the kernel's `/dev/uinput`, which needs a one-time setup:
 
 ```sh
 sudo modprobe uinput
@@ -100,7 +102,22 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 sudo usermod -aG input "$USER"   # then log out and back in
 ```
 
-Check it with `python packaging/linux/uinput_check.py` from a source checkout: it plugs in both pads and reads them back from the kernel. Without uinput access, Leonida stays in dry run and says why.
+Check it with `python packaging/linux/uinput_check.py` from a source checkout: it plugs in both pads and reads them back from the kernel. Without uinput access, Leonida stays in dry run and says why. chiaki-ng takes this pad's Back button as Share, not as the touchpad, unless you change it in its controller settings.
+
+**VIIPER** ([what it is](#the-virtual-controller)) needs a 64-bit PC (x64 or ARM) and administrator rights to install:
+
+1. Install the `usbip` tool. Ubuntu: `sudo apt install linux-tools-$(uname -r)`. Debian: `sudo apt install usbip`. On Arch and Fedora VIIPER's installer does it.
+2. Install VIIPER: `curl -fsSL https://alia5.github.io/VIIPER/stable/install.sh | sh`. It also loads the kernel module `vhci-hcd` and starts VIIPER as a system service, now and with every start of the PC. It has to be the service, because plugging in needs root. Leonida itself does not. Run the same command to update.
+3. Let your user open the DualSense directly, which SDL (and so chiaki-ng) needs for the touchpad click:
+
+   ```sh
+   echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-leonida-viiper.rules
+   sudo udevadm control --reload-rules
+   ```
+
+4. In Leonida, choose **Controls → Controller → DualSense · VIIPER**.
+
+If VIIPER cannot plug the controller in, Leonida says what is missing. On Ubuntu that can happen after a kernel update: repeat step 1. `sudo systemctl disable --now viiper` stops the service, `sudo viiper uninstall` removes it. Check everything with `python packaging/linux/viiper_check.py` from a source checkout: it presses every button of the DualSense, Xbox 360 and DualShock 4 and reads them back. GitHub Actions runs it on Ubuntu 24.04 (ARM) and 26.04 (x64) every week. Not tried yet: a real Linux desktop with chiaki-ng and a PlayStation. If you do, please [tell us](https://github.com/comfuzio/leonida-and-the-300-spartans/issues).
 
 - **Remote Play**: use [chiaki-ng](https://streetpea.github.io/chiaki-ng/). It accepts the virtual Xbox pad, which is the Linux default for the PlayStation profile.
 - **Video**: the capture card works directly (V4L2). Window capture needs an **X11 session**, or a window running under XWayland on Wayland (e.g. `QT_QPA_PLATFORM=xcb chiaki-ng`): Wayland does not let apps copy other native Wayland windows. The window must be visible (not covered).
@@ -161,7 +178,7 @@ Without winget, use VIIPER's own installer in PowerShell, `irm https://alia5.git
 
 **Older option: ViGEmBus.** Its project was [archived in 2023](https://github.com/nefarius/ViGEmBus) and gets no more fixes, so new users should not start with it. If you already have it, it keeps working: choose a **ViGEmBus (older driver)** entry under **Controls → Controller** (DualShock 4 for PS Remote Play, Xbox 360 for PC games). A controller you chose before stays chosen.
 
-**Linux** uses the kernel's own uinput instead and needs no extra program; see [Linux](#linux).
+**Linux** uses the kernel's own uinput by default, which needs no extra program. VIIPER works there too; see [Linux](#linux).
 
 ## PC games on this computer
 
@@ -354,7 +371,7 @@ The same works from the command line, with the keys saved in the app:
 - If **Find guides** reports that your Anthropic organization limits web-search domains, Leonida retries without its site list and keeps only results from known guide sites.
 - Single-player only. Using automation online may break the game's terms.
 - **Crash or freeze**: Leonida writes `crash.log` in its log folder (Capture tab → Open log folder). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports.
-- **"No virtual controller"**: Leonida cannot reach VIIPER, so nothing it chooses reaches the game. Start VIIPER from the Start menu. If it is not there, run `winget install Alia5.VIIPER` and restart Windows. `VIGEM_ERROR_BUS_NOT_FOUND` means that a ViGEmBus controller is selected without its driver: choose a VIIPER one instead.
+- **"No virtual controller"**: Leonida cannot reach VIIPER, so nothing it chooses reaches the game. Start VIIPER from the Start menu. If it is not there, run `winget install Alia5.VIIPER` and restart Windows. On [Linux](#linux) the message says what to do. `VIGEM_ERROR_BUS_NOT_FOUND` means that a ViGEmBus controller is selected without its driver: choose a VIIPER one instead.
 
 ## Contributing
 

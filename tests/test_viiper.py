@@ -150,7 +150,7 @@ def test_errors_are_plain(fake):
     free = socket.create_server(("127.0.0.1", 0))
     port = free.getsockname()[1]
     free.close()
-    with pytest.raises(viiper_pad.ViiperError, match="alia5.github.io/VIIPER/stable/install.ps1"):
+    with pytest.raises(viiper_pad.ViiperError, match="alia5.github.io/VIIPER/stable/install"):
         viiper_pad.request("ping", port=port)
     with pytest.raises(ValueError):
         viiper_pad.ViiperPad("gamecube")
@@ -175,11 +175,27 @@ def test_controller_without_viiper_explains(monkeypatch):
     free.close()
     monkeypatch.setattr(viiper_pad.ViiperPad.__init__, "__defaults__", ("127.0.0.1", port, 0.0))
     c = Controller(pad_type="viiper:dualsense")
-    assert c.dry_run and c.missing_driver and viiper_pad.INSTALL_CMD in c.hint
-    assert viiper_pad.INSTALL_CMD in driver_hint("VIIPER unavailable: boom")
+    assert c.dry_run and c.missing_driver and viiper_pad.install_hint() in c.hint
+    assert viiper_pad.INSTALL_CMD in driver_hint("VIIPER unavailable: boom", platform="win32")
     assert "winget install Alia5.VIIPER" in viiper_pad.INSTALL_HINT  # winget package since VIIPER 0.10
     assert viiper_pad.INSTALL_CMD_ALT in viiper_pad.INSTALL_HINT  # official installer stays as a fallback
     c.close()
+
+
+def test_linux_hints(monkeypatch, tmp_path):
+    hint = driver_hint("VIIPER unavailable: boom", platform="linux")
+    assert "systemctl start viiper" in hint and "install.sh" in hint
+    assert "winget" not in hint and "Windows" not in hint and "PowerShell" not in hint
+    # VIIPER runs but the kernel refuses the controller: say what is missing
+    refused = "VIIPER: Conflict - Failed to auto-attach device: exit status 1 (bus/1/add)"
+    monkeypatch.setattr(viiper_pad, "VHCI", tmp_path / "missing")
+    assert "sudo modprobe vhci-hcd" in driver_hint(refused, platform="linux")
+    monkeypatch.setattr(viiper_pad, "VHCI", tmp_path)
+    monkeypatch.setattr(viiper_pad, "_usbip_works", lambda: False)
+    assert "usbip tool is missing" in driver_hint(refused, platform="linux")
+    monkeypatch.setattr(viiper_pad, "_usbip_works", lambda: True)
+    assert "needs root" in driver_hint(refused, platform="linux")
+    assert "winget" in driver_hint(refused, platform="win32")
 
 
 def test_rumble_is_read(fake):
