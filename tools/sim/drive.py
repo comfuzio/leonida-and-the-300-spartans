@@ -35,7 +35,6 @@ sys.path[:0] = [str(HERE), str(HERE.parent.parent)]
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-import agent as agent_mod  # noqa: E402
 import vision_gps  # noqa: E402
 from agent import Agent, AgentConfig, Callbacks  # noqa: E402
 from picture import GAME, Picture, boxes  # noqa: E402
@@ -97,8 +96,10 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         plans = [(s, only[i % len(only)]) for i, (s, _) in enumerate(plans)]
     car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1))), Picture(rng)
     fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
-    before = agent_mod.time, vision_gps.time
-    agent_mod.time = vision_gps.time = fake
+    # the agent's methods are in several files: each of them gets the pretended clock
+    clocks = {m: m.time for m in (vision_gps, *(sys.modules[c.__module__] for c in Agent.__mro__ if c is not object))}
+    for m in clocks:
+        m.time = fake
     try:
         minimap, compass_cfg = GAME.vision()
         a = Agent(AgentConfig(objective="drive", keep_distance=True, minimap=minimap, compass=compass_cfg,
@@ -169,7 +170,8 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
                 "most": float(np.abs(off).max()), "stick": float(moved), "crashes": crashes, "misses": misses, "braked": braked * dt,
                 "time": used, "goal": near >= route.goal}
     finally:
-        agent_mod.time, vision_gps.time = before
+        for m, before in clocks.items():
+            m.time = before
 
 
 def _job(args: tuple) -> dict:

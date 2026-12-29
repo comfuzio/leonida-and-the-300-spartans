@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import foot
-from agent import look_stick
+from agent_base import look_stick
 from claude_brain import BrainResult, clamp_decision, system_rules
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from test_agent_targets import FakePad, decision, make_agent
@@ -258,9 +258,9 @@ def test_interact_taps_or_holds_the_button(tmp_path):
 def test_talk_holds_l2_and_presses_the_button_once(tmp_path, monkeypatch):
     from types import SimpleNamespace as NS
 
-    import agent as agent_mod
+    import agent_parts
     clock = [100.0]
-    monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: clock[0], time=lambda: clock[0]))
+    agent_parts.replace(monkeypatch, "time", NS(monotonic=lambda: clock[0], time=lambda: clock[0]))
     a, *_ = make_agent(tmp_path)
     a.pad, taps = AxesPad(), []
     a.pad.tap = lambda b, s=0.1: taps.append((b, clock[0] - 100, a.pad.state.lt))

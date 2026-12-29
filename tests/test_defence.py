@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 from agent import Agent, AgentConfig, Callbacks
 from behaviours import BehaviourConfig
 from claude_brain import SYSTEM_RULES_TEMPLATE
@@ -90,7 +90,7 @@ class Pad(FakePad):
 
 def make(monkeypatch, action="follow_gps", **behaviour):
     clock = NS(now=100.0)
-    monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
+    agent_parts.replace(monkeypatch, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
     logs = []
     a = Agent(AgentConfig(objective="go", struggle_button="X"), Pad(), NS(usage=NS(calls=0, cost_usd=0.0), model="m"),
               None, Callbacks(log=logs.append), behaviour=BehaviourConfig(**behaviour))

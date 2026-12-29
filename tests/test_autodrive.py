@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 from agent import Agent, AgentConfig, Callbacks
 from autodrive import GTA_VI_COMBO, OLD_COMBO, cinematic, combo_text, press_plan, prompt_shown
 from claude_brain import BrainResult
@@ -77,9 +77,9 @@ class World:
         self.route = True
         self.prompt_until, self.removed_destination, self.frame_no = 0.0, False, 0
         self.held: dict[str, float] = {}
-        monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: self.now, time=lambda: self.now))
-        monkeypatch.setattr(agent_mod, "destination_on_minimap", lambda _f, _r: self.left < 150)
-        monkeypatch.setattr(agent_mod, "destination_close", lambda _f, _r: False)
+        agent_parts.replace(monkeypatch, "time", NS(monotonic=lambda: self.now, time=lambda: self.now))
+        agent_parts.replace(monkeypatch, "destination_on_minimap", lambda _f, _r: self.left < 150)
+        agent_parts.replace(monkeypatch, "destination_close", lambda _f, _r: False)
         monkeypatch.setattr("vision_gps.time", NS(monotonic=lambda: self.now))
         cfg = {"autodrive_bars": True, "objective": "go", **cfg}
         self.pad = Pad()

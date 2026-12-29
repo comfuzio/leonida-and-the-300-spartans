@@ -1,6 +1,6 @@
 from types import SimpleNamespace as NS
 
-from agent import provider_label
+from agent_base import provider_label
 from test_agent_targets import decision, feed, make_agent
 
 
