@@ -297,7 +297,7 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 
 | Goal | Before you press Start |
 | --- | --- |
-| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand on foot: when it is too far to walk, Leonida takes a cab |
+| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand on foot if it is close. When it is too far to walk, Leonida stops, or takes a cab if you have allowed that (see below) |
 | `Go to the nearest gym`, `gas station` or `food place` | Sit in your vehicle, or stand on foot, as above. Your character must have discovered such places: only those are in the map's Index |
 | `Go to Muscle Sands` (a gym, food place, gas station, workshop, Pay 'n' Spray or car wash by its name) | The same. A name that several places have is left to the AI |
 | `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
@@ -315,9 +315,11 @@ For a place, Leonida opens the map, looks through the Index, compares the distan
 With many places this takes a minute or two. If more than one distance in ten cannot be read, it stops, because the nearest
 place would be a guess; if fewer, the log says so. It needs the game's text in English.
 
-**The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. Leonida
-books it whenever you are on foot and the destination is not within the minimap, so sit in your vehicle first if you do not
-want that. It opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
+**The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. In the
+**Controls** tab, **Most a cab may cost** is $50 at first. Leonida reads the price on the phone before it books. When the cab
+costs more, or the price cannot be read, it puts the phone away and says so in the log. `Go to my marker` and `Go to the
+nearest ...` take a cab by themselves only when **Take a cab when it is too far to walk** is ticked, which it is not at first;
+`Take a cab ...` always may. These limits do not count for cabs that the AI books. Leonida opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
 when the game says "to get in your ride", or right beside the icon when only one car is there. During the ride it presses
 nothing, so no extras are paid. It never books a second cab for the same goal. Built from public pictures and guides.
 

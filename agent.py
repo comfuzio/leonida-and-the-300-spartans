@@ -103,6 +103,8 @@ class AgentConfig:
     save_calls: bool = True
     cruise_check_s: float = 30.0  # even then, look at least this often
     max_cost: float = 0.0  # pause when the run has cost this much, in the AI provider's currency; 0 = no limit
+    cab_limit: int = 50  # the most a RydeMe cab may cost, in dollars of the game; 0 = book none (cab.py)
+    cab_alone: bool = False  # goals without AI also take one when nobody asked for it, if it is too far to walk
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)
@@ -863,7 +865,7 @@ class Agent:
         now = time.monotonic()
         again, self._goal_t = now - self._goal_t > 1.0, now
         if self._rules is None or self._rules.done:  # done: Resume tries it again
-            self._rules, again = Rules(self.goal, now, self.pad.dry_run), False
+            self._rules, again = Rules(self.goal, now, self.pad.dry_run, self.cfg.cab_alone), False
             self._told.clear()
             self._ended, self._stopping = None, False
             self.cb.log(f"Goal without AI: {self.goal.text}.")
@@ -908,7 +910,7 @@ class Agent:
                 self.task = Finder(self.goal.find, now, self.cfg.open_map_button, others(self.goal.find))
             elif do == "cab":
                 self._task_key = ""
-                self.task = Cab(now)
+                self.task = Cab(now, self.cfg.cab_limit if rules.may_ride else 0)
             else:
                 self._task_key = ""
                 self.task = Workout(self.goal.exercise, now)

@@ -498,6 +498,20 @@ class MainWindow(QMainWindow):
                                       "them. No AI calls.")
         self.keep_distance.setChecked(self.settings.value("keep_distance", True, type=bool))
         cf.addRow("", self.keep_distance)
+        self.cab_limit = QSpinBox()
+        self.cab_limit.setRange(0, 5000)
+        self.cab_limit.setPrefix("$")
+        self.cab_limit.setSpecialValueText("no cab")
+        self.cab_limit.setToolTip("GTA VI, goals without AI: Leonida reads the price on the phone and books a RydeMe cab only "
+                                  "when it costs no more than this, in the game's money. When it cannot read the price, "
+                                  "it books none")
+        self.cab_limit.setValue(int(self.settings.value("cab_limit", 50)))
+        self.cab_alone = QCheckBox("Take a cab when it is too far to walk")
+        self.cab_alone.setToolTip("GTA VI, goals without AI: \"Go to my marker\" and \"Go to the nearest ...\" then take a cab by "
+                                  "themselves when the character is on foot. \"Take a cab ...\" always may, within the limit")
+        self.cab_alone.setChecked(self.settings.value("cab_alone", False, type=bool))
+        cf.addRow("Most a cab may cost", self.cab_limit)
+        cf.addRow("", self.cab_alone)
         self.max_fps = QSpinBox()
         self.max_fps.setRange(15, 120)
         self.max_fps.setSuffix(" pictures/s")
@@ -990,7 +1004,8 @@ class MainWindow(QMainWindow):
         self.model.currentIndexChanged.connect(
             lambda: self.settings.setValue(f"model/{self._prov()}", self._model_id()))
         self._on_provider_changed()
-        for changed in (self.max_cost.valueChanged, self.stream_delay.valueChanged, self.keep_distance.toggled):
+        for changed in (self.max_cost.valueChanged, self.stream_delay.valueChanged, self.keep_distance.toggled,
+                        self.cab_limit.valueChanged, self.cab_alone.toggled):
             changed.connect(lambda _=None: self._live_settings())
         # A window is opened for so many pictures per second, and Start takes over the preview's.
         self.max_fps.editingFinished.connect(self._on_max_fps)
@@ -2274,6 +2289,7 @@ class MainWindow(QMainWindow):
         if self.agent is not None:
             cfg = self.agent.cfg
             cfg.max_cost, cfg.keep_distance = self.max_cost.value(), self.keep_distance.isChecked()
+            cfg.cab_limit, cfg.cab_alone = self.cab_limit.value(), self.cab_alone.isChecked()
             cfg.stream_delay_s = self.stream_delay.value() / 1000
 
     def _on_platform_changed(self) -> None:
@@ -2636,6 +2652,7 @@ class MainWindow(QMainWindow):
                           max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
+                          cab_limit=self.cab_limit.value(), cab_alone=self.cab_alone.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
         for ch in bcfg.characters:
@@ -2878,6 +2895,7 @@ class MainWindow(QMainWindow):
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
                      ("max_fps", self.max_fps.value()), (f"stream_delay/{self._delay_for}", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
+                     ("cab_limit", self.cab_limit.value()), ("cab_alone", self.cab_alone.isChecked()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):
             self.settings.setValue(k, v)
 
