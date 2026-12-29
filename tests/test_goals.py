@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "sim")]
 
 import goals  # noqa: E402
 import places  # noqa: E402
+import test_cab  # noqa: E402
 import test_mapindex  # noqa: E402
 import test_scan  # noqa: E402
 import test_workout  # noqa: E402
@@ -26,6 +27,7 @@ from picture import OWN, Picture  # noqa: E402
 from profiles import GAME_PROFILES  # noqa: E402
 from test_autodrive import picture as cinema  # noqa: E402
 from traffic import Box  # noqa: E402
+from vision_gps import CompassReading  # noqa: E402
 from world import OwnCar, Route, bend  # noqa: E402
 
 GTA = GAME_PROFILES["gta_vi"]
@@ -36,6 +38,8 @@ PERSON = Box("person", 0.8, 0.46, 0.45, 0.54, 0.80)
 @pytest.mark.parametrize("text, goal", (
     ("Go to my marker", Goal("marker")), ("drive to the waypoint.", Goal("marker")), ("Follow the route", Goal("marker")),
     ("please go to the marker on the map!", Goal("marker")),
+    ("Take a cab to my marker", Goal("marker", cab=True)), ("take a taxi", Goal("marker", cab=True)),
+    ("go to the nearest gym by cab", Goal("place", find=Find("gym"), cab=True)),
     ("Work out", Goal("workout")), ("workout", Goal("workout")), ("Do a bench press", Goal("workout", "bench_press")),
     ("kettlebell", Goal("workout", "kettlebell")), ("lift weights here", Goal("workout")),
     ("Scan this place", Goal("scan")), ("scan the nearest WAiNK place", Goal("scan")), ("Do a scan", Goal("scan")),
@@ -52,7 +56,8 @@ def test_what_needs_no_ai(text, goal):
     "go to the Arrow Gas Station", "go to Zenith and steal a car", "find Muscle Sands", "go to a cafe", "Muscle Sands",
     "go to Pizza", "Go to my marker and rob the store", "go to my marker, then work out", "work out until level 5",
     "scan all places", "scan the place near the pier", "find Letter Scrap #12", "go to my house", "don't work out", "marker",
-    "go to the gym and work out", "steal a car and go to my marker"))
+    "go to the gym and work out", "steal a car and go to my marker", "steal a cab", "take a cab and rob the driver",
+    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out"))
 def test_everything_else_is_for_the_ai(text):
     assert understand(text, GTA) is None
 
@@ -60,7 +65,7 @@ def test_everything_else_is_for_the_ai(text):
 def test_other_games_leave_it_to_the_ai():
     for key, game in GAME_PROFILES.items():
         if key != "gta_vi":
-            assert not any(understand(t, game) for t in ("go to my marker", "work out", "scan this place", "go to the nearest gym",
+            assert not any(understand(t, game) for t in ("go to my marker", "work out", "scan this place", "go to the nearest gym", "take a cab to my marker",
                                                            "go to Muscle Sands")), key
 
 
@@ -109,8 +114,7 @@ def test_it_only_begins_when_it_is_clear():
     r = Rules(Goal("marker"), 0.0)
     assert play(r, 0.9, looked="vehicle", **WAY) == "look"  # not after a moment
     for seen, why in ((dict(looked="", **WAY), "not clear"), (dict(looked="foot"), "minimap is not"),
-                      (dict(looked="vehicle", minimap=True), "set your destination"),
-                      (dict(looked="foot", **WAY), "too far away to walk")):
+                      (dict(looked="vehicle", minimap=True), "set your destination")):
         r = Rules(Goal("marker"), 0.0)
         play(r, 12, **seen)
         assert r.done and not r.ok and why in r.why
@@ -245,8 +249,8 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
         while not r.done:
             t += rng.uniform(0.02, 0.2) if yes(0.98) else rng.uniform(0, 60)
             s = Seen(looked=(own, "vehicle", "", None)[rng.choice(4, p=(0.93, 0.01, 0.03, 0.03))], minimap=yes(0.9), route=yes(0.8),
-                     pin=yes(0.8), on_map=yes(0.5), near=yes(0.1), beside=yes(0.002), arrived=yes(0.002), lost_way=yes(0.002),
-                     busy=yes(0.1), braking=yes(0.5), stuck=yes(0.005), held=yes(0.002), police=yes(0.002), again=yes(0.01),
+                     pin=yes(0.8), on_map=n % 5 > 0 and yes(0.5), near=n % 5 > 0 and yes(0.1), beside=yes(0.002), arrived=yes(0.002), lost_way=yes(0.002),
+                     busy=yes(0.1), braking=yes(0.5), stuck=yes(0.005), held=yes(0.002), passenger=yes(0.05), phone=yes(0.05), police=yes(0.002), again=yes(0.01),
                      ended=(yes(0.5), "x") if yes(0.05) else None)
             want = r.update(s, t)
             wants.add(want)
@@ -254,7 +258,7 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
             assert want != "walk" or not r.vehicle and (s.route or s.pin) and not s.police and not s.held
             assert t < goals.TOTAL_S + 200
         assert r.why
-    assert wants == {"", "look", "map", "drive", "walk", "work", "scan", "wait", "brake"}
+    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"}
 
 
 # ------------------------------------------------------------------ from start to finish, through the real loop
@@ -480,7 +484,6 @@ def test_nothing_set_too_far_or_unclear(town, tmp_path):
     def broken(*_):
         raise RuntimeError("no model")
     assert "set your destination" in said("a", marker=False)
-    assert "too far away to walk" in said("b", foot=True, road=((400, 0), (130, 0)))
     assert "not clear" in said("c", boxes=lambda *_: [])
     assert "does not work" in said("d", boxes=broken)
     assert "dry run" in said("e", dry=True)
@@ -716,3 +719,144 @@ def test_an_interruption_with_the_map_open(map_town, what):
     t = map_town(understand("go to the nearest gym", GTA), each=each)
     said = t.play()
     assert said.startswith("DONE") and t.game.destination == "Zenith" and state.until == 0, t.logs[-12:]
+
+
+# ------------------------------------------------------------------ too far to walk: a cab
+class CabTown(MapTown):
+    """The same town, on foot and far from the marker, with a drawn phone and a cab (test_cab.py)."""
+
+    def __init__(self, folder, goal, spoil="", street=None, **kw):
+        super().__init__(folder, goal, foot=True, **{"road": ((400, 0), (130, 0)), **kw})
+        self.street = street or test_cab.Street(spoil)
+        self.game.destination = None if goal.kind == "place" else "marker"
+        self.a._eyes = lambda _frame, _hide: self.street.boxes() if self.foot else [OWN]
+        self.held, self.cab_t, self.end_at = set(), self.clock.now, 25.0
+
+    def world(self):
+        s, g, dt = self.pad.state, self.street, self.clock.now - self.cab_t
+        self.cab_t = self.clock.now
+        if g.out is None and (g.booked is not None or g.phone or self.a.task is not None):
+            self.moved = self.clock.now  # the town waits, only the street moves
+            if g.out is None:
+                g.move(s.lx, s.ly, s.rx, dt)
+            if g.out is not None:  # the cab lets it out near the marker
+                i = next(i for i, p in enumerate(self.route.points) if math.dist(p, self.route.points[self.route.goal]) < self.end_at)
+                self.me.x, self.me.y = self.route.points[i]
+                (x0, y0), (x1, y1) = self.route.points[i], self.route.points[i + 1]
+                self.me.way, self.me.speed, self.place = math.atan2(x1 - x0, y1 - y0), 0.0, i
+        else:
+            super().world()
+
+    def grab(self):
+        s = self.pad.state
+        if self.shown == "road" and not self.game.map:
+            for b in set(s.buttons) - self.held:
+                if b != "BACK":
+                    self.street.tap(b)
+        self.held = set(s.buttons)
+        f = super().grab()
+        if self.shown != "road" or self.game.map:
+            return f
+        x0, y0, x1, y1 = self.draw.box
+        self.frame = self.street.draw(f, NS(roi_px=(x0, y0, x1, y1), center_px=tuple(round(v) for v in np.add((x0, y0), self.draw.arrow))))
+        return self.frame
+
+
+@pytest.fixture
+def cab_town(tmp_path):
+    made = []
+
+    def make(*args, **kw):
+        made.append(CabTown(tmp_path, *args, **kw))
+        return made[-1]
+    yield make
+    for t in made:
+        t.close_all()
+
+
+@pytest.mark.parametrize("text", ("go to my marker", "take a cab to Muscle Sands"))
+def test_by_cab_from_start_to_finish(cab_town, text):
+    t = cab_town(understand(text, GTA))
+    said, g = t.play(), t.street
+    assert said.startswith("DONE") and "No AI was asked" in said and t.left < 40, t.logs[-15:]
+    assert g.booking == 1 and g.out is not None and not g.phone and not g.wrong and "X" not in t.pressed
+    assert any("game's money" in s for s in t.logs) and t.recorder.counts() == {"collected": 1}
+
+
+@pytest.mark.parametrize("spoil, why", (("too close", "no ride to there"), ("no phone", "phone"), ("two cars", "which car")))
+def test_it_stops_when_no_cab_can_be_taken(cab_town, spoil, why):
+    t = cab_town(MARKER, spoil=spoil)
+    said = t.play()
+    assert said.startswith("STOPPED") and "too far to walk" in said and why in said, t.logs[-8:]
+    assert not t.street.phone and not t.street.wrong and "Y" not in t.pressed
+
+
+def test_let_out_too_early_it_takes_no_second_cab(cab_town):
+    t = cab_town(MARKER)
+    t.end_at = 300.0
+    said = t.play()
+    assert said.startswith("STOPPED") and "still too far away" in said and t.street.booking == 1
+
+
+@pytest.mark.parametrize("when_", ("booked", "riding"))
+def test_a_pause_during_the_cab_books_no_second_one(cab_town, when_):
+    state = NS(until=None)
+
+    def each(t):
+        g = t.street
+        if state.until is None and (g.riding if when_ == "riding" else g.since > 2):
+            state.until = t.clock.now + 4
+            t.a.set_paused(True)
+        elif state.until and t.clock.now > state.until:
+            state.until = 0
+            t.a.set_paused(False)
+    t = cab_town(MARKER, each=each)
+    said = t.play()
+    assert said.startswith("DONE") and t.street.booking == 1 and not t.street.wrong and state.until == 0, t.logs[-15:]
+
+
+@pytest.mark.parametrize("where, on_map, near", (((35, -50), True, True), ((90, -100), True, False), ((149, 20), False, False)))
+def test_a_ring_shows_the_way_on_foot(town, where, on_map, near):
+    """A place with an icon of its own has a ring instead of the drop, which the compass does not know."""
+    a = town(MARKER, foot=True).a
+    big = cv2.resize(test_cab.GROUND, (1920, 1080))
+    test_cab.ring(big, 184 + where[0], 1012 + where[1])
+    f, none = resize_max_width(big), CompassReading(False, 0.0, None, (0, 0, 1, 1), 512)
+    a.gps = NS(shown=True)
+    a._rules = Rules(MARKER, 0.0)
+    a._ring_t = -10.0
+    c = a._bearing(f, test_cab.READING, none)
+    assert c.found and c.error == pytest.approx(min(1.0, math.degrees(math.atan2(where[0], -where[1] / 0.65)) / 83), abs=0.05)
+    assert a._destination(f, test_cab.READING, 1.0) == {"on_map": on_map, "near": near}
+    seen = CompassReading(True, 0.5, (700, 30), (0, 0, 1, 1), 512)
+    a._ring_t, a._ring = -10.0, None
+    assert a._bearing(f, test_cab.READING, seen) is seen and a._destination(f, test_cab.READING, 2.0)["on_map"] == on_map
+    a._rules.vehicle, a._rules._step, a._ring_t = True, a._rules._travel, -10.0
+    assert a._bearing(f, test_cab.READING, none) is none  # a vehicle follows the route
+
+
+def test_the_rules_for_a_cab():
+    far = dict(minimap=True, pin=True)
+    r = Rules(Goal("marker"), 0.0)
+    assert play(r, 1.2, looked="foot", **far) == "cab" and not r.late(1200.0) and r.late(1500.0)
+    assert play(r, 0.1, ended=(True, "the ride is over")) == "look"
+    play(r, 12, looked="foot", minimap=True)  # the game has taken the marker away
+    assert r.done and r.ok
+    r = Rules(Goal("marker"), 0.0)
+    play(r, 1.2, looked="foot", **far)
+    play(r, 0.1, ended=(True, ""))
+    play(r, 2, looked="vehicle", **far)
+    assert r.done and not r.ok and "seems to sit" in r.why
+    r = Rules(Goal("marker", cab=True), 0.0)
+    play(r, 2, looked="vehicle", **far)
+    assert r.done and "get out first" in r.why
+    r = Rules(Goal("marker", cab=True), 0.0)
+    assert play(r, 1.5, looked="foot", on_map=True, **far) == "walk" and "near enough" in r.log[-1]
+    r = Rules(Goal("marker"), 0.0)
+    assert play(r, 0.4, looked="", passenger=True, **far) == "cab"  # it sits in one already
+    r = Rules(Goal("place", find=Find("gym")), 0.0)
+    play(r, 2, looked="vehicle", passenger=True, minimap=True)
+    assert r.done and "sits in a cab" in r.why
+    r = Rules(Goal("marker"), 0.0, dry_run=True)
+    play(r, 2, looked="foot", **far)
+    assert r.done and "take a cab" in r.why

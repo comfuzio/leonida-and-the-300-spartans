@@ -295,21 +295,29 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 
 | Goal | Before you press Start |
 | --- | --- |
-| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand so close that the marker is within the minimap |
-| `Go to the nearest gym`, `gas station` or `food place` | Sit in your vehicle, or stand on foot if it is very close. Your character must have discovered such places: only those are in the map's Index |
+| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand on foot: when it is too far to walk, Leonida takes a cab |
+| `Go to the nearest gym`, `gas station` or `food place` | Sit in your vehicle, or stand on foot, as above. Your character must have discovered such places: only those are in the map's Index |
 | `Go to Muscle Sands` (a gym, food place, gas station, workshop, Pay 'n' Spray or car wash by its name) | The same. A name that several places have is left to the AI |
+| `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
 | `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
 | `Scan this place` | Stand near a WAiNK place, on foot |
 
 Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
 grabs the character or it takes too long, Leonida stops, lets go of everything and says why in the log. **Resume** tries it
-again. It does not hand over to the AI by itself, takes no other vehicle, buys nothing and does not fight. Any word more in
+again. It does not hand over to the AI by itself, takes no vehicle
+that is not yours, buys nothing except the cab and does not fight. Any word more in
 the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
 would do first. Not tried in the game yet.
 
 For a place, Leonida opens the map, looks through the Index, compares the distances, sets the destination and closes the map.
 With many places this takes a minute or two. If more than one distance in ten cannot be read, it stops, because the nearest
 place would be a guess; if fewer, the log says so. It needs the game's text in English.
+
+**The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. Leonida
+books it whenever you are on foot and the destination is not within the minimap, so sit in your vehicle first if you do not
+want that. It opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
+when the game says "to get in your ride", or right beside the icon when only one car is there. During the ride it presses
+nothing, so no extras are paid. It never books a second cab for the same goal. Built from public pictures and guides.
 
 ## Choosing the AI (AI tab)
 

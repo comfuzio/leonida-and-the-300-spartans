@@ -114,11 +114,15 @@ def focus_window(title_substrings: Iterable[str], game: bool = False) -> str | N
 DETAIL = (0.455, 0.472, 0.545, 0.560)  # below the middle: the distance to a chosen place on the map (mapindex.py)
 
 
+CORNER = (0.0, 0.74, 0.26, 1.0)  # the minimap with its icons (minimap_icons.py)
+
+
 class Shot(np.ndarray):
     """A picture that was made smaller. ``detail`` is its DETAIL as sharp as it came: small digits are lost otherwise.
-    Copies and parts of the picture do not have it."""
+    ``corner`` is the same for CORNER, see ``sharp_corner``. Copies and parts of the picture do not have them."""
 
     detail: np.ndarray | None = None
+    corner: np.ndarray | None = None
 
 
 def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarray:
@@ -128,7 +132,14 @@ def resize_max_width(frame: np.ndarray, max_width: int = MAX_WIDTH) -> np.ndarra
     scale = max_width / w
     small = cv2.resize(frame, (max_width, round(h * scale)), interpolation=cv2.INTER_AREA).view(Shot)
     small.detail = part(middle_16_9(frame), *DETAIL).copy()
+    small.corner = part(frame, *CORNER).copy()
     return small
+
+
+def sharp_corner(frame: np.ndarray) -> np.ndarray:
+    """The corner with the minimap, as sharp as there is."""
+    corner = getattr(frame, "corner", None)
+    return part(frame, *CORNER) if corner is None else corner
 
 
 def part(frame: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
