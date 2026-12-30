@@ -266,6 +266,8 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
         if self.agent is not None:
             cfg = self.agent.cfg
             cfg.max_cost, cfg.keep_distance = self.max_cost.value(), self.keep_distance.isChecked()
+            cfg.reflex_thrown, cfg.reflex_get_up = self.reflex_thrown.isChecked(), self.reflex_get_up.isChecked()
+            cfg.reflex_over = self.reflex_over.isChecked()
             cfg.cab_limit, cfg.cab_alone = self.cab_limit.value(), self.cab_alone.isChecked()
             cfg.save_slot, cfg.save_after = self.save_slot.text(), self.save_after.isChecked()
             cfg.stream_delay_s = self.stream_delay.value() / 1000
@@ -424,6 +426,8 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                           max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
+                          reflex_thrown=self.reflex_thrown.isChecked(), reflex_get_up=self.reflex_get_up.isChecked(),
+                          reflex_over=self.reflex_over.isChecked(),
                           cab_limit=self.cab_limit.value(), cab_alone=self.cab_alone.isChecked(),
                           still_s=60.0 * self.gl_still.value(), pictures_mb=self.gl_pictures.value(),
                           save_slot=self.save_slot.text(), save_after=self.save_after.isChecked(),
@@ -674,6 +678,8 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                      ("source", self._source()), ("open_map", self.open_map_btn.currentText()), ("pad_type", self._pad_type()),
                      ("autodrive_combo", self.combo.text()), ("autodrive_long", self.autodrive_long.isChecked()),
                      ("max_fps", self.max_fps.value()), (f"stream_delay/{self._delay_for}", self.stream_delay.value()), ("keep_distance", self.keep_distance.isChecked()), ("achievement", self.achievement.text()),
+                     ("reflex_thrown", self.reflex_thrown.isChecked()), ("reflex_get_up", self.reflex_get_up.isChecked()),
+                     ("reflex_over", self.reflex_over.isChecked()),
                      ("cab_limit", self.cab_limit.value()), ("cab_alone", self.cab_alone.isChecked()),
                      ("save_slot", self.save_slot.text()), ("save_after", self.save_after.isChecked()),
                      ("queue", self.queue.to_json()), ("record_footage", self.record_footage.isChecked()), ("behaviour", self._behaviour().to_json())):

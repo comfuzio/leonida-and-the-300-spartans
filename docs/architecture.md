@@ -78,6 +78,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `agent_moves.py`, `agent_autodrive.py`, `agent_tasks.py` | Steering, traffic and walking; button sequences and the game's autodrive; trouble with people, wheelie, scan and other tasks |
 | `app.py` | PySide6 GUI: the window itself, Start, Pause and Stop, the preview, the self-test. Its other methods are in the parts below, which `MainWindow` inherits |
 | `window_build.py` | Builds all tabs, and connects the buttons |
+| `reflexes.py`, `agent_reflexes.py` | Quick reactions without the AI: thrown off the bike, the "get up" prompt, "Wasted" and "Busted" (the last two off by default) |
 | `guard.py`, `agent_guard.py` | Goals without AI: when to stop at once (arrest, death, police, no picture, no controller, nothing moves, the player), and pausing the game |
 | `night.py` | The morning report of a list: one page, a small log, pictures up to a size limit |
 | `goal_list.py`, `window_goals.py` | The list of goals without AI: its steps, rounds and place in a file; the tab "Goals" |

@@ -39,6 +39,7 @@ from missions import MissionQueue, Target
 from night import NightReport
 from progress import ProgressStore
 from reflex_timing import ReflexTiming
+from reflexes import GetUp, Over, Thrown
 from refuel import Refuel
 from reports import SessionRecorder
 from savegame import Saver
@@ -53,6 +54,7 @@ from agent_goals import GoalsPart
 from agent_guard import GuardPart
 from agent_moves import MovesPart
 from agent_plan import PlanPart
+from agent_reflexes import ReflexPart
 from agent_targets import TargetsPart
 from agent_tasks import TasksPart
 
@@ -63,7 +65,7 @@ log = logging.getLogger(__name__)
 cv2.setNumThreads(min(4, cv2.getNumberOfCPUs()))
 
 
-class Agent(GuardPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePart):
+class Agent(GuardPart, ReflexPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePart):
     def __init__(self, cfg: AgentConfig, controller: Controller, brain: ClaudeBrain,
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
@@ -201,6 +203,9 @@ class Agent(GuardPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, A
         self._route_t = 0.0
         self.danger = Danger()  # somebody grabs the character, the police
         self._mash_t, self._punches = 0.0, 0
+        self.thrown, self.get_up, self.over = Thrown(), GetUp(), Over()  # quick reactions (reflexes.py)
+        self._fell, self._rider_t = False, None  # thrown off a moment ago; the picture that was looked at for it
+        self._lost_t = self._back_t = None  # "Wasted" or "Busted" was seen then, and the minimap is there again since
         self.ride: Wheelie | None = None  # on the back wheel: nothing else is looked at meanwhile
         self._faster_t = float("inf")  # when R2 asks the game's autodrive for more speed
         self.scan: Hunt | None = None  # scanning a place with the phone
@@ -476,11 +481,12 @@ class Agent(GuardPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, A
                                 and time.monotonic() >= self._stuck_ready_at)
                     self._watch_autodrive(frame, reading, compass)
                     self._watch_danger(frame)
+                    lost = self._watch_reflexes(frame, fresh)
                     if self.goal is not None:
                         if blind is None:
                             compass = self._bearing(frame, reading, compass)
                             self._follow_rules(frame, reading, compass, is_stuck)
-                    elif not self.danger.held and blind is None:
+                    elif not self.danger.held and blind is None and not lost:
                         self._maybe_plan(frame, reading, compass, is_stuck)
                     if self.danger.held:
                         self._break_free()
