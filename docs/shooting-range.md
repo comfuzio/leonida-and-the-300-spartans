@@ -158,15 +158,15 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 |---|---:|---:|---:|---:|---:|---:|
 | Aliens | 5 | 9,275 | 9,275 | 6,125 | 95 % | 0 |
 | Zombies | 5 | 7,700 | 9,900 | 6,525 | 91 % | 0 |
-| Robbers | 5 | 6,875 | 6,875 | 4,775 | 98 % | 0 |
+| Robbers | 5 | 6,875 | 7,750 | 4,775 | 98 % | 0 |
 | Robots | 5 | 3,275 | 4,025 | 2,125 | 79 % | 0 |
-| Robbers and officers, invented, walking | 20 | 1,988 | 2,875 | 1,100 | 99 % | 0 |
+| Robbers and officers, invented, walking | 20 | 1,988 | 3,075 | 1,200 | 100 % | 0 |
 
 - **What this shows:** the parts fit together, and reading pictures costs nothing compared with the guessed errors used before. **What it does not show:** points in the game. The figures are drawn, clean and in good light, and five rounds are few.
 - **Lower than before the last change:** the loop now waits longer before it fires (see below). In these five rounds robbers and robots lost points by it; in the 50 rounds without pictures further down they gained. Five rounds cannot decide that.
-- **One false reading** in the 20 rounds with officers: once a sure target was read where no robber was. No officer was hit.
+- **Three doubtful readings** in the 20 rounds with officers. Once a robber at the edge of the picture was read a little too low. Twice he stood exactly in front of an officer and was still called sure, which is the limit below. No officer was hit.
 - **Found this way:** head shots were fired too low (see above), and an officer standing beside a robber's *chest* did not hold back the shot, only one beside the head. In an earlier run one officer was hit because of that. Both are corrected; in a third of the real pictures of robbers no sure target was lost (66 before and after).
-- **Limit:** an officer almost completely behind a robber (less than half a degree to the side) is not seen.
+- **Limit:** an officer almost completely behind a robber (less than half a degree to the side) is not seen, even when the shoulders look out on both sides. In 54 drawings for each distance the stricter rule for officers (see "Tried on real pictures") changed nothing here, for better or worse. Whether the game ever places them like that is not known.
 - **Time counts:** the rounds assume that a picture is ready 0.2 to 0.26 s after it was taken, reading included. When the laptop was hot, with one thread, a robber picture took 0.3 s in these runs, too slow for a live round. The reader has been made about two and a half times faster since (see the table further up).
 - Not in the drawn pictures: muzzle flash, dust, texts such as "+75 HIT", slow motion, weak light.
 
@@ -180,14 +180,14 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 
 | Range | Pictures | With a sure target | Fired in | Shots | Beside what was aimed at |
 |---|---:|---:|---:|---:|---:|
-| Robbers and officers (4 rounds) | 455 | 175 | 148 | 417 | 7 |
+| Robbers and officers (4 rounds) | 455 | 184 | 177 | 513 | 14 |
 | Zombies | 78 | 46 | 38 | 113 | 3 |
 | Saloon robots by day | 94 | 52 | 50 | 143 | 2 |
 | Aliens (5 rounds; of one, every second picture) | 601 | 343 | 340 | 1,016 | 19 |
-| **Together** | **1,228** | **616** | **576** | **1,689** | **31 (2 %)** |
+| **Together** | **1,228** | **625** | **605** | **1,785** | **38 (2 %)** |
 
 - **Every shot was aimed at a real target.** None went at an officer, a prop or the player's own character. This was judged by eye, by one viewer, on sheets with every shot marked.
-- 30 of the 31 shots beside were at the body, fired while the view was still turning; one of 541 head shots missed the head.
+- 36 of the 38 shots beside were at the body, fired while the view was still turning; two of 576 head shots missed the head.
 - **The saloon at night:** 125 pictures, no sure target, so no shot.
 - The first shot comes after about 0.9 to 1.5 s.
 
@@ -204,6 +204,16 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 
 The new values were chosen on that selection, which is part of the table further up. They cost time: the first shot comes about 0.2 s later. In 50 new simulated rounds each, without pictures, the median went from 9,288 to 9,638 for aliens, 7,300 to 8,038 for zombies, 6,975 to 7,638 for robbers and 2,888 to 3,375 for robots; where aliens walk among friends it fell from 5,462 to 4,862. Fewer misses everywhere, no friend hit.
 
-**A sure target, but no shot: 40 pictures.** In the eleven that were traced this was caution: either the reader changes from "sure" to "cannot tell" while the view turns, or an officer stands close by, or a light patch of wall is taken for an officer. That costs points, never a friend.
+**A sure target, but no shot: 20 pictures.** Seven of them show robbers (it was 27 of 175 before the corrections below): four times a real officer stands beside him, twice a second figure the reader is not sure of, once a van window is taken for an officer. The other 13 (zombies, robots, aliens) have not been traced.
+
+**Why robbers were not shot at, and what changed**
+
+1. **Walls taken for officers.** Of 517 "officers" in the 455 pictures only 34 are real, looked at one by one; the rest are light walls with a dark window. An officer now has to fit better, or have three quarters of the light outline, or one side of it completely. All 34 are still found and 55 false ones are left. With the real ones made worse on purpose (blurred, smeared, darker, brighter, smaller, compressed, legs hidden) at most one more is missed than before; with one side hidden 28 of 68 instead of 32, and the separate look for half officers beside a robber helps there.
+2. **"Sure" came and went.** Far robbers lie right at the limit, and the smallest shift of the picture changed the answer. Who was sure now stays it for a slightly poorer fit, at the same place and in the same size only. All 33 figures in the real pictures with such a fit are robbers.
+3. **A glimpse blocked the shots.** Somebody seen in one or two pictures and then no more counted as ducked for three seconds; now for half a second. In 600 simulated rounds with friends two were hit, before and after.
+
+These officers stand in only six different places, in two of the four rounds. One that the reader never found would be missing in the 34. Whether the stricter rule holds in another light or on another level is not known.
+
+**A crash found on the way:** when a followed robber or alien turned far enough out of the picture, the reader stopped with an error. Now it looks for the figure everywhere again.
 
 **Not shown by this:** moving targets, muzzle flash and dust that change from picture to picture, the real stick, the real delay. The crosshair and the scope are part of the picture and turn along with it. The whole chain has never run on a live stream.

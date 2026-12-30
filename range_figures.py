@@ -333,9 +333,12 @@ def _striped(grey: np.ndarray, x: float, y: float, h: float) -> bool:
     return True
 
 
+SURE, STAYS = 0.65, 0.58  # so well the shirt has to fit; and for a robber who was sure in the last picture, at the same place
+
+
 def robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470), heights: tuple[float, ...] = SHIRTS) -> list[Figure]:
     grey = _grey(frame)
-    return [Figure(x, y - 0.95 * h, 0.2 * h, fit, fit >= 0.65) for fit, x, y, h in stripes(grey, box, heights=heights) if not _hidden(x, y) and _striped(grey, x, y, h)]
+    return [Figure(x, y - 0.95 * h, 0.2 * h, fit, fit >= SURE) for fit, x, y, h in stripes(grey, box, heights=heights) if not _hidden(x, y) and _striped(grey, x, y, h)]
 
 
 TALL = 23.0  # the height of the drawn police officer (cap to belt) in the shrunk picture
@@ -398,6 +401,13 @@ def _outlined(grey: np.ndarray, x: float, y: float, tall: float, side: slice = s
     return float(((light > 1.2 * inside + 5) & (light > 1.12 * within + 3) & (light > 1.04 * beyond + 2))[:, side].mean())
 
 
+def _is_officer(whole: np.ndarray, x: float, y: float, tall: float, fit: float, line: float) -> bool:
+    """Light walls with a dark window fit a little too, and have half of the outline. A real one fits better, or has most of the outline,
+    or one side of it completely: the other may be hidden."""
+    return line >= 0.5 and (fit >= 0.64 or line >= 0.75 or any(
+        _outlined(whole, x + a, y, tall * b, side) == 1.0 for _, side in _halves() for a in (-1.5, 0, 1.5) for b in (0.94, 1.0, 1.06)))
+
+
 def officers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470), least: float = FRIEND) -> list[Figure]:
     """Police officers between the robbers: friends, a hit costs points. ``size`` and the middle are those of the head."""
     x0, y0, x1, y1 = box
@@ -420,7 +430,7 @@ def officers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)
         if _outlined(whole, x, y, tall) < 0.25:  # most places are nothing like it: no need to look closer
             continue
         line = max(_outlined(whole, x + a, y, tall * b) for a in (-1.5, 0, 1.5) for b in (0.94, 1.0, 1.06))
-        if line >= 0.5:
+        if _is_officer(whole, x, y, tall, fit, line):
             out.append(Figure(x, y, 0.13 * tall, fit, fit >= 0.68 or (fit >= 0.61 and line >= 0.7), foe=False))
     return out
 
@@ -569,13 +579,24 @@ class Follower:
                 out += [p for p in part if not any(_foe(p) == _foe(o) and math.hypot(p.x - o.x, p.y - o.y) < 2 * p.size for o in out)]
             else:
                 if self.kind == "robbers":
-                    out = _held_back(f, [o for o in out if o.foe], [o for o in out if not o.foe])
+                    out = _held_back(f, self._still_sure([o for o in out if o.foe], turned), [o for o in out if not o.foe])
                 self.known = [o for o in out if _foe(o) and o.sure]
                 if self.known:
                     return out
         out = self.read(f)
+        if self.kind == "robbers" and self.known:
+            again = self._still_sure([o for o in out if o.foe], turned)
+            if again != [o for o in out if o.foe]:
+                out = _held_back(f, again, [o for o in out if not o.foe])
         self.known, self.whole_at = [o for o in out if _foe(o) and o.sure], now
         return out
+
+    def _still_sure(self, found: list[Figure], turned: tuple[float, float]) -> list[Figure]:
+        """Far robbers lie right at the limit and would change with every small shift of the picture. Who was sure stays it for a little less."""
+        def same(o: Figure) -> bool:
+            return any(math.hypot(o.x - k.x - turned[0], o.y - k.y - turned[1]) < 1.5 * k.size and 0.8 < o.size / k.size < 1.25 for k in self.known)
+
+        return [replace(o, sure=True) if not o.sure and o.fit >= STAYS and same(o) else o for o in found]
 
     def _near(self, f: np.ndarray, old: Figure | Head, x: float, y: float) -> list[Figure | Head] | None:
         def box(left: float, up: float, down: float) -> tuple[int, int, int, int]:
@@ -583,6 +604,9 @@ class Follower:
                     min(W, int(x + left + self.REACH)), min(470, int(y + down + self.REACH)))  # fmt: skip
 
         s = old.size
+        left, top, right, low = box(1.5 * s, s, 2 * s)
+        if right - left < 3 * s or low - top < 3 * s:
+            return None  # turned out of the picture
         if self.kind != "robbers":
             around = box(1.5 * s, 1.5 * s, 4 * s if self.kind == "robots" else 2 * s)  # a robot is found by the scarf below the head
             found = [o for o in self.read(f, around) if math.hypot(o.x - x, o.y - y) <= self.REACH + s]

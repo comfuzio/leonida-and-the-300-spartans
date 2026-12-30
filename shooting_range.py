@@ -117,6 +117,7 @@ class Shooter:
     FORGET = 0.25  # s without seeing it: the target is gone
     PAUSE = 0.28  # s between two shots
     HIDDEN = 3.0  # s: so long somebody who is no target and is not seen any more counts as still there
+    GLIMPSE, GLIMPSE_S = 3, 0.5  # seen in fewer pictures than this: likely a mistake of the reader, so it counts only so long
     NOT_LEARNT = 2.0  # degrees more until the turning speed has been measured
     KEEP_AWAY = 0.8  # degrees between the shot and anybody who is not a certain target
 
@@ -242,7 +243,8 @@ class Shooter:
         self._hidden = [h for h in self._hidden if now - h[0] < self.HIDDEN]
         for tr in self._tracks:
             if t - tr.last >= self.FORGET and not tr.foe:
-                self._hidden.append((now, *tr.where(self.gain, now), tr.size, tr.head, tr.speed(self.gain) or 0.0))
+                since = now if len(tr.samples) >= self.GLIMPSE else now - self.HIDDEN + self.GLIMPSE_S
+                self._hidden.append((since, *tr.where(self.gain, now), tr.size, tr.head, tr.speed(self.gain) or 0.0))
         self._tracks = [tr for tr in self._tracks if t - tr.last < self.FORGET]
 
     def _believe(self, tr: _Track, foe: bool | None) -> bool | None:
