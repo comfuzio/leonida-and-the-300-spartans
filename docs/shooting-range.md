@@ -81,7 +81,7 @@ Tried on the private pictures (**real**; the limits were chosen on the same pict
 | Range | Sign | Real pictures (every sure hit was looked at) |
 |---|---|---|
 | Zombies | yellow-green skin with a light line around the head and more skin below | 74 sure heads in 46 of 78 pictures of one round by day, all right |
-| Cops and robbers | the striped shirt; the head sits above it | 180 sure heads in 168 of 455 pictures of four rounds (dusk, night, day), all right |
+| Cops and robbers | the striped shirt; the head sits above it | 180 sure heads in 455 pictures of four rounds (dusk, night, day), all right |
 | The officers there | dark uniform with a light line, hands at the belt | friends (`foe=False`): 12 marked, one of them a dark window. That only holds back a shot |
 | Saloon | red scarf between the two halves of a blue jacket, grey face above | 78 sure heads in 52 of 94 pictures of one round by day, all right |
 
