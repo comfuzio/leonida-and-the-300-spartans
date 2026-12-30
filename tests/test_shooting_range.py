@@ -105,6 +105,16 @@ def test_who_has_just_ducked_still_counts():
     assert not any(c.fire for c in out[:int(2.5 / DT)]) and any(c.fire for c in out)
 
 
+def test_who_was_only_glimpsed_does_not_hold_back_the_shots_for_long():
+    """The reader takes a piece of wall for a friend in one picture while turning: that cost all the time of a target."""
+    friend, foe = Seen(1.5, 0, 1.2, False), Seen(0, 0, 1.2, True)
+    for pictures, soon in ((2, True), (4, False)):
+        s = ready(learn=False)
+        assert not any(c.fire for c in run(s, [foe, friend], pictures * DT))
+        out = run(s, [foe], 2.0, start=pictures * DT)
+        assert not any(c.fire for c in out[:int(0.4 / DT)]) and any(c.fire for c in out) is soon
+
+
 def test_when_everybody_runs_the_same_way_it_is_the_view():
     s = ready(learn=False)
     fired = [s.update(i * DT, [Seen(6 * i * DT - 1 + dx, 0, 1.5, True) for dx in (0, 9)]).fire for i in range(20)]

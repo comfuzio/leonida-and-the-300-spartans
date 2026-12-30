@@ -10,6 +10,7 @@ import pytest
 
 sys.path[:0] = [str(p) for p in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parent.parent / "tools")]
 
+import range_figures  # noqa: E402
 from range_drawings import EDGE, H, K, W, alien, pen, police, robber, robot, zombie, with_sky as scene, paste  # noqa: E402
 from range_figures import (  # noqa: E402
     LOOK, TALL, Follower, _covers, _drawn_officer, _drawn_shirt, _grey, _halved, _tops, cops_and_robbers, officer, officers,
@@ -161,6 +162,44 @@ def test_an_officer_who_steps_beside_a_followed_robber_holds_the_shot_back(dx, x
     assert targets(follower.look(robber(back.copy(), x, 230, 8), 0.0))
     found = follower.look(robber(police(back.copy(), x + dx, 222, 7), x, 230, 8), 0.05)
     assert not targets(found) and [o for o in found if not o.foe]
+
+
+def test_a_robber_at_the_limit_stays_sure_at_his_place_only(monkeypatch):
+    """Far robbers lie right at the limit: every small shift of the picture changed "sure", and the shot never came."""
+    follower, f = Follower(), robber(scene(1), 300, 230, 8)
+    assert targets(follower.look(f, 0.0))
+    monkeypatch.setattr(range_figures, "SURE", 1.1)  # from now on nobody fits well enough by himself
+    assert not targets(Follower().look(f, 0.0))
+    for t in (0.1, 0.2, 0.7, 1.3):  # looks around him, and looks at everything
+        assert targets(follower.look(f, t))
+    assert not targets(follower.look(robber(scene(1), 330, 230, 8), 1.4))  # somebody else, or somewhere else
+    assert not targets(follower.look(f, 1.5))
+
+
+def test_a_robber_who_stays_sure_loses_it_beside_an_officer(monkeypatch):
+    follower = Follower()
+    assert targets(follower.look(robber(scene(1), 300, 230, 8), 0.0))
+    monkeypatch.setattr(range_figures, "SURE", 1.1)
+    for t in (0.1, 0.7):
+        assert not targets(follower.look(robber(police(scene(1), 325, 230, 8), 300, 230, 8), t))
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_an_officer_with_one_side_hidden_is_still_a_friend(side):
+    f = police(scene(1), 420, 230, 7)
+    f[:, slice(0, 411) if side == "left" else slice(429, W)] = (90, 100, 105)
+    found = [o for o in officers(f) if abs(o.x - 420) < 5 and abs(o.y - 230) < 5]
+    assert found
+    tall = found[0].size / 0.13
+    assert range_figures._is_officer(_grey(f), found[0].x, found[0].y, tall, 0.59, 0.5)  # the free side is enough by itself
+
+
+def test_half_an_outline_and_a_poor_fit_are_no_officer():
+    """Light walls with a dark window were taken for officers and held back shots."""
+    empty = np.full((H, W), 90, np.float32)
+    assert not range_figures._is_officer(empty, 420, 230, 54, 0.61, 0.58)
+    assert range_figures._is_officer(empty, 420, 230, 54, 0.70, 0.58) and range_figures._is_officer(empty, 420, 230, 54, 0.59, 0.75)
+    assert not range_figures._is_officer(empty, 420, 230, 54, 0.80, 0.42)
 
 
 def test_a_clock_that_goes_back_looks_at_everything(monkeypatch):
