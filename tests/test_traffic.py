@@ -9,7 +9,7 @@ import pytest
 import agent_parts
 from agent import Agent, AgentConfig, Callbacks
 from test_agent_targets import FakePad, decision
-from traffic import (ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, METRES, OWN_FRONT_M, OWN_M, WAIT_S, Box, Detector, Traffic, distance, in_the_way,
+from traffic import (ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, METRES, OWN_FRONT_M, OWN_M, WAIT_S, Box, Detector, Sight, Traffic, Walker, distance, in_the_way,
                      own_vehicle)
 from vision_gps import GpsReading
 
@@ -334,3 +334,68 @@ def test_one_look_alone_does_not_brake():
     assert t.limit(0.6, 0.0, 1.15) == (0.0, 1.0)
     t.grows(0.0, 1.3)
     assert t.limit(0.6, 0.0, 1.3) == (0.6, 0.0)
+
+
+# ------------------------------------------------------------------ when it is hard to see
+def bad(t, now=0.0):
+    """A dark picture and a bad stream."""
+    for _ in range(40):
+        t.sight.light(20.0)
+        t.sight.looked(1, 0)
+    t.poor = t.sight.poor(now)
+    return t
+
+
+def test_how_badly_it_sees():
+    s = Sight()
+    for i in range(300):
+        s.picture(i / 30)
+        s.light(110.0)
+        s.looked(1, int(i % 10 > 0))
+    assert s.poor(10.0) == 0.0  # a good picture, and now and then a miss: nothing changes
+    for _ in range(30):
+        s.light(25.0)
+    assert s.poor(10.0) > 0.9
+    late = Sight()
+    for i in range(12):
+        late.picture(i * 0.25)
+    assert late.poor(3.0) == 1.0 and late.poor(60.0) == 0.0  # forgotten after a while
+    late.picture(500.0)
+    assert late.poor(500.0) == 0.0  # a pause is no bad stream
+
+
+def test_with_a_good_picture_nothing_is_held_back():
+    t = Traffic()
+    for i in range(100):
+        t.see([seen(9.0, beside=0.0, kind="car")] if i == 90 else [], 0.0, i * 0.05)
+        assert t.poor == 0.0 and t.limit(0.8, 0.0, i * 0.05)[0] == 0.8
+
+
+def test_with_a_bad_picture_it_drives_slowly_and_steadily():
+    t = bad(Traffic())
+    gas = [t.limit(1.0, 0.0, i * 0.05) for i in range(400)]
+    assert all(g <= 0.56 for g, _ in gas) and all(s == 0.0 for _, s in gas)
+    assert min(g for g, _ in gas[200:]) > 0.25  # not to and fro
+    assert t._fast < 13.0
+
+
+@pytest.mark.parametrize("looks", (1, 3))
+def test_seen_only_now_and_then_it_still_slows_down(looks):
+    t = bad(Traffic())
+    for i in range(200):
+        t.limit(1.0, 0.0, i * 0.05)
+    t._glimpses.extend((10.0 + 0.2 * k, 9.0) for k in range(looks))
+    gas, stop = t.limit(1.0, 0.0, 10.0 + 0.2 * looks)
+    assert gas == 0.0 and (stop > 0.0) == (looks > 1)
+
+
+def test_a_wet_road_does_not_make_it_think_that_it_has_stopped():
+    """The person still comes nearer at 8 m/s, so the vehicle is not standing."""
+    t = bad(Traffic())
+    own = OWN
+    w = Walker()
+    for i in range(10):
+        w.seen.append((i * 0.1, 0.0, 20.0 - 0.8 * i, 0.0))
+    t.own, t._walkers, t._speed, t._limit_t = own, [w], 0.0, 0.85
+    t.limit(0.0, 1.0, 0.95)
+    assert t._speed > 5.0
