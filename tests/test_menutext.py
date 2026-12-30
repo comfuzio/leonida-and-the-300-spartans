@@ -29,8 +29,8 @@ def test_the_quick_comparison_is_the_same(ground):
     for c in want:
         assert want[c].shape == got[c].shape
         apart = np.abs(want[c] - got[c])
-        assert apart[got[c] != 0].max(initial=0) < 0.003, c
-        assert apart.max() < 0.15, c  # hardly a trace of anything there: the quick way calls that nothing
+        assert apart[np.maximum(want[c], got[c]) > 0.3].max(initial=0) < 0.003, c  # a letter counts from 0.45 on
+        assert apart.max() < 0.15, c  # where there is hardly a trace of anything, the quick way calls that nothing
     if ground == "words":
         assert max(v.max() for v in got.values()) > 0.6
 
