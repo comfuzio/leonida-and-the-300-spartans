@@ -514,6 +514,8 @@ If Leonida saves you some grinding and you want to keep the project running, you
 
 Place data (`assets/gta_vi_places.json`): "GTA VI Landmarks Data" by gtadb.org and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://map.gtadb.org. Leonida ships a shortened copy: names, areas, rounded positions and kinds of place.
 
+Hunting data (`assets/gta_vi_hunting.json`): facts in our own words from public guides, among them PowerPyx, KeenGamer, Game Rant, TheGamer, Space4Games and GTA BOOM; the file names the page for every line.
+
 Criminal profile data (`assets/gta_vi_criminal_profile.json`): facts from ["How Criminal Profiles REALLY Work in GTA 6!"](https://www.youtube.com/watch?v=GuyKIaMguyE) by TheXclusiveAce, in our own words. Unofficial numbers. Thank you for the testing!
 
 Car recognition (`assets/yolox_nano.onnx`): [YOLOX-Nano](https://github.com/Megvii-BaseDetection/YOLOX), copyright © Megvii Inc., unchanged, [Apache License 2.0](assets/yolox_LICENSE.txt).
