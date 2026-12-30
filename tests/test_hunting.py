@@ -65,7 +65,8 @@ def test_unknown_stays_unknown():
     buck = hunting.find("Piebald Whitetail Buck")
     assert buck.large is None and any("carried or photographed" in w for w in hunting.warnings(11))
     assert hunting.find("Golden Fox").advised is None  # the guides disagree
-    assert hunting.known("unknown") is None
+    assert hunting.known("unknown") is None and hunting.find("Whitetail Doe").where is None
+    assert "CONTRADICTORY" not in json.dumps(FACTS)
 
 
 def test_the_players_rules_come_first():
