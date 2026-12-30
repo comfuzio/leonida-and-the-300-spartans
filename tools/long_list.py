@@ -104,6 +104,9 @@ class NightTown(MapTown):
             self.n += 1
             self.frame_t = t
             g = self.menu
+            if self.shown == "black":  # also covers a menu
+                self.frame = self.pictures["black"][0]
+                return self.frame
             key = (g.at, g.t, g.e, g.i, g.answer, tuple(g.slots))
             if key != self.menu_drawn[0]:
                 self.menu_drawn = key, resize_max_width(g.picture())
@@ -114,6 +117,8 @@ class NightTown(MapTown):
                 f = super().grab()
             finally:
                 self.each = each
+            if self.shown == "black":
+                self.frame = f = self.pictures["black"][0]
             if self.trouble == "call" and self.shown == "road" and not self.game.map:
                 f = f.copy()
                 h, w = f.shape[:2]
