@@ -239,6 +239,15 @@ def test_a_small_part_gives_the_same_place_as_the_whole_picture(read, draw, size
     assert not read(f, (0, 60, 300, 200)) and not read(f, (5000, 60, 5100, 200))
 
 
+@pytest.mark.parametrize("turned", [(d, 0) for d in range(-900, 901, 75)] + [(0, d) for d in range(-600, 601, 75)])
+@pytest.mark.parametrize("kind, draw, size", [("robbers", robber, 8), ("zombies", zombie, 10), ("robots", robot, 6), ("aliens", alien, 12)])
+def test_who_turns_out_of_the_picture_is_looked_for_elsewhere(kind, draw, size, turned):
+    """The part of the picture around him was empty, and that stopped everything."""
+    follower, back = Follower(kind), scene(1, (95, 112, 125))
+    assert targets_of(follower.look(draw(back.copy(), 500, 240, size), 0.0))
+    follower.look(back, 0.05, turned=turned)
+
+
 def test_an_unknown_kind_is_refused():
     with pytest.raises(KeyError):
         Follower("ducks")

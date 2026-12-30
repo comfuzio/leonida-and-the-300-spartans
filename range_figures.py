@@ -604,6 +604,9 @@ class Follower:
                     min(W, int(x + left + self.REACH)), min(470, int(y + down + self.REACH)))  # fmt: skip
 
         s = old.size
+        left, top, right, low = box(1.5 * s, s, 2 * s)
+        if right - left < 3 * s or low - top < 3 * s:
+            return None  # turned out of the picture
         if self.kind != "robbers":
             around = box(1.5 * s, 1.5 * s, 4 * s if self.kind == "robots" else 2 * s)  # a robot is found by the scarf below the head
             found = [o for o in self.read(f, around) if math.hypot(o.x - x, o.y - y) <= self.REACH + s]
