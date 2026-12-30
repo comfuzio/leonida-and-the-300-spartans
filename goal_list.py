@@ -90,7 +90,7 @@ class GoalList:
                                  Path(str(t.get("picture", ""))).name, {str(k): float(v) for k, v in t.get("numbers", {}).items()})
                            for t in d.get("history", [])[-MOST_HISTORY:]]
             out.run = str(d.get("run", "")) if str(d.get("run", "")).replace("-", "").isdigit() else ""
-        except FileNotFoundError:
+        except FileNotFoundError:  # there is no list yet
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
             log.warning("The list of goals could not be read completely: %r", exc)
