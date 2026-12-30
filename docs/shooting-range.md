@@ -130,21 +130,21 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 | **"Alien Beginner"**, picture 0.23 s late | | | | | |
 | the way it was played | 2,100 | 622 | 0 % | 1.3 | 0 |
 | code before (with perfect eyes) | 75 | 32 | 0 % | 0.5 | 0 |
-| new loop | 10,100 | 7,051 | 90 % | 1.5 | 0 |
-| new loop, position held | **10,225** | **7,200** | **92 %** | 1.4 | 0 |
+| new loop | 10,125 | 6,952 | 90 % | 1.1 | 0 |
+| new loop, position held | **10,175** | **7,919** | **94 %** | 1.1 | 0 |
 | **The same, 0.5 s late** | | | | | |
 | the way it was played | 125 | 48 | 0 % | 2.8 | 0 |
-| new loop | 5,538 | 2,396 | 2 % | 2.8 | 0 |
-| new loop, position held | 6,125 | 2,670 | 7 % | 2.9 | 0 |
+| new loop | 5,188 | 2,179 | 2 % | 2.4 | 0 |
+| new loop, position held | 5,725 | 2,640 | 2 % | 2.4 | 0 |
 | **Invented ranges with walking targets and friends** | | | | | |
 | the way it was played | 575 | 169 | 0 % | 1.2 | 12 |
-| new loop | 4,400 | 1,871 | 2 % | 2.0 | **2** |
-| new loop, position held | 4,462 | 1,760 | 4 % | 2.0 | 0 |
+| new loop | 4,138 | 1,728 | 1 % | 1.6 | 0 |
+| new loop, position held | 4,125 | 1,702 | 2 % | 1.7 | 0 |
 
 - A miss is noticed after 0.33 s in the median (0.6 s with the later picture), always before the next shot.
 - **The delay matters most.** With 0.5 s the gold is out of reach most of the time, so a quick stream is worth more than any setting.
 - **Holding the position** helps in the worst rounds; in the median it makes little difference.
-- Two friends were hit in 400 mixed rounds. With less room beside them it was 3 in 200.
+- No friend was hit in these 400 mixed rounds; before the last change (see "Tried on real pictures") it was two. With less room beside them it was 3 in 200.
 - A head shot now waits until the pictures show most of the way from the chest to the head, because the game slows the view on a target. That brings about 1,000 points in the median and fewer misses; where targets walk it costs about 400.
 - Slow motion is not used in these rounds. The loop learns its own speed for it, but **when** it is worth using is open.
 
@@ -156,16 +156,54 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 
 | Range | Rounds | Median, told | Median, pictures | Worst, pictures | Targets read | Friends hit |
 |---|---:|---:|---:|---:|---:|---:|
-| Aliens | 5 | 10,375 | 10,875 | 2,875 | 95 % | 0 |
-| Zombies | 5 | 9,100 | 10,275 | 5,750 | 83 % | 0 |
-| Robbers | 5 | 8,125 | 9,200 | 7,600 | 96 % | 0 |
-| Robots | 5 | 4,925 | 8,125 | 5,625 | 74 % | 0 |
-| Robbers and officers, invented, walking | 20 | 2,300 | 2,900 | 1,075 | 99 % | 0 |
+| Aliens | 5 | 9,275 | 9,275 | 6,125 | 95 % | 0 |
+| Zombies | 5 | 7,700 | 9,900 | 6,525 | 91 % | 0 |
+| Robbers | 5 | 6,875 | 6,875 | 4,775 | 98 % | 0 |
+| Robots | 5 | 3,275 | 4,025 | 2,125 | 79 % | 0 |
+| Robbers and officers, invented, walking | 20 | 1,988 | 2,875 | 1,100 | 99 % | 0 |
 
 - **What this shows:** the parts fit together, and reading pictures costs nothing compared with the guessed errors used before. **What it does not show:** points in the game. The figures are drawn, clean and in good light, and five rounds are few.
+- **Lower than before the last change:** the loop now waits longer before it fires (see below). In these five rounds robbers and robots lost points by it; in the 50 rounds without pictures further down they gained. Five rounds cannot decide that.
+- **One false reading** in the 20 rounds with officers: once a sure target was read where no robber was. No officer was hit.
 - **Found this way:** head shots were fired too low (see above), and an officer standing beside a robber's *chest* did not hold back the shot, only one beside the head. In an earlier run one officer was hit because of that. Both are corrected; in a third of the real pictures of robbers no sure target was lost (66 before and after).
 - **Limit:** an officer almost completely behind a robber (less than half a degree to the side) is not seen.
 - **Time counts:** the rounds assume that a picture is ready 0.2 to 0.26 s after it was taken, reading included. When the laptop was hot, with one thread, a robber picture took 0.3 s in these runs, too slow for a live round. The reader has been made about two and a half times faster since (see the table further up).
 - Not in the drawn pictures: muzzle flash, dust, texts such as "+75 HIT", slow motion, weak light.
 
 **Not connected yet:** neither app nor controller uses any of this, and the chain has never run on a real picture stream.
+
+## Tried on real pictures
+
+`tools/range_replay.py` holds one recorded picture still and lets the loop turn a pretended camera in it: the readers see the real figures in the real light, the loop aims and "fires", and the place of every shot is known. No game and no controller. The pictures are private; the tool contains none.
+
+**Real:** the pictures, and what the readers see in them. **Pretended:** the stick, the delay, that nothing moves, and that every shot counts as a hit.
+
+| Range | Pictures | With a sure target | Fired in | Shots | Beside what was aimed at |
+|---|---:|---:|---:|---:|---:|
+| Robbers and officers (4 rounds) | 455 | 175 | 148 | 417 | 7 |
+| Zombies | 78 | 46 | 38 | 113 | 3 |
+| Saloon robots by day | 94 | 52 | 50 | 143 | 2 |
+| Aliens (5 rounds; of one, every second picture) | 601 | 343 | 340 | 1,016 | 19 |
+| **Together** | **1,228** | **616** | **576** | **1,689** | **31 (2 %)** |
+
+- **Every shot was aimed at a real target.** None went at an officer, a prop or the player's own character. This was judged by eye, by one viewer, on sheets with every shot marked.
+- 30 of the 31 shots beside were at the body, fired while the view was still turning; one of 541 head shots missed the head.
+- **The saloon at night:** 125 pictures, no sure target, so no shot.
+- The first shot comes after about 0.9 to 1.5 s.
+
+**Three faults found this way, all corrected:**
+
+| | Before | Now |
+|---|---:|---:|
+| Head shots beside the head (a selection of pictures) | 19 of 111 | 1 of 102 |
+| Body shots beside the body (the same selection) | 6 of 240 | 0 of 236 |
+
+1. Head shots landed too low, on small robots on the scarf: the smallest error allowed was wider than a small head.
+2. Some first shots were fired while the view was still turning. The loop now trusts less in a turn that no picture shows yet.
+3. The aiming point on the body was too low for aliens (sandbags) and zombies (between the legs of the bent one).
+
+The new values were chosen on that selection, which is part of the table further up. They cost time: the first shot comes about 0.2 s later. In 50 new simulated rounds each, without pictures, the median went from 9,288 to 9,638 for aliens, 7,300 to 8,038 for zombies, 6,975 to 7,638 for robbers and 2,888 to 3,375 for robots; where aliens walk among friends it fell from 5,462 to 4,862. Fewer misses everywhere, no friend hit.
+
+**A sure target, but no shot: 40 pictures.** In the eleven that were traced this was caution: either the reader changes from "sure" to "cannot tell" while the view turns, or an officer stands close by, or a light patch of wall is taken for an officer. That costs points, never a friend.
+
+**Not shown by this:** moving targets, muzzle flash and dust that change from picture to picture, the real stick, the real delay. The crosshair and the scope are part of the picture and turn along with it. The whole chain has never run on a live stream.

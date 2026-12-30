@@ -21,7 +21,7 @@ from shooting_range import Seen
 
 AIM_FOCAL = 1.243  # of the camera while aiming, in picture widths: 0.045 degrees for a point in the middle of 1024
 # So far below the head is the middle of the chest, and half as wide is what is certainly body: in halves of a head's width.
-BODY = {"aliens": (2.0, 0.9), "zombies": (2.8, 1.3), "robbers": (CHEST, 1.5), "robots": (3.5, 1.7)}
+BODY = {"aliens": (1.7, 0.9), "zombies": (2.2, 1.3), "robbers": (CHEST, 1.5), "robots": (3.5, 1.7)}
 HEAD = 0.75  # the part of the head that is certainly head
 
 
