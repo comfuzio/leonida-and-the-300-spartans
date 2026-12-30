@@ -5,11 +5,13 @@
 The desktop app runs on Windows and Linux (see [Linux](../README.md#linux)) and has two parts:
 
 - A fast local OpenCV reflex loop steers along the GPS route and frees the car when it is stuck.
-- Claude vision, as a slow planner, picks the next high-level action every few seconds. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
+- An AI that you choose (Claude at first), as a slow planner, picks the next high-level action every few seconds. Examples: set a waypoint on the map, autodrive there, walk to the collectible, press the prompt.
 
 It reads nothing from the game itself: no game files, memory reading, injection or mods. It only sees what you see and presses what you could press. The same app works on a console through a capture card and PS Remote Play, and on a legit PC release through the game window.
 
-**Bring your own Claude API key.** The app runs on your own Anthropic account, and the log shows what each call costs. Nobody else pays for your tokens, and nobody sees your key.
+Some goals need no planner: `goals.py` has fixed rules for them, which check every step on the screen, and `goal_list.py` does several in turn.
+
+**Bring your own API key**, or a local model. The app runs on your own account, and the log shows what each call costs. Nobody else pays for your tokens, and nobody sees your key.
 
 ```
 capture card ─(MSMF, direct)─┐
