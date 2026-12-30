@@ -259,6 +259,7 @@ class Workout:
         self._weight = False  # the weight was confirmed
         self._best: dict[str, float] = {}
         self._count, self._stamina = Count(), Stamina()
+        self.numbers: dict[str, float] = {}  # for the report
         self._full: float | None = None
         self._watch_bar = True
         self.squeezes = self._uncounted = 0
@@ -285,6 +286,7 @@ class Workout:
 
     def _end(self, ok: bool, why: str) -> Pads:
         self.done, self.ok, self.why = True, ok, why
+        self.numbers["repetitions"] = self._count.at[0] if self._count.at is not None else 0
         return Pads()
 
     def _prompt(self, f: np.ndarray, button: str) -> Seen:

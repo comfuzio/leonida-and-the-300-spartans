@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTime, Slot
+from PySide6.QtCore import QTime, QUrl, Slot
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QSpinBox, QTimeEdit,
     QVBoxLayout, QWidget,
 )
 
 from goal_list import MOST_ROUNDS, SKIP, STOP, GoalList, clock
+from night import PICTURES_MB, NightReport
 
 IDEAS = ("Go to the nearest gym", "Work out", "Meditate", "Go to the nearest food place", "Go to the nearest gas station and refuel",
          "Go to my marker", "Take a cab to the nearest gym", "Scan this place", "Save my game")
@@ -96,6 +98,26 @@ class GoalListPart:
         self.gl_still.valueChanged.connect(lambda v: self.settings.setValue("goals_still_min", v))
         box.addWidget(self.gl_still)
 
+        self.gl_pictures = QSpinBox()
+        self.gl_pictures.setRange(0, 5000)
+        self.gl_pictures.setSingleStep(50)
+        self.gl_pictures.setPrefix("Report pictures: up to ")
+        self.gl_pictures.setSuffix(" MB")
+        self.gl_pictures.setSpecialValueText("Report without pictures")
+        self.gl_pictures.setValue(int(self.settings.value("goals_pictures_mb", PICTURES_MB)))
+        self.gl_pictures.setAccessibleName("Space for the pictures of the morning reports in megabytes")
+        self.gl_pictures.setToolTip("One picture at the end of every goal, only on this PC. When they need more space, the oldest are "
+                                    "deleted. Where Leonida does not know the place, the picture is so coarse that no person can be made out.")
+        self.gl_pictures.valueChanged.connect(lambda v: self.settings.setValue("goals_pictures_mb", v))
+        self.gl_report = QPushButton("&Morning report")
+        self.gl_report.setToolTip("What was done when, what failed and why, and what it cost")
+        self.gl_report.setStyleSheet("padding: 5px 8px; font-weight: 500;")
+        self.gl_report.clicked.connect(self.on_morning_report)
+        row = QHBoxLayout()
+        row.addWidget(self.gl_pictures, 1)
+        row.addWidget(self.gl_report)
+        box.addLayout(row)
+
         self.gl_place = QLabel()
         self.gl_place.setObjectName("hint")
         self.gl_place.setWordWrap(True)
@@ -149,6 +171,7 @@ class GoalListPart:
         for w in (self.gl_add, self.gl_text, self.gl_remove, self.gl_up, self.gl_down, self.gl_again, self.gl_rounds, self.gl_until_on, self.gl_fail):
             w.setEnabled(free)
         self.gl_until.setEnabled(free and self.gl_until_on.isChecked())
+        self.gl_report.setEnabled(bool(g.run))
         self.gl_run.setEnabled(free and bool(g.steps) and self.agent is None)
         self.gl_run.setText("Go on with the &list" if not g.finished and (g.round or g.at or g.tries) else "Start the &list")
 
@@ -202,8 +225,20 @@ class GoalListPart:
             goals.halt("it was not started")
         self._show_goals()
 
+    @Slot()
+    def on_morning_report(self) -> None:
+        path = NightReport(self.goal_list).write()
+        if path is None:
+            self._log("The morning report could not be written.")
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
     def _goals_stopped(self) -> None:
         """The agent has ended: the list keeps its place."""
         goals = getattr(self.agent, "goals", None)
         if goals is not None and not goals.finished and not goals.stopped:
             goals.halt("you pressed Stop")
+        if goals is not None and goals is self.goal_list and goals.history:
+            path = NightReport(goals).write()
+            if path is not None:
+                self._log(f"Morning report: {path}")

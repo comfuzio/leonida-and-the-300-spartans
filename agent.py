@@ -36,6 +36,7 @@ from mapindex import Finder
 from meditate import Meditate
 from minimap_icons import Spot
 from missions import MissionQueue, Target
+from night import NightReport
 from progress import ProgressStore
 from reflex_timing import ReflexTiming
 from refuel import Refuel
@@ -84,6 +85,9 @@ class Agent(GuardPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, A
         ``goals``: a list of them (goal_list.py), and ``understand`` tells what its lines mean in this game."""
         self.goal, self._rules = goal, None
         self.goals, self._understand = goals, understand
+        self.night: NightReport | None = None  # the report of the list
+        self._seen: tuple[np.ndarray, tuple | None] | None = None  # the newest picture, and where its minimap is
+        self._kept, self._numbers = "", {}  # for the report: the picture of the goal's end, what changed
         self._between: tuple[bool, str] | None = None  # how the last step of the list ended; the next one waits
         self._between_t = self._usual_t = 0.0
         self._goal_t = float("-inf")  # when the rules were asked last
@@ -359,6 +363,8 @@ class Agent(GuardPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, A
                     compass = (self.compass.analyze(frame) if fresh and self._needs_compass(reading)
                                else self.compass.again(compass))
                     self._read_shape = frame.shape
+                    if self.goals is not None:
+                        self._seen = frame, reading.roi_px if self.gps.shown else None
                     self._collect_planner()
                 # A PC game in the background may ignore the pad: do not steer blindly or pay for plans.
                 behind = self.cfg.game_window and not self.pad.dry_run and not getattr(cap, "in_front", True)

@@ -176,6 +176,8 @@ class TasksPart:
             self.pad.release_all()
         elif task.done:
             self.task, self._ended = None, (task.ok, task.why)
+            for name, v in getattr(task, "numbers", {}).items():
+                self._numbers[name] = self._numbers.get(name, 0) + v
             self.pad.release_all()
             self.look.reset()
             self._warm_up_stuck()

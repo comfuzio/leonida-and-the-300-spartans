@@ -37,12 +37,14 @@ class GuardPart:
             self.cb.log(f"STOPPED: {self.goal.text}: {why}. Resume tries it again.")
         else:
             if self._between is not None:  # the goal itself was over already
-                self.goals.result(*self._between)
+                self.goals.result(*self._between, **self._for_report())
             elif not over:
-                self.goals.result(False, why, stop=True)
+                self._keep_picture(False)
+                self.goals.result(False, why, stop=True, **self._for_report())
             if not self.goals.finished:
                 self.goals.halt(why)
             self._between = None
+            self._write_report()
             self.cb.log(f"STOPPED: the list of goals: {why}.")
             self.cb.queue_changed()
         if self.recorder is not None and not self.pad.dry_run and not over:
