@@ -11,6 +11,9 @@ Where it differs from the game:
 - The car recognition is replaced by boxes with noise (3 % size, 10 % missed, 0.4 % ghosts, 12 ms), and so is the turning of
   the camera, which Leonida reads from the background (``looming.Turning``). How well the
   real model sees GTA VI is not tested, and ``looming.py`` sees nothing.
+- Darkness and rain (``--in dark``, ``rain``) are guesses: more is missed, above all people and what is far away, and a wet road
+  brakes 30 % and holds 25 % worse. ``late``: the picture arrives up to 150 ms later than Leonida was told, changing all the
+  time. ``drops``: every sixth picture is lost, and now and then all of them for 0.3 to 0.8 s. ``all``: everything together.
 - Nobody drives behind or crosses the junctions, there are no traffic lights, walls or police.
 - The minimap is drawn cleanly: no icons, no fading, no video compression.
 - "Stuck" is never reported, and there is no AI that could choose something else than to follow the route.
@@ -20,6 +23,7 @@ So the numbers are good for comparing two versions, and say little about how oft
 from __future__ import annotations
 
 import argparse
+import copy
 import math
 import os
 import sys
@@ -44,6 +48,8 @@ MODEL_S = 0.012  # the car recognition needs this long
 TURN_ERROR = 0.002  # radians; how exactly looming.Turning measures a turn of the camera ...
 TURN_MOST = 0.35  # ... and up to how many radians per second
 NEAR_MISS = 0.6  # metres
+CONDITIONS = ("clear", "dark", "rain", "late", "drops", "all")
+LATE_S = 0.15  # so much later than Leonida was told, at most
 PATIENCE = 60.0  # s; behind a parked car Leonida waits for 35 s, as it may be a red light, before it backs up
 
 
@@ -85,16 +91,18 @@ class Look:
 
 
 def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None = None, speed: float = 0.8,
-          length: float = 280.0, traffic: bool = True, only: list[str] | None = None) -> dict:
+          length: float = 280.0, traffic: bool = True, only: list[str] | None = None,
+          condition: str = "clear") -> dict:
     """One drive. ``delay``: seconds from the picture to the car; ``known``: what Leonida is told about it.
     ``only``: these kinds of others, in turn, instead of any."""
-    rng = np.random.default_rng(seed)
+    rng, bad = np.random.default_rng(seed), np.random.default_rng(seed + 10_000)  # the same road and the same others in every weather
+    dark, rain, slow_net, drops = (condition in (c, "all") for c in ("dark", "rain", "late", "drops"))
     points, parts = road(rng, length)
     route, clock = Route(points), NS(now=1000.0)
     plans = others(rng, route.goal) if traffic else []
     if only:
         plans = [(s, only[i % len(only)]) for i, (s, _) in enumerate(plans)]
-    car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1))), Picture(rng)
+    car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1)), wet=rain), Picture(rng)
     fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
     # the agent's methods are in several files: each of them gets the pretended clock
     clocks = {m: m.time for m in (vision_gps, *(sys.modules[c.__module__] for c in Agent.__mro__ if c is not object))}
@@ -113,27 +121,39 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         def look(what, *_):
             if what != a._look_ahead:
                 return Look(clock, clock.now + MODEL_S, 0.0)
-            slow = abs(car.way - before_way[-1][1]) < TURN_MOST * max(1e-6, clock.now - before_way[-1][0])
-            before_way.append((clock.now, car.way))
-            a._heading = car.way + rng.normal(0, TURN_ERROR) if slow else None
-            return Look(clock, clock.now + MODEL_S, boxes(car, there, route, rng))
+            me, them, at = shown
+            slow = abs(me.way - before_way[-1][1]) < TURN_MOST * max(1e-6, at - before_way[-1][0])
+            before_way.append((at, me.way))
+            a._heading = me.way + rng.normal(0, TURN_ERROR * (1 + dark + rain)) if slow else None
+            return Look(clock, clock.now + MODEL_S, boxes(me, them, route, rng, dark, rain))
 
         a._look_pool = NS(submit=look)
         a.action, a.decision = "follow_gps", NS(action="follow_gps", speed=speed, button="none")
         small = max(1, round(90 / rate))  # steps per picture
         dt, step, near = 1 / rate / small, 0, 1
         late: deque = deque([(clock.now, 0.0, 0.0, 0.0)])
+        shown, coming, hole, sway = (car, there, clock.now), deque(), 0.0, bad.uniform(0, 6)  # what the newest picture shows; those on their way
         off, stick, close, crashes, misses, reading, compass = [], [], {}, [], 0, None, None
         braked = 0
         limit = clock.now + route.goal / 4 + PATIENCE  # on average 14 km/h, and one long wait; else it has given up
         while near < route.goal and clock.now < limit:
             if step % small == 0 or (a._looking is not None and a._looking.done()):
                 if step % small == 0:
-                    frame = pic.draw(car, route, near)
-                    a._frame_t = clock.now
-                    reading = a.gps.analyze(frame, clock.now)
-                    compass = (a.compass.analyze(frame, clock.now) if compass is None or a._needs_compass(reading)
-                               else a.compass.again(compass))
+                    if drops and bad.random() < 1 / (12 * rate):
+                        hole = clock.now + bad.uniform(0.3, 0.8)
+                    if not drops or clock.now >= hole and bad.random() > 1 / 6 or reading is None:
+                        wait = LATE_S * (0.5 + 0.5 * math.sin(sway + clock.now * 0.9)) + bad.uniform(-0.01, 0.01) if slow_net else 0.0
+                        now = pic.draw(car, route, near)
+                        coming.append((clock.now + max(0.0, wait), now.copy() if slow_net else now,
+                                       (copy.copy(car), [copy.copy(o) for o in there], clock.now)))
+                    if coming and (coming[0][0] <= clock.now or reading is None):
+                        while len(coming) > 1 and coming[1][0] <= clock.now:
+                            coming.popleft()  # only the newest one counts
+                        _, frame, shown = coming.popleft()
+                        a._frame_t = clock.now
+                        reading = a.gps.analyze(frame, clock.now)
+                        compass = (a.compass.analyze(frame, clock.now) if compass is None or a._needs_compass(reading)
+                                   else a.compass.again(compass))
                 a._apply(reading, compass, False, frame)
                 s = a.pad.state
                 late.append((clock.now + delay, s.lx, s.rt, s.lt))
@@ -211,11 +231,12 @@ def main() -> None:
     p.add_argument("--speed", type=float, default=0.8, help="0-1, as the AI would choose it")
     p.add_argument("--no-traffic", action="store_true")
     p.add_argument("--workers", type=int, default=0, help="processes; 0 = half of the processors")
+    p.add_argument("--in", dest="condition", choices=CONDITIONS, default="clear", help="weather and picture")
     p.add_argument("--each", action="store_true", help="a line for every drive")
     o = p.parse_args()
     t = real_time.perf_counter()
     got = drives(range(o.first, o.first + o.runs), o.workers, rate=o.rate, delay=o.delay / 1000,
-                 known=None if o.known is None else o.known / 1000, speed=o.speed, traffic=not o.no_traffic)
+                 known=None if o.known is None else o.known / 1000, speed=o.speed, traffic=not o.no_traffic, condition=o.condition)
     print(HEAD)
     if o.each:
         for r in got:
@@ -224,7 +245,7 @@ def main() -> None:
     hits = Counter(plan for r in got for plan in r["crashes"])
     if hits:
         print("Crashes with:", ", ".join(f"{plan} {n}" for plan, n in hits.most_common()))
-    print(f"{o.rate:g} pictures/s, {o.delay:g} ms delay. Took {real_time.perf_counter() - t:.0f} s.")
+    print(f"{o.condition}, {o.rate:g} pictures/s, {o.delay:g} ms delay. Took {real_time.perf_counter() - t:.0f} s.")
 
 
 if __name__ == "__main__":

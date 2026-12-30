@@ -147,7 +147,9 @@ class OwnCar:
     BRAKE, GAS, GRIP = 9.0, 5.0, 7.0  # m/s2: braking, speeding up, to the side
     FULL = 22.0  # m/s with full gas
 
-    def __init__(self, x: float, y: float, way: float) -> None:
+    def __init__(self, x: float, y: float, way: float, wet: bool = False) -> None:
+        if wet:
+            self.BRAKE, self.GRIP = 0.7 * self.BRAKE, 0.75 * self.GRIP
         self.x, self.y, self.way, self.speed, self.wheel = x, y, way, 8.0, 0.0
 
     def move(self, dt: float, steer: float, gas: float, brake: float, dead: float) -> None:
