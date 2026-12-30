@@ -11,8 +11,10 @@ The shapes are drawn here; no picture of the game is needed. Places are pixels o
 from __future__ import annotations
 
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 
 import cv2
 import numpy as np
@@ -25,6 +27,14 @@ FIRST, MAYBE, SURE = 0.50, 0.64, 0.78  # how well the shape fits
 PALE = 0.84  # the same in slow motion, where nearly everything light has the right colour
 MOST = 60
 HUD = ((0, 420, 245, 576), (880, 405, 1024, 576), (0, 0, 205, 40), (930, 0, 1024, 60))  # what lies over the picture
+
+
+WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))  # threads: the game's stream needs the computer too
+
+
+@cache
+def pool() -> ThreadPoolExecutor:
+    return ThreadPoolExecutor(WORKERS, thread_name_prefix="range")
 
 
 @dataclass(frozen=True)
@@ -106,15 +116,17 @@ def aliens(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)) 
     x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(W, box[2]), min(H, box[3])
     g = f[y0:y1, x0:x1, 1]
     inner, (cx, cy) = _inner()
-    maybe = []
-    for size in FACES:  # the picture gets smaller, not the pattern larger: that is much quicker
+
+    def one(size: float) -> list[tuple[float, float, float, float]]:  # the picture gets smaller, not the pattern larger: that is much quicker
         k = LOOK / size
         small = cv2.resize(g, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else g
         if small.shape[0] < inner.shape[0] or small.shape[1] < inner.shape[1]:
-            continue
+            return []
         fit = cv2.matchTemplate(small, inner, cv2.TM_CCOEFF_NORMED)
         ys, xs = np.nonzero((fit > FIRST) & (fit >= cv2.dilate(fit, np.ones((5, 5), np.uint8))))
-        maybe += [(float(fit[y, x]), (x + cx + 0.5) / k, (y + cy + 0.5) / k, size) for y, x in zip(ys, xs)]
+        return [(float(fit[y, x]), (x + cx + 0.5) / k, (y + cy + 0.5) / k, size) for y, x in zip(ys, xs)]
+
+    maybe = [c for part in pool().map(one, FACES) for c in part]
     out: list[Head] = []
     for _, x, y, size in sorted(maybe, reverse=True)[:MOST]:
         if any(math.hypot(o.x - x0 - x, o.y - y0 - y) < 1.2 * o.size for o in out):
@@ -126,10 +138,10 @@ def aliens(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)) 
             s = round(size * k, 1)
             r = round(1.5 * s) + 5
             px, py = max(0, round(x) - r), max(0, round(y) - r)
-            fit, (cx, cy) = _match(g[py:round(y) + r, px:round(x) + r].astype(np.float32), s)
+            fit, (ax, ay) = _match(g[py:round(y) + r, px:round(x) + r].astype(np.float32), s)
             _, top, _, (mx, my) = cv2.minMaxLoc(fit)
             if best is None or top > best[0]:
-                best = float(top), px + mx + cx + x0, py + my + cy + y0, s
+                best = float(top), px + mx + ax + x0, py + my + ay + y0, s
         top, bx, by, s = best
         if top < MAYBE or any(a <= bx < c and b <= by < d for a, b, c, d in HUD):
             continue
