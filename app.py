@@ -37,7 +37,7 @@ from agent import Agent, AgentConfig, Callbacks
 from capture import CARD_PREFIX, KEY_STORE_NAME, MAX_FPS, GlobalHotkey, list_capture_devices, make_capture
 from ai_providers import (DEFAULT_PROVIDER, EFFORTS, PROVIDERS, list_models, make_brain, model_label, price_known,
                           verify_key)
-from claude_brain import DEFAULT_MODEL, Action, estimate_cost, system_rules
+from claude_brain import DEFAULT_MODEL, AnyAction, estimate_cost, system_rules
 from controller import BUTTONS, pad_choices
 from profiles import (DEFAULT_GAME, DEFAULT_PLATFORM, GAME_PROFILES, PLATFORM_PROFILES, all_games, game_profile,
                       parse_combo, set_custom_games,
@@ -1892,7 +1892,7 @@ class MainWindow(QMainWindow):
             return
         s = rec.samples[self._lab_index()]
         actions = split_list(self.lab_actions.text())
-        allowed = set(get_args(Action))
+        allowed = set(get_args(AnyAction))
         bad = [a for a in actions if a not in allowed]
         if bad:
             QMessageBox.warning(self, "Label", f"Unknown action(s): {', '.join(bad)}\n\nUse: {', '.join(sorted(allowed))}")
@@ -2636,7 +2636,9 @@ class MainWindow(QMainWindow):
                           max_fps=self.max_fps.value(), stream_delay_s=self.stream_delay.value() / 1000,
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
-                          repeat_learned=self.use_learned.isChecked())
+                          repeat_learned=self.use_learned.isChecked(), dive_button=game.dive_button,
+                          surface_button=game.surface_button, study_button=game.study_button,
+                          air_bar=game.air_bar)
         bcfg = self._behaviour()
         for ch in bcfg.characters:
             if ch.switch_combo:
@@ -2825,11 +2827,11 @@ class MainWindow(QMainWindow):
     def _show_learned(self) -> None:
         n = self._learned_count()
         self.forget_btn.setEnabled(n > 0)
-        self.forget_btn.setToolTip(f"Delete the {n} learned step(s) and note(s) from this PC" if n else "Nothing learned yet")
+        self.forget_btn.setToolTip(f"Delete the {n} learned step(s), note(s), clues and studied animals from this PC" if n else "Nothing learned yet")
 
     def on_forget_learned(self) -> None:
         n = self._learned_count()
-        if n and QMessageBox.question(self, "Learned steps", f"Forget all {n} learned step(s) and note(s)? Your own notes stay. Leonida will ask the "
+        if n and QMessageBox.question(self, "Learned steps", f"Forget all {n} learned step(s), note(s), clues and studied animals? Your own notes stay. Leonida will ask the "
                                       "AI for them again.") == QMessageBox.StandardButton.Yes:
             self.learned.clear()
         self._show_learned()

@@ -103,6 +103,15 @@ def test_a_wait_lasts_as_long_as_the_ai_said(monkeypatch, tmp_path):
     assert len(g.calls) == n + 1
 
 
+def test_a_long_wait_does_not_hold_under_water(monkeypatch, tmp_path):
+    g = Game(monkeypatch, tmp_path, lambda _g: decision(action="wait", hold_seconds=10))
+    g.a.air = NS(underwater=False)
+    g.a._action_until, g.a.action = g.now + 10, "wait"
+    assert g.a._not_needed(screen(1), g.now, 1.0)
+    g.a.air.underwater = True
+    assert not g.a._not_needed(screen(1), g.now, 1.0)
+
+
 def test_dry_runs_ask_as_before(monkeypatch, tmp_path):
     g = Game(monkeypatch, tmp_path, drive, learned=LearnedSteps(":memory:"))
     g.a.pad.dry_run = True

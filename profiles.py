@@ -51,6 +51,12 @@ class GameProfile:
     minimap_center: tuple[float, float] = (0.495, 0.76)  # player arrow inside the minimap box
     # Other (box, arrow) pairs the game can use, e.g. GTA VI's smaller dynamic minimap
     minimap_alternatives: tuple[tuple[tuple[float, float, float, float], tuple[float, float]], ...] = ()
+    # Buildings, water and animals (explore.py). "" = not known: the AI then goes by the prompts on screen.
+    explore_notes: str = ""
+    dive_button: str = ""
+    surface_button: str = ""  # held to swim up when the air runs low
+    air_bar: tuple[float, float, float, float] | None = None  # the oxygen meter without its icon, see read_air
+    study_button: str = ""  # with the focus trigger LT held; "" = nothing to study in this game
     stick_dead_zone: float = 0.15  # how much of the left stick's travel the game ignores in a vehicle
     minimap_outer: float = 1.30  # how far from the arrow route pixels count (fractions of half the box)
     route_colors: tuple[str, ...] = ("teal", "purple", "yellow")  # names from vision_gps.ROUTE_COLORS
@@ -106,7 +112,9 @@ class GameProfile:
             extra.append("This game has no autodrive: never choose autodrive - drive with follow_gps.")
         if not self.has_compass:
             extra.append("There is no compass bar at the top of the screen; the minimap route is the guide.")
-        notes = "\n\n" + self.travel_notes if self.travel_notes else ""
+        if not self.study_button:
+            extra.append("This game has no animals to study: never choose study.")
+        notes = "".join("\n\n" + n for n in (self.travel_notes, self.explore_notes) if n)
         return " ".join([self.prompt_context, *extra]) + notes
 
 
@@ -171,6 +179,27 @@ GAME_PROFILES: dict[str, GameProfile] = {
                         "of the strip, which begins a solo time trial, stand straight in a lane, then choose wheelie. "
                         "The map's PROGRESS > CHALLENGES > VEHICLE page shows whether it is COMPLETED. WAiNK scans (landmarks, curiosities, sculptures): put the "
                         "destination on the road beside the place, drive there, get off, then choose scan."),
+        # Diving tried on a PS5 on 25 December 2026; study_button is from guides.
+        dive_button="RB", surface_button="A", study_button="RB",
+        air_bar=(0.0352, 0.0365, 0.1240, 0.0469),
+        explore_notes=(
+            "Water and animals in GTA VI (from guides; if the game's own prompts differ, follow those):\n"
+            "- swim with button RB dives, with button A it goes up. RB has to stay held to stay down: without it the "
+            "character floats up slowly. A full breath lasts about 50 seconds. The oxygen meter (lungs) is at the top "
+            "left; Leonida reads it by itself. Scuba gear is on some boats: hold Y at its prompt; it comes with a "
+            "speargun.\n"
+            "- LT focuses on an animal and shows what you can do; RB studies it. Each species counts once, in the wild "
+            "or at the zoo.\n"
+            # Tried on a PS5 on 25 December 2026.
+            "Houses and training in GTA VI:\n"
+            "- A door's prompt says Open while it is closed and Close while it is open: do not press Y at Close.\n"
+            "- Reading: Y at Examine picks the thing up. Then RB opens it or turns the page, LB goes back, X flips it, Y at Show "
+            "Text shows it as large plain text, B puts it back.\n"
+            "- Over a railing or low wall: walk against it and press A.\n"
+            "- Training only counts while its workout window is open (phone, Fitness app). Stand close until the prompt "
+            "with a heart shows and press Y; a padlock there means it is done for now. A keeps the weight, then LT and RT together "
+            "for each repetition, let go in between, until the counter is full. A punching bag has no prompt: stand at it "
+            "and press X, and rest when the bar at the top left is short."),
         # Tried on a PS5 on 15 December 2026 ("Y" etc. are the pad names every platform legend explains).
         travel_notes=(
             "Getting around in GTA VI:\n"
@@ -238,6 +267,8 @@ GAME_PROFILES: dict[str, GameProfile] = {
         name="Grand Theft Auto V (Enhanced / Legacy, PC)",
         guide_name="GTA 5",
         window_titles=("Grand Theft Auto V", "GTA5", "GTA V"),
+        explore_notes=("Water in GTA V: air is the light blue bar under the minimap, beside health and armour. Go by the "
+                       "prompts on screen for diving and going up."),
         open_map="START",  # the pause menu opens on the map
         autodrive_combo="DPAD_DOWN:1.2, START, B:1.2",  # unused: GTA V has no autodrive
         prompt_context=("Grand Theft Auto V HUD: the radar (minimap) is at the bottom-left; a route to a waypoint "

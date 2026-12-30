@@ -207,3 +207,20 @@ def test_a_stream_whose_window_changed_its_size(window):
     stream.latest, stream.crop = lambda: new, None  # what WgcStream does after the change
     assert window.cap.grab().shape[:2] == pytest.approx((360, 640), abs=4)
     assert stream.crop == window.cap.crop != (0.1, 0.1, 0.9, 0.9)
+
+
+@pytest.mark.parametrize("gone, back", (
+    (lambda a: setattr(a.cam, "frame", BLACK), lambda a: setattr(a.cam, "frame", LIGHT)),
+    (lambda a: setattr(a, "_no_pad", True), lambda a: setattr(a, "_no_pad", False))))
+def test_a_dive_is_in_doubt_after_no_picture_or_no_controller(running, monkeypatch, gone, back):
+    """It may be another scene by then. The meter says whether the character is still below."""
+    a = running
+    monkeypatch.setattr(a, "_watch_pad", lambda: None)
+    a.air.dive(time.monotonic() - 60)  # no air left, as far as known
+    assert a.air.low(time.monotonic())
+    gone(a)
+    until(lambda: not a.air.sure)
+    back(a)
+    assert a.air.underwater and not a.air.low(time.monotonic())
+    a.air.report(True, 0.2, time.monotonic())
+    assert a.air.low(time.monotonic())

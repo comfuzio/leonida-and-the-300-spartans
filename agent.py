@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +22,7 @@ import numpy as np
 from capture import MAX_FPS, encode_jpeg, make_capture
 from claude_brain import BrainResult, ClaudeBrain, Decision
 from controller import Controller
+from explore import MAX_CLUES, Aim, AirWatch, clean_code, code_steps, pick_clues, read_air
 from foot import MIN_WALK, ApproachController, TargetTracker, TrackResult, draw_target
 from ign_scraper import Guide, combine_guides, relevant_excerpt
 from looming import EVERY_S, Looming, Turning
@@ -55,7 +57,7 @@ cv2.setNumThreads(min(4, cv2.getNumberOfCPUs()))
 
 MEMORY = "own memory"  # ``served_by`` of a step repeated from the learned ones
 ONE_SHOT = {"interact", "open_map"}
-NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "wheelie", "scan", *COUPLE_ACTIONS, *WORKOUT_ACTIONS}
+NEUTRAL = ONE_SHOT | {"wait", "complete", "autodrive", "enter_code", "wheelie", "scan", *COUPLE_ACTIONS, *WORKOUT_ACTIONS}
 LOOK_DEAD = 0.4  # GTA VI barely turns the camera below this (measured: 0.4 for 0.4 s moves the view by 7 px)
 
 
@@ -65,6 +67,9 @@ def look_stick(v: float) -> float:
 
 
 AIMED = {"map_cursor", "look", "interact", "talk", "open_map", "reps"}  # judged by their result on the next picture
+AIMING = {"study", "defend"}  # keep an animal in the middle of the view, then act
+SURFACE_S = 8.0  # swim up for this long, then let the AI look (and go on swimming up until it has)
+CLIMB_MAX_S = 30.0  # no answer from the AI for so long: stop pressing for a while
 LONG_PRESS = 1.2  # an interact of at least this many seconds holds the button instead of tapping it
 # Talking: L2 opens a small list of what to say or do, the button is pressed once the list is there.
 TALK_PRESS, TALK_S = 1.0, 2.2
@@ -92,6 +97,10 @@ class AgentConfig:
     # menus animate, so an earlier picture still shows the screen from before the action.
     settle_s: float = 0.8
     jpeg_quality: int = 75
+    dive_button: str = ""  # see GameProfile
+    surface_button: str = ""
+    study_button: str = ""
+    air_bar: tuple[float, float, float, float] | None = None
     auto_unstuck: bool = True
     lost_route_s: float = 1.5  # route gone this long while following -> ask planner (arrived?)
     minimap: MinimapConfig = field(default_factory=MinimapConfig)
@@ -210,7 +219,7 @@ class Agent:
         self._care_last: dict[str, float] = {}  # rule key -> when it last ran (monotonic)
         self._care_clock = time.monotonic()  # timers count from the start of the run
         self._care_not_here = 0
-        self._macro_kind = "autodrive"  # what the running button sequence is for: autodrive | switch
+        self._macro_kind = "autodrive"  # what the running button sequence is for, see _press
         self.target: Target | None = None
         self._seen_toasts: set[str] = set()
         self._guide_tried: set[int] = set()
@@ -223,6 +232,21 @@ class Agent:
         self._approach_start: tuple[np.ndarray, float, float] | None = None
         self._approach_track: TrackResult | None = None
         self._approach_ctl = ApproachController()
+        self.aim = Aim()
+        self.air = AirWatch()
+        self._air_look_t = 0.0
+        self._surfacing: float | None = None  # since when Leonida swims up by itself
+        self._climb_after = float("-inf")  # it does not start to swim up before this time
+        self._climb_asked: float | None = None  # when the AI was asked for a way out, during this climb
+        self._guess_used = False  # no meter in this dive, and the AI has taken over from the way up: its decision
+        self._clues: list[str] = []  # read in the game since the start, for this target and the next ones
+        self._carry: list[str] = []  # clues of earlier sessions that go on to the next target
+        self._studied: set[str] | None = None  # animals; None: not loaded yet
+        self._no_scene = 0  # answers in a row without ``scene``
+        self._codes: dict[str, int] = {}  # code -> times typed for the current objective
+        self._typing: str | None = None  # the code that is being typed
+        self._half_typed: str | None = None  # a code that was interrupted: some digits may be on the display
+        self._held_button: str | None = None  # held down by the current action
         self._foot_event: str | None = None  # ask the planner now (target reached / lost)
         self.guide_excerpt = self._reference(guide, cfg.objective)
         self.gps = GpsTracker(cfg.minimap)
@@ -364,6 +388,8 @@ class Agent:
         self._look_pool.shutdown(wait=False, cancel_futures=True)
 
     def _cancel_macro(self) -> None:
+        if self._typing is not None:
+            self._half_typed, self._typing = self._typing, None
         self._macro = []
         self._macro_held = []
         self.ride = None
@@ -478,6 +504,7 @@ class Agent:
                             self._episode.spoiled = True
                     self._player_drove = True
                     self._cancel_macro()
+                    self._doubt_air()
                     self.steer.reset()
                     self.turn_round.reset()
                     self.look.reset()
@@ -485,6 +512,7 @@ class Agent:
                     label = "YOU (co-pilot)"
                 elif self._paused.is_set():
                     self.pad.release_all()
+                    self._doubt_air()
                     self._pending = None  # an answer for the moment before
                     if self.action not in ("follow_gps", "autodrive"):  # half a talk or tap is not taken up again
                         self.action, self._action_until = "wait", 0.0
@@ -499,6 +527,7 @@ class Agent:
                 elif self._no_pad:  # and no AI calls for buttons that nobody presses
                     self.pad.release_all()
                     self._cancel_macro()
+                    self._doubt_air()
                     self._pending = None
                     self.action, self._action_until, self.autodriving = "wait", 0.0, False
                     self._wait_gap = 0.0
@@ -510,6 +539,7 @@ class Agent:
                 elif behind:
                     self.pad.release_all()
                     self._cancel_macro()
+                    self._doubt_air()
                     self._pending = None
                     self.action, self._action_until, self.autodriving = "wait", 0.0, False
                     self._wait_gap = 0.0
@@ -522,6 +552,7 @@ class Agent:
                     self.pad.release_all()
                     self._drop_task()
                     self._cancel_macro()
+                    self._doubt_air()  # black for so long: a new scene, or a new start on dry land
                     self.steer.reset()
                     self.turn_round.reset()
                     self._warm_up_stuck()
@@ -566,7 +597,8 @@ class Agent:
                         self._maybe_plan(frame, reading, compass, is_stuck)
                     if self.danger.held:
                         self._break_free()
-                    elif (self._macro or self._macro_held) and blind is None:
+                    elif (self._macro or self._macro_held) and blind is None and not (
+                            self._macro_kind == "code" and self._watch_air(frame, time.monotonic())):
                         self._run_macro(reading)
                     elif blind == "still":
                         self._cancel_macro()
@@ -668,7 +700,7 @@ class Agent:
             # Of another size when the window is resized during a wheelie, where the route is not read.
             fits = self._read_shape in (None, frame.shape)
             shown = draw_overlay(frame, reading, compass) if fits else frame.copy()
-            if self.action == "approach":
+            if self.action in {"approach"} | AIMING:
                 draw_target(shown, self._approach_track)
             self.cb.frame(shown)
         u = self.brain.usage
@@ -743,6 +775,8 @@ class Agent:
 
         if self._pending is not None or now < self._ai_next_t:
             return
+        if self._surfacing is not None and self._climb_asked is None and self.air.sees_bar(now):
+            return  # on the way up, and the meter tells when it is over
         gap = now - self._last_plan_t
         settled = now >= self._action_until + self.cfg.settle_s
         expired = settled and self.action not in ("follow_gps",)
@@ -756,10 +790,10 @@ class Agent:
                       else "stuck" if is_stuck else "route lost / arrived?" if route_lost
                       else "minimap returned - autodrive ended?" if hud_back else "action finished")
         busy = self.autodriving or self._macro or self._macro_held or (
-            self.action == "approach" and (self._approach is not None or self._approach_start is not None))
+            self.action in {"approach"} | AIMING and (self._approach is not None or self._approach_start is not None))
         if self._autodrive_event is not None:
             return  # the normal camera comes back first
-        if busy and (reason == "interval" or (reason == "action finished" and self.action != "approach")):
+        if busy and (reason == "interval" or (reason == "action finished" and self.action not in {"approach"} | AIMING)):
             # While the game drives or the approach runs, check back when it ends.
             reason = "still autodriving?" if self.autodriving and gap >= CHECK_S else None
         if reason == "interval" and not settled and self.action in AIMED:
@@ -829,6 +863,7 @@ class Agent:
                           + (f"\n- target_character: {self.target.character}" if self.target.character else "")
                           + (f"\n- not_here_reports: {self._not_here}/{NOT_HERE_CONFIRMATIONS}"
                              if self._not_here else ""))
+        telemetry += self._world_telemetry(now)
         if self._map_moves >= MAP_WARN:
             telemetry += (f"\n- map_search: {self._map_moves} map moves in a row without a destination. Stop scanning: "
                           "set the destination on the nearest place or area that the guide, notes or places name, "
@@ -998,9 +1033,9 @@ class Agent:
             return False
         if self.action == "follow_gps":
             return gap < self.cfg.cruise_check_s  # a route that is really gone is an event; a flicker is not
-        if self.action == "wait" and now < self._action_until:
+        if self.action == "wait" and not self.air.underwater and now < self._action_until:
             return True  # the AI said how long, for example during a cab ride where every picture is different
-        if self.action == "wait" and self._asked_screen is not None and gap < self._wait_gap:
+        if self.action == "wait" and not self.air.underwater and self._asked_screen is not None and gap < self._wait_gap:
             if now - self._wait_look_t < 0.5:
                 return True
             self._wait_look_t = now
@@ -1009,7 +1044,7 @@ class Agent:
 
     def _recall(self, frame: np.ndarray) -> bool:
         """Repeat a step that worked on this very screen before, instead of asking the AI."""
-        if self.learned is None or not self.cfg.repeat_learned or self.pad.dry_run:
+        if self.learned is None or not self.cfg.repeat_learned or self.pad.dry_run or self._surfacing is not None:
             return False
         if self._episode is None:
             self._episode = self.learned.begin(f"{self.cfg.game}|{self.cfg.platform}", self.cfg.objective)
@@ -1078,11 +1113,16 @@ class Agent:
         self.target = target
         self._episode, self._wait_gap, self._helped = None, 0.0, False
         self._map_moves = 0
+        self._codes = {}
         self._not_here = 0
         self.cb.queue_changed()
         if target is None:
             return False
         self.cfg.objective = target.objective
+        if self._keeps_facts:  # the note may be one target and the safe the next, perhaps in another session
+            for clue in pick_clues(self._carry + self._clues):
+                self.learned.add_fact(self.cfg.game, "clue", target.name, clue)
+        self._carry = []
         self.guide_excerpt = self._reference(target.guide or self.guide, target.objective)
         if target.guide is not None and self.recorder is not None:
             self.recorder.add_guide(target.guide.title, target.guide.url)
@@ -1092,6 +1132,7 @@ class Agent:
         self.autodriving = False
         self._autodrive_failed = False
         self._cancel_macro()
+        self._half_typed = None  # another target, another lock
         self.pad.release_all()
         done, total = sum(t.finished for t in self.queue.targets), len(self.queue)
         self.cb.log(f"TARGET {done + 1}/{total}: {target.name}\n  {target.objective}")
@@ -1187,6 +1228,10 @@ class Agent:
         self._end_episode(status == "collected")
         name = self.target.name if self.target is not None else self.cfg.objective
         self._write_down(name, status)
+        self._carry = pick_clues([t for _, t in self.learned.facts(self.cfg.game, "clue", name)], MAX_CLUES // 2) \
+            if self._keeps_facts else []
+        if self._keeps_facts and status in ("collected", "already_collected"):
+            self.learned.forget_facts(self.cfg.game, "clue", name)  # done; in another playthrough they may differ
         kind = self.target.kind if self.target is not None else "collectible"
         if self.store is not None:
             how = {"collected": "agent", "already_collected": "already"}.get(status, "agent")
@@ -1287,7 +1332,7 @@ class Agent:
             self._wait_gap = 0.0 if d.action != "wait" else min(self.cfg.cruise_check_s, 2 * self._wait_gap) \
                 if again else self.cfg.planner_interval_s
             self._asked_screen = screen
-            if self._episode is not None:
+            if self._episode is not None and self._surfacing is None:  # else it is not carried out
                 self.learned.observe(self._episode, screen, d)
         self.decision = d
         if d.action == "fight":
@@ -1329,7 +1374,13 @@ class Agent:
         if d.action in MOVING and self.action != d.action:
             self._warm_up_stuck()
         self._approach = self._approach_track = self._approach_start = None
-        if d.action == "approach":
+        self._hold_only(None)
+        self.aim.reset()
+        self._see_scene(d)
+        self._air_first(d)
+        if d.action in AIMING and not self._may_aim(d, seen):
+            d.action = "wait"
+        if d.action in {"approach"} | AIMING:
             if seen is None:
                 d.action = "walk"
             else:  # start from the very frame the AI pointed in; it is matched to the live picture
@@ -1352,7 +1403,7 @@ class Agent:
                     f"  ACTION:  {d.action} button={d.button} hold={d.hold_seconds:.1f}s speed={d.speed:.2f}"
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f}) zoom={d.zoom:+.2f}" if d.action == "map_cursor" else "")
                     + (f" stick=({d.stick_x:+.2f},{d.stick_y:+.2f})" if d.action in ("look", "walk") else "")
-                    + (f" target=({d.target_x:.2f},{d.target_y:.2f})" if d.action == "approach" else "")
+                    + (f" target=({d.target_x:.2f},{d.target_y:.2f})" if d.action in {"approach"} | AIMING else "")
                     + "\n"
                     f"  NOTE:    {d.progress_note}"
                     + (f"\n  TARGET:  {d.target_status}" if d.target_status != "working" else ""))
@@ -1408,6 +1459,8 @@ class Agent:
                 if self._autodrive_want is None:
                     self._autodrive_want = time.monotonic()
                     self.cb.log("Autodrive: getting the vehicle rolling first.")
+        elif d.action == "enter_code":
+            self._enter_code(d)
         elif d.action == "wheelie":
             self.pad.release_all()
             self.ride, self._ride_n = Wheelie(time.monotonic()), 0
@@ -1467,7 +1520,18 @@ class Agent:
         if now < self._unstuck_until or (self.action == "unstuck_reverse" and now < self._action_until):
             self.pad.set_axes(lx=self._unstuck_dir * 0.8, ly=0.0, rx=0.0, ry=0.0, rt=0.0, lt=0.9)
             return
+        if self._watch_air(frame, now):
+            return
         act = self.action
+        if act == "swim":
+            d, going = self.decision, now < self._action_until
+            self._hold_only(d.button if going and d.button != "none" else None)
+            self.pad.set_axes(lx=d.stick_x if going else 0.0, ly=d.stick_y if going else 0.0,
+                              rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return
+        if act in AIMING:
+            self._apply_aim(frame, now)
+            return
         if act == "unstuck_reverse":  # finished -> resume following
             self.action = act = "follow_gps"
         if act in NEUTRAL and self._brake_t is not None:  # autodrive ended on the way: stop, along the route
@@ -1570,6 +1634,217 @@ class Agent:
                 return
             # The last stretch: no sprint button, a gentler stick and camera so it does not overshoot.
             self.pad.set_axes(lx=0.0, ly=max(MIN_WALK, 0.7 * speed), rx=out.steer * 0.4, ry=0.0, lt=0.0, rt=0.0)
+
+    # ------------------------------------------- buildings, water and animals
+    def _hold_only(self, button: str | None) -> None:
+        """Hold this button down for the current action, and let go of the one before."""
+        if self._held_button is not None and self._held_button != button:
+            self.pad.release(self._held_button)
+        self._held_button = button
+        if button is not None and button not in self.pad.state.buttons:
+            self.pad.hold(button)
+
+    @property
+    def studied(self) -> set[str]:
+        """Animals that need no studying any more (lower case)."""
+        if self._studied is None:
+            keep = self.learned is not None and self.cfg.repeat_learned
+            self._studied = {a for a, _ in self.learned.facts(self.cfg.game, "studied")} if keep else set()
+        return self._studied
+
+    def _goal(self) -> str:
+        return self.target.name if self.target is not None and self._care is None else self.cfg.objective
+
+    @property
+    def _keeps_facts(self) -> bool:
+        """In a dry run the picture may be somebody else's game: nothing from it is kept."""
+        return self.learned is not None and self.cfg.repeat_learned and not self.pad.dry_run
+
+    def _old_clues(self) -> list[str]:
+        """Read for this goal in earlier sessions."""
+        if self.learned is None or not self.cfg.repeat_learned:
+            return []
+        return [t for _, t in self.learned.facts(self.cfg.game, "clue", self._goal()) if t not in self._clues]
+
+    def _see_scene(self, d: Decision) -> None:
+        """Keep what the AI read: air, clues and studied animals."""
+        s = d.scene
+        self._no_scene = self._no_scene + 1 if s is None else 0
+        # Without a scene the AI has said nothing about water: on land that is normal, in a dive it was forgotten.
+        ashore = d.action != "swim" and (self._no_scene >= 2 or not self.air.sure)
+        if not self.air.sees_bar(time.monotonic()) and (s is not None or ashore):
+            self.air.report(s is not None and s.underwater, s.air if s is not None else -1.0, self._last_plan_t)
+        if d.action == "swim" and d.button != "none" and d.button == self.cfg.dive_button:
+            self.air.dive(time.monotonic())
+        if s is None:
+            return
+        keep = self._keeps_facts
+        if s.clue and s.clue not in self._clues and s.clue not in self._old_clues():
+            self._clues.append(s.clue)
+            self.cb.log(f"Clue: {s.clue}")
+            if keep:
+                self.learned.add_fact(self.cfg.game, "clue", self._goal(), s.clue)
+        for name in s.studied:
+            if name.lower() not in self.studied:
+                self.studied.add(name.lower())
+                self.cb.log(f"Studied: {name} ({len(self.studied)} so far)")
+                if keep:
+                    self.learned.add_fact(self.cfg.game, "studied", name)
+
+    def _world_telemetry(self, now: float) -> str:
+        out = ""
+        left = self.air.left(now)
+        if self._surfacing is not None:
+            out += "\n- swimming_up: True (Leonida does it by itself because the air runs low)"
+        if left is not None and not self.air.measured and (self._guess_used or self._surfacing is not None):
+            out += "\n- air_left_estimate: unknown, no meter was seen in this dive - go up unless scuba gear is worn"
+        elif left is not None:
+            out += f"\n- air_left_estimate: {left:.0%}" + (" - LOW, go up now" if self.air.low(now) else "")
+        clues = pick_clues(self._clues)
+        if clues:
+            out += "\n- clues_read_in_the_game: " + " | ".join(clues)
+        old = pick_clues(self._old_clues(), MAX_CLUES // 2)
+        if old:
+            out += "\n- clues_from_earlier_sessions (may be from another playthrough): " + " | ".join(old)
+        if self._half_typed is not None:
+            out += f"\n- code_interrupted: {self._half_typed} was not typed to the end - if digits are still on " \
+                   "the display, clear them first"
+        if self.studied and re.search(r"anim|stud|wildlife|species|zoo", self.cfg.objective, re.I):
+            out += "\n- animals_already_studied: " + ", ".join(sorted(self.studied))
+        return out
+
+    def _may_aim(self, d: Decision, seen: np.ndarray | None) -> bool:
+        """``study`` and ``defend`` hold the aim trigger, so they need a good reason."""
+        if d.action == "defend":
+            why = "" if "animal" in d.hazards_seen else "defend is only for an attacking animal (list it in hazards_seen)"
+        elif not self.cfg.study_button:
+            why = "there is nothing to study in this game"
+        else:
+            name = d.scene.animal.lower() if d.scene is not None else ""
+            why = f"'{name}' is already studied - look for another animal" if name and name in self.studied else ""
+        if not why and seen is None:
+            why = "no picture to aim with"
+        if why:
+            self.cb.log(f"Not done: {why}.")
+            self._foot_event = f"{d.action} was not done: {why}"
+        return not why
+
+    def _enter_code(self, d: Decision) -> None:
+        code = clean_code(d.scene.code) if d.scene is not None else ""
+        steps = code_steps(code, d.scene.key.strip()) if code else None
+        if steps is None:
+            why = "scene.code must be digits only" if not code else \
+                "scene.key must name the highlighted key; if none is highlighted, follow the prompts with interact"
+        elif self._codes.get(code, 0) >= 2:
+            why = f"{code} was typed twice already: it is wrong here, look for a clue or report not_here"
+        else:
+            self._press([(b, 0.12) for b in steps], "code")
+            self._typing, self._half_typed = code, None
+            self._action_until = self._macro_next_t + 60.0  # the end of the sequence asks the AI again
+            self.cb.log(f"Keypad: typing {code}")
+            return
+        self.cb.log(f"Keypad: nothing typed - {why}.")
+        self._foot_event = f"enter_code was not done: {why}"
+
+    def _doubt_air(self) -> None:
+        """The player has the game: what was known about the dive may be out of date."""
+        self.air.doubt()
+        self._surfacing = self._climb_asked = None
+
+    def _watch_air(self, frame: np.ndarray | None, now: float) -> bool:
+        """Read the meter twice a second. True while Leonida swims up by itself."""
+        if frame is not None and self.cfg.air_bar and now - self._air_look_t >= 0.5:
+            self._air_look_t = now
+            self.air.see_bar(read_air(frame, self.cfg.air_bar), now)
+        return self._swim_up(now)
+
+    def _air_first(self, d: Decision) -> None:
+        """Under water, air comes before what the AI wants to do."""
+        if not self.air.underwater:
+            if self._surfacing is not None:
+                self._end_climb(time.monotonic() + 2.0)
+            return
+        now = time.monotonic()
+        if d.action in ("scan", "wheelie") or (d.action == "open_map" and self.air.low(now)):
+            self.cb.log(f"No {d.action}: under water.")
+            d.action = "wait"
+        if self._surfacing is None:
+            return
+        if self._climb_asked is not None and self._last_plan_t >= self._climb_asked:
+            if d.action == "wait":  # nothing is in the way: go on up, and ask again later
+                self._surfacing, self._climb_asked = now, None
+                return
+            # The AI has seen that the way up is blocked or long: its turn, for as long as its action takes.
+            self._guess_used = not self.air.measured  # perhaps scuba gear: from here on the AI decides
+            self._end_climb(now + min(d.hold_seconds, SURFACE_S))
+        elif d.action != "complete":
+            d.action = "wait"
+
+    def _end_climb(self, again: float) -> None:
+        """Let go; no new climb before ``again``."""
+        self._surfacing = self._climb_asked = None
+        self._climb_after = again
+        self._hold_only(None)
+
+    def _swim_up(self, now: float) -> bool:
+        """Air runs low: swim up at once instead of waiting for the AI. True while doing so."""
+        if not self.air.underwater:
+            self._guess_used = False
+        if self._surfacing is None:
+            if not self.air.low(now) or now < self._climb_after:
+                return False
+            if self._guess_used and not self.air.measured:
+                return False
+            if not self.cfg.surface_button:  # not known for this game: at least ask in time
+                self._guess_used = not self.air.measured  # once is enough without a meter
+                self._climb_after = now + SURFACE_S
+                self._foot_event = "air is running low - go up now, with the prompt the game shows"
+                return False
+            self._surfacing, self._climb_asked = now, None
+            self._approach = self._approach_start = None
+            self._pending = None  # an answer for the moment before
+            self._cancel_macro()
+            self.pad.release_all()
+            self.action, self._action_until = "wait", now
+            self.cb.log("Air is running low: swimming up.")
+        if self.air.underwater and now - self._surfacing < CLIMB_MAX_S:
+            if self._climb_asked is None and now - self._surfacing >= SURFACE_S:
+                self._climb_asked = now
+                self._foot_event = ("swimming up for air, but still under water - if something is above, find the way "
+                                    "out and up; wait = Leonida goes on up")
+            self._hold_only(self.cfg.surface_button)
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return True
+        self._end_climb(now + (SURFACE_S if self.air.underwater else 2.0))
+        self._pending = None  # it was asked on the way up
+        self.action, self._action_until = "wait", now
+        return False
+
+    def _apply_aim(self, frame: np.ndarray | None, now: float) -> None:
+        """Hold the aim/focus trigger, keep the animal centred, then study it or fire."""
+        if self._approach_start is not None and frame is not None:
+            seen, x, y = self._approach_start
+            self._approach_start = None
+            if seen.shape != frame.shape:
+                import cv2
+                seen = cv2.resize(seen, (frame.shape[1], frame.shape[0]))
+            self._approach = TargetTracker(seen, x, y, search=0.35, max_misses=12)
+        tracker = self._approach
+        over = now >= self._action_until
+        if tracker is None or frame is None or over or tracker.lost:
+            if tracker is not None and (over or tracker.lost):
+                self._foot_event = f"{self.action}: " + (
+                    "time is over - check whether it worked" if over else "lost sight of the animal - look for it again")
+                self._approach = None
+            self._hold_only(None)
+            self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
+            return
+        track = self._approach_track = tracker.update(frame)
+        tracker.search = 0.22
+        right, up, ready = self.aim.update(track)
+        fire = self.action == "defend" and ready and now % 0.6 < 0.2  # single shots
+        self._hold_only(self.cfg.study_button if self.action == "study" and ready else None)
+        self.pad.set_axes(lx=0.0, ly=0.0, rx=look_stick(right), ry=look_stick(up), lt=1.0, rt=float(fire))
 
     def _press_run(self, now: float) -> None:
         """Press what makes the character run; the stick is already pushed forward."""
@@ -1729,7 +2004,9 @@ class Agent:
         self.pad.set_axes(lx=out.lx, ly=out.ly, rx=out.rx, ry=out.ry, lt=0.0, rt=0.0)
 
     def _press(self, steps, kind: str) -> None:
-        """Start a button sequence; the loop runs it. ``kind``: autodrive | leave | switch."""
+        """Start a button sequence; the loop runs it. ``kind``: autodrive | leave | switch | code."""
+        if self._typing is not None:  # this one takes its place
+            self._half_typed, self._typing = self._typing, None
         self.pad.release_all()
         self._pending = None  # an answer for the moment before would cut the sequence in half
         self._macro = press_plan(steps, self.cfg.combo_gap_s)
@@ -1781,6 +2058,11 @@ class Agent:
         self.pad.set_axes(lx=0.0, ly=0.0, rx=0.0, ry=0.0, lt=0.0, rt=0.0)
         if kind == "switch":
             self.cb.log("Character switch sent.")
+        elif kind == "code":
+            code, self._typing = self._typing, None
+            if code is not None:
+                self._codes[code] = self._codes.get(code, 0) + 1
+            self._foot_event = "code typed: check the display, then confirm it"
         elif kind == "autodrive":
             self.autodriving = True
             self._hud_gone_since = self._prompt_since = self._still_since = None
