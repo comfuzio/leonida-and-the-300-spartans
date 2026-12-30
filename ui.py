@@ -183,7 +183,7 @@ class StatTile(QFrame):
             lay.addWidget(w)
         lay.addStretch(1)
         self.setFixedHeight(TILE_HEIGHT)
-        self.setMinimumWidth(130)
+        self.setMinimumWidth(105)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set(self, value: str, sub: str = "", color: str | None = None) -> None:
@@ -200,7 +200,7 @@ class VideoView(QWidget):
         self._img: QImage | None = None
         self._msg = "Looking for the capture window..."
         self._img_t = 0.0
-        self.setMinimumSize(560, 315)
+        self.setMinimumSize(400, 225)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_image(self, img: QImage) -> None:

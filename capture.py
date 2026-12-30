@@ -7,6 +7,7 @@ Platform specifics live in ``capture_win`` (Win32, Windows Graphics Capture) and
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sys
 import threading
@@ -456,13 +457,14 @@ class CardCapture:
     REOPEN_S = 3.0  # without a picture for so long, it is opened again
 
     def _reader(self) -> None:
-        last = time.monotonic()
+        last = -math.inf  # open it now
         while not self._stop.is_set():
             ok, frame = self._cap.read() if self._cap is not None else (False, None)
             if not ok:
                 if self._cap is not None:  # else ``_open`` has said why
                     self.error = self.GONE
-                self._stop.wait(0.5)
+                if last > -math.inf:
+                    self._stop.wait(0.5)
                 if time.monotonic() - last >= self.REOPEN_S and not self._stop.is_set():
                     if self._cap is not None:
                         self._cap.release()
@@ -481,8 +483,10 @@ class CardCapture:
 
     def grab(self) -> np.ndarray | None:
         if self._thread is None:
-            if not self._open():
-                return None
+            # Also opened there: a card that is missing or taken keeps ``_open`` busy for seconds, and the window would hang.
+            if self._stop.is_set():
+                return None  # closed
+            self.error = "the card is being opened"
             self._thread = threading.Thread(target=self._reader, name="CardCapture", daemon=True)
             self._thread.start()
         frame, self.frame_t = self._newest.get()

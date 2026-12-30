@@ -467,7 +467,10 @@ def test_f12_ends_a_controller_test(window, monkeypatch):
     window.controller = pad
     window.combo.setText("DPAD_DOWN:0.7, +START:0.15, B:1.5")
     window._test_combo()
-    QTest.qWait(200)
+    for _ in range(30):  # the gas comes slowly; on a busy computer more so
+        QTest.qWait(100)
+        if pad.state.rt > 0.68:
+            break
     assert pad.state.rt == pytest.approx(0.7, abs=0.02)
     window.on_emergency()
     n = len(pad.sent)

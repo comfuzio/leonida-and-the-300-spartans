@@ -49,6 +49,8 @@ def delete_key(provider: str = "claude") -> None:
 def looks_like_key(key: str, provider: str = "claude") -> bool:
     from ai_providers import PROVIDERS
     k = key.strip()
+    if not k.isascii() or any(c.isspace() for c in k):  # a Greek or Cyrillic letter typed for a Latin one, or text around the key
+        return False
     info = PROVIDERS.get(provider)
     prefix = info.key_prefix if info else ""
     if provider == "claude":

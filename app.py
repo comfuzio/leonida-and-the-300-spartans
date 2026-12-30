@@ -102,7 +102,8 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Leonida Autopilot")
-        self.resize(1560, 920)
+        screen = QApplication.primaryScreen().availableGeometry()  # smaller than the display when Windows enlarges everything
+        self.resize(min(1560, screen.width()), min(920, screen.height() - 32))  # 32: the title bar
         self.settings = QSettings("Leonida", "Autopilot")
         note_first_start(self.settings)
         self.bridge = Bridge()
@@ -336,8 +337,8 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                 if self._source().startswith(CARD_PREFIX):
                     msg = getattr(cap, "error", None) or "Waiting for the capture card…"
                 else:
-                    msg = (f"No window matching: {', '.join(self._titles())}\n\n"
-                           "Open it and make sure it is not minimised.")
+                    msg = (f"No window matching: {', '.join(self._titles())}\n\nOpen it and make sure it is not minimised."
+                           if self._titles() else "No window title is set. Write one in the Capture tab, for example PS Remote Play.")
                 self.video.set_message(msg)
             elif self._source().startswith(CARD_PREFIX) and getattr(cap, "error", None):
                 self.video.set_message(cap.error)
