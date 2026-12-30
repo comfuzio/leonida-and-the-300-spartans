@@ -322,6 +322,16 @@ class BuildPart:
                                       "them. No AI calls.")
         self.keep_distance.setChecked(self.settings.value("keep_distance", True, type=bool))
         cf.addRow("", self.keep_distance)
+        self.reflex_thrown = QCheckBox("Let go at once when thrown off the bike")
+        self.reflex_thrown.setToolTip("On foot, gas and steering mean something else. Needs \"Keep distance\", which looks at the road")
+        self.reflex_get_up = QCheckBox("Get up at once (not checked yet)")
+        self.reflex_get_up.setToolTip("Not checked with real pictures yet. When the picture shows a button with \"GET UP\" beside it: once, and never Square, which is a punch")
+        self.reflex_over = QCheckBox("\"Wasted\": let go (not checked yet)")
+        self.reflex_over.setToolTip("Not checked with real pictures yet. At \"Wasted\" or \"Busted\" Leonida lets go of everything, forgets the route, waits for the game and looks again. It never loads a save")
+        for box, key, on in ((self.reflex_thrown, "reflex_thrown", True), (self.reflex_get_up, "reflex_get_up", False),
+                             (self.reflex_over, "reflex_over", False)):
+            box.setChecked(self.settings.value(key, on, type=bool))
+            cf.addRow("", box)
         self.cab_limit = QSpinBox()
         self.cab_limit.setRange(0, 5000)
         self.cab_limit.setPrefix("$")
@@ -842,7 +852,7 @@ class BuildPart:
         self._on_provider_changed()
         for changed in (self.max_cost.valueChanged, self.stream_delay.valueChanged, self.keep_distance.toggled,
                         self.cab_limit.valueChanged, self.cab_alone.toggled, self.save_slot.textChanged,
-                        self.save_after.toggled):
+                        self.save_after.toggled, self.reflex_thrown.toggled, self.reflex_get_up.toggled, self.reflex_over.toggled):
             changed.connect(lambda _=None: self._live_settings())
         # A window is opened for so many pictures per second, and Start takes over the preview's.
         self.max_fps.editingFinished.connect(self._on_max_fps)

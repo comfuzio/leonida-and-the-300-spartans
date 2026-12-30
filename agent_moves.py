@@ -162,6 +162,7 @@ class MovesPart:
             self._road_t = self._look_frame_t
             try:
                 self.traffic.see(done.result(), self.pad.state.lx, self._look_t, self._heading)
+                self._see_rider(done.result())
                 if self._growing is not None and self._growing.done():
                     growth, self._growing = self._growing.result(), None
                     # In a bend the house or tree straight ahead grows as well, but the way leads past it.
