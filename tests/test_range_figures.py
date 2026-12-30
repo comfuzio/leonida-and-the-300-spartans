@@ -12,14 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from range_figures import Follower, _covers, cops_and_robbers, officers, robbers, robots, zombies  # noqa: E402
-from test_range_targets import H, K, W  # noqa: E402
+from test_range_targets import H, K, W, alien  # noqa: E402
 from test_range_targets import scene as ground  # noqa: E402
 
 EDGE = (215, 220, 222)
 
 
-def scene(seed=0):
-    f = ground(seed)
+def scene(seed=0, back=(70, 110, 140)):
+    f = ground(seed, back)
     f[60:110] = (235, 225, 215)  # sky: the reader measures colours against the brightest parts
     return f
 
@@ -206,10 +206,8 @@ def test_figures_under_the_display_do_not_count():
 # --------------------------------------------------------------------------- following in a live picture
 def looks(follower, monkeypatch):
     """Counts the looks at the whole picture."""
-    import range_figures
-    whole = []
-    real = range_figures.cops_and_robbers
-    monkeypatch.setattr(range_figures, "cops_and_robbers", lambda f, *a: whole.append(1) or real(f, *a))
+    whole, real = [], follower.read
+    monkeypatch.setattr(follower, "read", lambda f, *part: (None if part else whole.append(1)) or real(f, *part))
     return whole
 
 
@@ -266,3 +264,37 @@ def test_a_clock_that_goes_back_looks_at_everything(monkeypatch):
     follower.look(f, 5.0)
     follower.look(f, 1.0)
     assert len(whole) == 2
+
+
+KINDS = [("zombies", zombie, 10), ("robots", robot, 6), ("aliens", alien, 16)]
+
+
+@pytest.mark.parametrize("kind, draw, size", KINDS)
+def test_the_other_figures_are_followed_the_same_way(kind, draw, size, monkeypatch):
+    follower, back = Follower(kind), scene(1, (95, 112, 125))  # greyer sand: the scarf must not run into it
+    whole = looks(follower, monkeypatch)
+    for i in range(9):  # 600 points a second at 20 pictures a second
+        x = 300 + 30 * i
+        found = targets_of(follower.look(draw(back.copy(), x, 230, size), i * 0.05))
+        assert len(found) == 1 and abs(found[0].x - x) < 3
+    assert len(whole) == 1
+    g = draw(draw(back.copy(), 540, 230, size), 760, 230, size)
+    assert len(targets_of(follower.look(g, 0.6))) == 2 and len(whole) == 2
+    assert not targets_of(follower.look(back, 0.65)) and len(whole) == 3
+
+
+def targets_of(found):
+    return [o for o in found if o.sure and getattr(o, "foe", True)]
+
+
+@pytest.mark.parametrize("read, draw, size", [(zombies, zombie, 10), (robots, robot, 6)])
+def test_a_small_part_gives_the_same_place_as_the_whole_picture(read, draw, size):
+    f = draw(scene(1), 420, 230, size)
+    a, b = targets_of(read(f)), targets_of(read(f, (370, 190, 470, 290)))
+    assert len(a) == len(b) == 1 and abs(a[0].x - b[0].x) < 0.6 and abs(a[0].y - b[0].y) < 0.6
+    assert not read(f, (0, 60, 300, 200)) and not read(f, (5000, 60, 5100, 200))
+
+
+def test_an_unknown_kind_is_refused():
+    with pytest.raises(KeyError):
+        Follower("ducks")

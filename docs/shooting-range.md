@@ -72,7 +72,7 @@ Tried on the private pictures (**real**; the limits were chosen on the same pict
 | Red spots of the hunting range | 289 sure spots in 408 pictures; the smallest animals stay "maybe" |
 | Wrong "sure" red spots | 19 in 874 pictures of **other** ranges (a red lamp, a blanket in a car, an orange cone), so this reader is only for the hunting range |
 | Display | read in about 9 of 10 pictures; the final scores agree with the written ones. 10 of 316 readings contradict the one before, and `plausible` refuses those. Bullets are often not read |
-| Time | 0.15 s for a whole picture on the laptop, less when only a part is searched |
+| Time | 0.02 s for a whole picture on the laptop, less when only a part is searched |
 
 ### Zombies, robbers and robots
 
@@ -94,19 +94,19 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 - Robbers are found through the scope. Without it the stripes are too fine. Robbers with folded arms are missed.
 - An officer is seen when at least one half of the body looks out behind a robber (drawn pictures); one hidden further is not.
 - Friends in the higher zombie rounds, which have penalties, are unknown: pictures are missing. Those rounds must not be shot with this reader.
-- Robots and zombies are still searched in the whole picture every time (0.05 and 0.15 s).
 
-`Follower` is for a live picture. It looks around the robbers it knows, always with a look for officers beside them, and at everything twice a second or as soon as one is lost.
+`Follower` is for a live picture, for aliens, zombies, robbers or robots. It looks around the figures it knows, for robbers always with a look for officers beside them, and at everything twice a second or as soon as one is lost.
 
-| Time for one picture, on the laptop | |
-|---|---|
-| Whole picture, before | 0.11 s |
-| Whole picture, now | 0.03 s |
-| Around a known robber | about 0.015 s |
+| One picture, on the laptop | Whole, before | Whole, now | Around a known figure |
+|---|---|---|---|
+| Robbers and officers | 106 ms | 30 ms | about 13 ms |
+| Aliens | 39 ms | 22 ms | 9 ms |
+| Zombies | 49 ms | 10 ms | 5 ms |
+| Robots | 13 ms | 11 ms | 3 ms |
 
-- **Real:** around a known robber the follower finds the same heads as the whole search; in 7 of 143 cases the height of the head differed, by at most 4 points of 1024, still within the head.
+- **Real:** the faster readers for aliens, zombies and robots give exactly the results of the slower ones (361 pictures compared). Following them never showed a figure that the whole search does not see. Around a known robber the follower finds the same heads as the whole search; in 7 of 143 cases the height of the head differed, by at most 4 points of 1024, still within the head.
 - **Drawn:** a robber sliding at up to 900 points a second, 20 pictures a second, was found in 91 of 92 pictures, always at the right place. How fast real robbers slide has only been noted roughly (about 170 points).
-- **Limit:** between two whole looks, a new robber or officer elsewhere in the picture is seen up to half a second late.
+- **Limit:** between two whole looks, a new figure or officer elsewhere in the picture is seen up to half a second late.
 
 ## Standing in the right place
 
