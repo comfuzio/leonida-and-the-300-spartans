@@ -75,3 +75,11 @@ Tried on the private pictures (**real**; the limits were chosen on the same pict
 | Time | 0.15 s for a whole picture on the laptop, less when only a part is searched |
 
 Zombies, cowboys and the other figures are not recognised yet.
+
+## Standing in the right place
+
+`range_place.py` compares landmarks with a start picture and says how far the view is turned and whether the character stands closer. `Keeper` turns back, steps back, looks again, and refuses when it does not fit.
+
+- **Real:** within one round, two independent ways of measuring how far the view turned agree within 0.1 degrees in 29 of 30 pairs of pictures; in one, after a quick turn, the simple one was 9 degrees wrong. Between rounds in other light it found **no** agreement (0 of 16 pairs), and said so. It therefore needs a start picture from the same visit, taken in the same view.
+- **Drawn:** tried with drawn walls that are turned, tilted, darker, partly covered or a step closer.
+- **Open:** how far one push of the stick walks in the game.
