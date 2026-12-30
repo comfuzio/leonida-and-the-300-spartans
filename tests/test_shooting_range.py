@@ -94,3 +94,21 @@ def test_rounds_at_the_pretended_range():
     assert sum(r.friends_hit for r in rounds) == 0
     assert sum(r.score.misses for r in rounds) / len(rounds) < 3
     assert sum(r.score.hits for r in rounds) / sum(r.foes for r in rounds) > 0.65
+
+
+def test_who_has_just_ducked_still_counts():
+    s, friend, foe = ready(learn=False), Seen(1.5, 0, 1.2, False), Seen(0, 0, 1.2, True)
+    assert not any(c.fire for c in run(s, [foe, friend], 1.0))
+    out = run(s, [foe], 5.0, start=1.0)
+    assert not any(c.fire for c in out[:int(2.5 / DT)]) and any(c.fire for c in out)
+
+
+def test_when_everybody_runs_the_same_way_it_is_the_view():
+    s = ready(learn=False)
+    fired = [s.update(i * DT, [Seen(6 * i * DT - 1 + dx, 0, 1.5, True) for dx in (0, 9)]).fire for i in range(20)]
+    assert not any(fired)
+
+
+def test_more_room_until_the_turning_speed_is_known():
+    s = ready()
+    assert s.keep_away > s.KEEP_AWAY and ready(learn=False).keep_away == s.KEEP_AWAY

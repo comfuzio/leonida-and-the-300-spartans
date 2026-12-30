@@ -23,18 +23,21 @@ from dataclasses import dataclass, field
 import numpy as np
 
 BULLSEYE, HIT = 100, 25
+TOGETHER = 3.0  # degrees per second
 CALM = 15.0  # degrees per second: slower than this, the picture tells the truth about who walks
 
 
 class Score:
-    """The game's counting: x2 after 5 hits in a row, x3 after 10; a miss starts again."""
+    """The game's counting: every 5 hits in a row raise the multiplier, up to x5; a miss starts again."""
+
+    MOST = 5
 
     def __init__(self) -> None:
         self.points = self.hits = self.bullseyes = self.misses = self.row = 0
 
     @property
     def factor(self) -> int:
-        return 3 if self.row >= 10 else 2 if self.row >= 5 else 1
+        return min(self.MOST, 1 + self.row // 5)
 
     def hit(self, bullseye: bool) -> int:
         won = (BULLSEYE if bullseye else HIT) * self.factor
@@ -57,6 +60,7 @@ class Seen:
     y: float
     size: float  # half its width
     foe: bool | None  # None: cannot tell
+    head: float = 0.0  # how far above (x, y) the head is; 0 = not known
 
 
 @dataclass(frozen=True)
@@ -75,6 +79,9 @@ class _Track:
     size: float = 1.0
     foe: bool | None = None
     waits_until: float = 0.0  # shot at: wait and see what happened
+    head: float = 0.0  # how far above its middle
+    body: int = 0  # hits there so far (range_plan.py)
+    note: object = None  # what range_plan.py remembers about it
 
     @property
     def last(self) -> float:
@@ -99,6 +106,8 @@ class _Track:
 class Shooter:
     FORGET = 0.25  # s without seeing it: the target is gone
     PAUSE = 0.28  # s between two shots
+    HIDDEN = 3.0  # s: so long somebody who is no target and is not seen any more counts as still there
+    NOT_LEARNT = 2.0  # degrees more until the turning speed has been measured
     KEEP_AWAY = 0.8  # degrees between the shot and anybody who is not a certain target
 
     def __init__(self, gain: float = 90.0, delay: float = 0.15, magazine: int = 6, reload_s: float = 1.8,
@@ -125,6 +134,8 @@ class Shooter:
         self._seen_at: float | None = None
         self._target: _Track | None = None
         self._count = 0
+        self._learnt = False
+        self._hidden: list[tuple[float, float, float, float, float, float]] = []  # when, where, how big, how high the head, how fast
 
     def start(self) -> None:
         self._reset()
@@ -148,17 +159,23 @@ class Shooter:
             self._last_foe = now
         if now < self._busy_until:  # reloading: the view may go on turning
             return self._turn(now, self._choose(now))
-        if self.shots <= 0 or (self.shots <= self.magazine // 2 and now - self._last_foe > 0.35):
+        if self._wants_reload(now):
             self.shots, self._busy_until = self.magazine, now + self.reload_s
             return Command(reload=True)
         target = self._choose(now)
         if target is not None and self._may_fire(now, target):
             self.shots -= 1
             self._last_shot = now
-            target.waits_until = now + self.delay + 0.15
+            self._fired(now, target)
             self._now = (0.0, 0.0)
             return Command(fire=True)
         return self._turn(now, target)
+
+    def _wants_reload(self, now: float) -> bool:
+        return self.shots <= 0 or (self.shots <= self.magazine // 2 and now - self._last_foe > 0.35)
+
+    def _fired(self, now: float, tr: _Track) -> None:
+        tr.waits_until = now + self.delay + 0.15
 
     # ------------------------------------------------------------ where am I, where are they
     def _remember(self, now: float) -> None:
@@ -211,7 +228,11 @@ class Shooter:
             tr = found[i]
             tr.samples.append((t, turned, tilted, s.x, s.y))
             del tr.samples[:-10]
-            tr.size, tr.foe = s.size, s.foe
+            tr.size, tr.foe, tr.head = s.size, s.foe, s.head
+        self._hidden = [h for h in self._hidden if now - h[0] < self.HIDDEN]
+        for tr in self._tracks:
+            if t - tr.last >= self.FORGET and not tr.foe:
+                self._hidden.append((now, *tr.where(self.gain, now), tr.size, tr.head, tr.speed(self.gain) or 0.0))
         self._tracks = [tr for tr in self._tracks if t - tr.last < self.FORGET]
 
     def _learn(self) -> None:
@@ -229,6 +250,7 @@ class Shooter:
         left = np.abs(moved - gains[:, None] * pushed).sum(1)
         best = int(left.argmin())
         if left[best] < 0.4 * np.abs(moved).sum() and 0.3 < gains[best] / self._first_gain < 3.0:
+            self._learnt = True
             self.gain += 0.5 * (float(gains[best]) - self.gain)
             self.delay += 0.5 * (float(delays[best, 0]) - self.delay)
 
@@ -252,6 +274,9 @@ class Shooter:
         x, y = self._off(now, tr)
         if math.hypot(x, y) > 0.3 * tr.size or abs(tr.speed(self.gain)) > 15.0:
             return False  # nobody runs that fast: two people were mixed up
+        speeds = [v for q in self._tracks if (v := q.speed(self.gain)) is not None]
+        if len(speeds) > 1 and (min(speeds) > TOGETHER or max(speeds) < -TOGETHER):
+            return False  # everybody "runs" the same way: that is the view, which turns differently than believed
         lead = tr.samples[-1][3]  # where the newest picture shows it
         for other in self._tracks:
             if other is tr or other.foe:
@@ -259,22 +284,33 @@ class Shooter:
             # judged by the plan and by the newest picture as it is: both must leave room
             ox, oy = self._off(now, other)
             near = min(math.hypot(ox, oy), math.hypot(other.samples[-1][3], other.samples[-1][4]),
-                       abs(other.samples[-1][3] - lead) + abs(oy))
+                       abs(other.samples[-1][3] - lead) + abs(oy), math.hypot(ox, oy + other.head))  # nor their head
             speed = other.speed(self.gain)
-            if near < other.size + self.KEEP_AWAY + 0.1 * abs(8.0 if speed is None else speed):
+            if near < other.size + self.keep_away + 0.1 * abs(8.0 if speed is None else speed):
                 return False
-        return True
+        # Who has just ducked may come up again at any moment.
+        here = self._turned[-1] * self.gain, self._tilted[-1] * self.gain
+        return all(math.hypot(x + v * (now - t) - here[0], y + up - here[1]) > size + self.keep_away + 0.2 * abs(v)
+                   for t, x, y, size, head, v in self._hidden for up in (0.0, head))
+
+    @property
+    def keep_away(self) -> float:
+        """More room until it is known how fast the view turns in this round."""
+        return self.KEEP_AWAY + (0.0 if self._learnt or not self.learn else self.NOT_LEARNT)
+
+    def _idle(self, now: float) -> tuple[float, float]:
+        """Nobody there: look around, not too fast to see."""
+        here = self._turned[-1] * self.gain
+        if abs(here - self._side * self.sweep) < 2.0:
+            self._side = -self._side
+        return max(-8.0, min(8.0, self._side * self.sweep - here)), -self._tilted[-1] * self.gain
 
     def _turn(self, now: float, target: _Track | None) -> Command:
         if target is not None:
             x, y = self._off(now, target)
             x += 0.05 * (target.speed(self.gain) or 0.0)  # keep up with somebody who walks
         else:
-            here = self._turned[-1] * self.gain
-            if abs(here - self._side * self.sweep) < 2.0:
-                self._side = -self._side
-            x = max(-8.0, min(8.0, self._side * self.sweep - here))  # look around, not too fast to see
-            y = -self._tilted[-1] * self.gain
+            x, y = self._idle(now)
         push = [max(-1.0, min(1.0, v / (self.gain * 0.09))) for v in (x, y)]
         self._now = (push[0], push[1])
         return Command(turn=push[0], tilt=push[1])
