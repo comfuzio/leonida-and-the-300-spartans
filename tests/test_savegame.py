@@ -143,7 +143,48 @@ class Menu:
         return f
 
 
-def play(m, slot=OURS, late=0.15, rate=20, seconds=300, cover=None, frozen=0.0):
+class Real(Menu):
+    """As on pictures from a PS5: "Name (35%)", the date in the same row, the question on a page of its own, and the signs
+    right of YES and NO."""
+    ask = "will be permanently overwritten with your new save."
+    title = "OVERWRITE SAVED GAME?"
+
+    def __init__(self, slots, **how):
+        super().__init__(slots, **how)
+        self.dates = [f"12/{27 - j}/26 1{j}:20" for j in range(len(slots))]
+        self.asks_for = None  # another row than the marked one
+
+    def picture(self):
+        if self.at not in ("slots", "ask"):
+            return super().picture()
+        f = np.full((H, W, 3), (95, 50, 80), np.uint8)
+        if self.at == "ask":
+            j = self.i if self.asks_for is None else self.asks_for
+            write(f, self.title, 312, 340, 30)
+            write(f, f'"{self.slots[j]}" ({self.dates[j]})', 312, 392, 20)
+            write(f, self.ask, 312, 424, 20)
+            for x, name, sign, at in ((1130, "YES", "A", 1182), (1202, "NO", "B", 1241)):
+                write(f, name, x, 690, 16)
+                put(f, sign, at, 690)
+            return f
+        write(f, "SAVE", 30, 60, 30)
+        for j, name in enumerate(self.slots):
+            y = 135 + 43 * j
+            if j == self.i:
+                bar(f, 30, y, 620, 38)
+            write(f, name, 38, y, 20, dark=j == self.i)
+            write(f, self.dates[j], 480, y, 20, dark=j == self.i)
+        write(f, self.slots[self.i].upper(), 780, 135, 26)
+        for x, name, sign in ((760, "DELETE", "X"), (900, "OVERWRITE", "A"), (1080, "BACK", "B")):
+            write(f, name, x, 680, 17)
+            put(f, sign, x + (90 if name == "DELETE" else 125 if name == "OVERWRITE" else 62), 680)
+        return f
+
+
+REAL = ["Building a Life (18%)", "Coffee Break (35%)", "The End of the Road (76%)", "Honest Abe (99%)", "The End of the Road (22%)"]
+
+
+def play(m, slot=OURS, late=0.15, rate=20, seconds=300, cover=None, frozen=0.0, save=None):
     """``cover``: changes the picture for 0.6 s after the last Cross; ``frozen``: no new picture for so long then."""
     s, t, later, key, shown, last = Saver(slot, 0.0), 0.0, [], None, None, None
     while not s.done and t < seconds:
@@ -163,7 +204,7 @@ def play(m, slot=OURS, late=0.15, rate=20, seconds=300, cover=None, frozen=0.0):
             later.append((max([t + (late() if callable(late) else late), *(x for x, _ in later)]), p.press))
         t += 1 / rate
     assert s.done and "X" not in m.pressed and not m.deleted, (s.why, m.pressed, m.deleted)
-    assert set(m.saved) <= {slot}, "the wrong save was overwritten"
+    assert set(m.saved) <= {save or slot}, "the wrong save was overwritten"
     return s
 
 
@@ -183,6 +224,53 @@ def test_the_name_is_recognised(name, dark):
                                    "Hamlet Nights 53%", "Hamlet Nights", "Zenith Plaza 35%", "Hamlet 35%"))
 def test_a_similar_name_is_another_save(shown):
     assert not is_name(line(shown), OURS)
+
+
+@pytest.mark.parametrize("dark", (False, True))
+@pytest.mark.parametrize("typed", ("The End of the Road (35%)", "The End of the Road 35%"))
+def test_the_percent_in_brackets_counts(typed, dark):
+    assert is_name(line("The End of the Road (35%) 12/27/26 02:41", dark, 18), typed)
+    for other in (22, 25, 31, 34, 53, 55, 75, 99, 3, 5):
+        assert not is_name(line(f"The End of the Road ({other}%) 12/27/26 02:41", dark, 18), typed), other
+    assert not is_name(line("(Autosave) The End of the Road (35%)", dark, 18), typed)
+
+
+@pytest.mark.parametrize("slot", ("Coffee Break (35%)", "Coffee Break 35%", "The End of the Road (22%)", "Honest Abe (99%)"))
+@pytest.mark.parametrize("wrap", (True, False))
+def test_it_saves_in_the_real_menu(slot, wrap):
+    m = Real(REAL, wrap=wrap)
+    save = next(v for v in REAL if v.replace("(", "").replace(")", "") == slot.replace("(", "").replace(")", ""))
+    s = play(m, slot, save=save)
+    assert s.ok and m.saved == [save] and m.at == "game", (s.why, m.pressed)
+
+
+@pytest.mark.parametrize("slot", ("Coffee Break (36%)", "The End of the Road (75%)", "The End of the Road (32%)", "The End of the Road", "Building a Life"))
+def test_the_real_menu_without_that_save(slot):
+    m = Real(REAL)
+    s = play(m, slot)
+    assert not s.ok and not m.saved and s.why
+
+
+def test_the_real_question_about_another_percent():
+    m = Real(REAL)
+    m.asks_for = 2  # "The End of the Road (76%)" for "(22%)"
+    s = play(m, REAL[4])
+    assert not s.ok and not m.saved and "does not name" in s.why, s.why
+
+
+@pytest.mark.parametrize("title, ask", (("START A NEW GAME?", "and all unsaved progress will be lost. Save first."), ("DELETE SAVED GAME?", "will be permanently deleted."),
+                                        ("LOAD SAVED GAME?", "Unsaved progress will be lost.")))
+def test_other_questions_on_the_real_page(title, ask):
+    m = Real(REAL)
+    m.title, m.ask = title, ask
+    s = play(m, REAL[1])
+    assert not s.ok and not m.saved, s.why
+
+
+def test_two_real_saves_with_the_same_name():
+    m = Real([*REAL, "Coffee Break (35%)"])
+    s = play(m, REAL[1])
+    assert not s.ok and not m.saved and "more than one" in s.why
 
 
 def test_every_number_is_told_from_every_other():

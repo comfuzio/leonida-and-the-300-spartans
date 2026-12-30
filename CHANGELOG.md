@@ -4,6 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **Saving understands the real menu, and tells "(75%)" from "(76%)"** (GTA VI). Compared with pictures from a PS5: the percent in brackets was not looked at, so another save with the same name could have been taken for yours. It never came to that, because Leonida also refused the game's real question ("... overwritten with your new save"). Now every digit counts, the question and its YES and NO are understood, the game's own autosave is never chosen, and when a digit is not clear, nothing is saved. Refuelling waits up to 9 seconds for the sign to begin.
 - **README and pictures match the app again**: the tabs, the list of goals, what works without AI. The pictures show the real window with a drawn road; none shows the game any more.
 - **A quicker start.** The library of the AI provider is loaded after the window is there, and only with a key: before, every start waited for it. Reading distances on the map takes a quarter of the time. The tests can share the processors (`pytest -n auto`).
 - **The whole app by keyboard and with a screen reader.** Tab reaches every control and never gets stuck, and you can see where it is. Every control has a name. In the minimap calibration the arrows move a cross and Space presses, so the box can be drawn without a mouse. Small text and the edges of check boxes and fields have more contrast.
