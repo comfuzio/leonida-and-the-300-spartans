@@ -68,18 +68,18 @@ def test_push_and_rate_are_opposites(rate):
 
 
 class Range:
-    """One target straight ahead; the view does not move."""
+    """One target straight ahead, only its chest; the view does not move, so nothing else can be reached."""
 
     def __init__(self, points=lambda shots: 0):
         self.s, self.t, self.fired, self.points = Sharpshooter(), 0.0, [], points
         self.s.start()
 
-    def run(self, seconds, foe=True, x=0.0):
+    def run(self, seconds, foe=True, x=0.0, head=0.0):
         out = []
         for _ in range(round(seconds / 0.05)):
             self.t += 0.05
             late = [f for f in self.fired if f < self.t - 0.25]
-            c = self.s.update(self.t, [Seen(x, 0.0, 1.2, foe, 0.8)], new=True, moved=(0.0, 0.0), points=self.points(len(late)))
+            c = self.s.update(self.t, [Seen(x, 0.0, 1.2, foe, head)], new=True, moved=(0.0, 0.0), points=self.points(len(late)))
             self.fired += [self.t] * c.fire
             out.append(c)
         return out
@@ -98,6 +98,13 @@ def test_every_miss_is_noticed_and_after_two_it_measures_again():
     assert len(r.s.noticed) >= 2 and all(b - a < 0.6 for a, b in r.s.noticed)
     second = r.s.noticed[1][1]
     assert not [f for f in r.fired if second < f < second + r.s.AGAIN_S]
+
+
+def test_no_shot_at_a_head_that_no_picture_shows_in_the_middle():
+    """The game slows the view on a target. The stick was pushed far enough for the head, but the pictures show no turning."""
+    r = Range(lambda n: 25 * n)
+    r.run(5, head=0.8)
+    assert len(r.fired) == 2 and r.s.score.misses == 0  # both at the chest
 
 
 def test_friends_and_strangers_are_never_shot():
