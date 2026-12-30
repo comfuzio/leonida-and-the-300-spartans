@@ -53,6 +53,7 @@ def _scrolled(page: QWidget) -> QScrollArea:
     area.setWidgetResizable(True)
     area.setFrameShape(QFrame.Shape.NoFrame)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # it follows the control that has the focus
     area.setWidget(page)
     area.viewport().setAutoFillBackground(False)
     page.setAutoFillBackground(False)
@@ -143,6 +144,7 @@ class BuildPart:
         everything = QScrollArea()  # a very small screen, or 200 %: scroll rather than hide the buttons below its edge
         everything.setWidgetResizable(True)
         everything.setFrameShape(QFrame.Shape.NoFrame)
+        everything.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         everything.setWidget(root)
         self.setCentralWidget(everything)
         outer = QVBoxLayout(root)
@@ -874,6 +876,19 @@ class BuildPart:
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
         split.setSizes([1060, 480])
+
+    def _name(self) -> None:
+        """Names for screen readers, where the window has no label or one that serves several controls."""
+        ui.say({self.tabs: "Settings", self.video: "Picture of the game", self.pad_view: "Drawing of the virtual controller",
+                self.log_view: "Log", self.objective: "Objective", self.url: "Address of a guide", self.achievement: "Achievement",
+                self.roi: "Minimap box, four fractions", self.test_btn_pick: "Button to test", self.copilot_pick: "Your own controller",
+                self.copilot_idle: "Seconds without your input before Leonida goes on", self.bh_greet: "Button to greet",
+                self.bh_current: "Character that is played now", self.key_edit: "API key", self.model: "Model",
+                self.lab_rec: "Recording", self.lab_slider: "Picture of the recording", self.lab_actions: "Right actions",
+                self.lab_status: "Right status", self.lab_trophies: "Trophies in the picture", self.lab_hazards: "Dangers in the picture",
+                self.lab_note: "Note about the picture"})
+        for key, (on, text, every) in self.bh_care.items():
+            ui.say({text: f"{on.text()}: what to do", every: f"{on.text()}: minutes in between"})
 
     def _wire(self) -> None:
         self.fetch_btn.clicked.connect(self.on_fetch)

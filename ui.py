@@ -18,7 +18,9 @@ SURFACE_3 = "#20252f"
 BORDER = "#252b37"
 TEXT = "#e7e9ee"
 MUTED = "#8a91a3"
-FAINT = "#5c6375"
+FAINT = "#5c6375"  # only for what is switched off, or an edge: too weak to read
+QUIET = "#858da0"  # small extra text, still 4.5 : 1 on every surface
+EDGE = "#6b7387"  # the outline of something to click or type in: 3 : 1
 ACCENT = "#2dd4bf"
 ACCENT_HOVER = "#5eead4"
 WARN = "#f59e0b"
@@ -51,28 +53,32 @@ QLabel#pill {{ border-radius: 11px; padding: 3px 12px; font-size: 8.5pt; font-we
 QLabel#pill[kind="ok"]      {{ background: rgba(45,212,191,0.14);  color: {ACCENT}; }}
 QLabel#pill[kind="run"]     {{ background: rgba(34,197,94,0.16);   color: {SUCCESS}; }}
 QLabel#pill[kind="warn"]    {{ background: rgba(245,158,11,0.16);  color: {WARN}; }}
-QLabel#pill[kind="danger"]  {{ background: rgba(239,68,68,0.18);   color: {DANGER}; }}
+QLabel#pill[kind="danger"]  {{ background: rgba(239,68,68,0.18);   color: #f87171; }}
 QLabel#pill[kind="info"]    {{ background: rgba(96,165,250,0.15);  color: {INFO}; }}
 
 QLineEdit, QComboBox, QDoubleSpinBox {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px;
+    background: {SURFACE_2}; border: 1px solid {EDGE}; border-radius: 8px;
     padding: 7px 10px; selection-background-color: {ACCENT}; selection-color: {BG}; }}
-QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {ACCENT}; }}
+QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {{ border: 2px solid {ACCENT}; padding: 6px 9px; }}
+QSpinBox:focus, QTimeEdit:focus {{ border: 2px solid {ACCENT}; }}
+QAbstractItemView:focus {{ border: 2px solid {ACCENT}; }}
 QPlainTextEdit {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px 6px;
                  selection-background-color: {ACCENT}; selection-color: {BG}; }}
-QPlainTextEdit:focus {{ border: 1px solid {ACCENT}; }}
-QLineEdit:disabled, QComboBox:disabled {{ color: {FAINT}; }}
+QPlainTextEdit:focus, QPlainTextEdit#log:focus {{ border: 2px solid {ACCENT}; }}
+QLineEdit:disabled, QComboBox:disabled {{ color: {FAINT}; border: 1px solid {BORDER}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox QAbstractItemView {{ background: {SURFACE_2}; border: 1px solid {BORDER};
     selection-background-color: {SURFACE_3}; selection-color: {ACCENT}; outline: none; padding: 4px; }}
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
 
 QCheckBox {{ spacing: 10px; color: {TEXT}; }}
-QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {BORDER};
+QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {EDGE};
                        background: {SURFACE_2}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border: 1px solid {ACCENT}; }}
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {{ border: 2px solid {TEXT}; }}
+QCheckBox:focus, QRadioButton:focus {{ text-decoration: underline; }}
 QRadioButton {{ spacing: 10px; color: {TEXT}; }}
-QRadioButton::indicator {{ width: 16px; height: 16px; border-radius: 9px; border: 1px solid {FAINT};
+QRadioButton::indicator {{ width: 16px; height: 16px; border-radius: 9px; border: 1px solid {EDGE};
                           background: {SURFACE_2}; }}
 QRadioButton::indicator:checked {{ background: {ACCENT}; border: 1px solid {ACCENT}; }}
 
@@ -90,12 +96,16 @@ QPushButton#danger {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #d
                       color: white; border: none; font-size: 12pt; font-weight: 800; letter-spacing: 1px; }}
 QPushButton#danger:hover {{ background: #ef4444; }}
 QPushButton#danger:pressed {{ background: #991b1b; }}
+/* Where the keyboard is. After the kinds of buttons, which have edges of their own. */
+QPushButton:focus, QPushButton#ghost:focus, QPushButton#secondary:focus {{ border: 2px solid {ACCENT}; }}
+QPushButton#primary:focus, QPushButton#danger:focus {{ border: 2px solid {TEXT}; }}
 
 QTabWidget::pane {{ border: none; top: -1px; }}
 QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 8px 8px; margin-right: 2px;
                 border-bottom: 2px solid transparent; font-weight: 600; }}
 QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
 QTabBar::tab:hover {{ color: {TEXT}; }}
+QTabBar::tab:selected:focus {{ background: {SURFACE_3}; }}
 
 QPlainTextEdit#log {{ background: {SURFACE}; border: none; font-family: "{MONO}"; font-size: 9pt;
                      selection-background-color: {SURFACE_3}; }}
@@ -116,10 +126,16 @@ def apply_theme(app: QApplication) -> None:
                       (QPalette.ColorRole.AlternateBase, SURFACE), (QPalette.ColorRole.Text, TEXT),
                       (QPalette.ColorRole.WindowText, TEXT), (QPalette.ColorRole.Button, SURFACE_3),
                       (QPalette.ColorRole.ButtonText, TEXT), (QPalette.ColorRole.Highlight, ACCENT),
-                      (QPalette.ColorRole.HighlightedText, BG), (QPalette.ColorRole.PlaceholderText, FAINT)):
+                      (QPalette.ColorRole.HighlightedText, BG), (QPalette.ColorRole.PlaceholderText, QUIET)):
         pal.setColor(role, QColor(col))
     app.setPalette(pal)
     app.setStyleSheet(QSS.format(UI=ui, MONO=mono, **globals()))
+
+
+def say(names: dict[QWidget, str]) -> None:
+    """What a screen reader calls controls that have no label of their own."""
+    for widget, name in names.items():
+        widget.setAccessibleName(name)
 
 
 def style_title_bar(widget: QWidget) -> None:
@@ -319,10 +335,11 @@ class LogView(QPlainTextEdit):
         self.setObjectName("log")
         self.setReadOnly(True)
         self.setMaximumBlockCount(4000)
+        self.setTabChangesFocus(True)  # the keyboard must get out of it again
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
 
     def add(self, text: str) -> None:
-        ts = f'<span style="color:{FAINT}">{time.strftime("%H:%M:%S")}</span>&nbsp;&nbsp;'
+        ts = f'<span style="color:{QUIET}">{time.strftime("%H:%M:%S")}</span>&nbsp;&nbsp;'
         first, *rest = text.split("\n")
         low = first.lower()
         color = TEXT

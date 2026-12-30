@@ -50,6 +50,7 @@ class SetupDialog(QDialog):
         outer.addStretch(1)
         area = QScrollArea()
         area.setWidgetResizable(True)
+        area.setAccessibleName("What was found")  # it takes the keyboard: the arrows scroll it
         area.setFrameShape(QFrame.Shape.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         area.setWidget(inner)
@@ -130,11 +131,13 @@ class SetupDialog(QDialog):
             line.setCursorPosition(0)
             line.setFont(ui.mono_font(9))
             copy = QPushButton("Copy")
+            ui.say({line: f"Command for {r.title}", copy: f"Copy the command for {r.title}"})
             copy.setAutoDefault(False)
 
             def do(_=False, command=r.command, button=copy) -> None:
                 QGuiApplication.clipboard().setText(command)
                 button.setText("Copied")
+                button.setAccessibleName("Copied")
 
             copy.clicked.connect(do)
             row.addWidget(line, 1)

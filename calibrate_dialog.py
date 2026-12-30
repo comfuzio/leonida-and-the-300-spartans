@@ -30,7 +30,9 @@ def _qimage(bgr: np.ndarray) -> QImage:
 
 
 class FrameCanvas(QWidget):
-    """Letterboxed image that reports mouse positions in image pixels."""
+    """Letterboxed image that reports mouse positions in image pixels.
+
+    By keyboard: the arrows move a cross (with Shift ten times as far), Space presses the button and Space again lets it go."""
 
     pressed = Signal(float, float)
     moved = Signal(float, float)
@@ -43,6 +45,9 @@ class FrameCanvas(QWidget):
         self.setMinimumSize(min_w, min_h)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._at: list[float] | None = None  # the cross, as fractions of the image
+        self._held = False
         self.setCursor(Qt.CursorShape.CrossCursor)
 
     def set_image(self, img: QImage) -> None:
@@ -77,6 +82,32 @@ class FrameCanvas(QWidget):
         if e.button() == Qt.MouseButton.LeftButton and (p := self.to_image(e.position())):
             self.released.emit(*p)
 
+    ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+
+    def keyPressEvent(self, e) -> None:
+        if self._img is None or self._img.isNull() or e.key() not in (*self.ARROWS, Qt.Key.Key_Space):
+            super().keyPressEvent(e)
+            return
+        w, h = self._img.width() - 1, self._img.height() - 1
+        self._at = self._at or [0.5, 0.5]
+        if e.key() == Qt.Key.Key_Space:
+            if not e.isAutoRepeat():
+                self._held = not self._held
+                (self.pressed if self._held else self.released).emit(self._at[0] * w, self._at[1] * h)
+        else:
+            step = 0.03 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.003
+            for i, way in enumerate(self.ARROWS[e.key()]):
+                self._at[i] = max(0.0, min(1.0, self._at[i] + way * step))
+            if self._held:
+                self.moved.emit(self._at[0] * w, self._at[1] * h)
+        self.update()
+
+    def focusOutEvent(self, e) -> None:
+        if self._held and self._at is not None:
+            self._held = False
+            self.released.emit(self._at[0] * (self._img.width() - 1), self._at[1] * (self._img.height() - 1))
+        super().focusOutEvent(e)
+
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -94,11 +125,17 @@ class FrameCanvas(QWidget):
                 d = self.drag_rect
                 p.setPen(QPen(QColor(ui.ACCENT), 2, Qt.PenStyle.DashLine))
                 p.drawRect(QRectF(t.x() + d.x() * s, t.y() + d.y() * s, d.width() * s, d.height() * s))
+            if self.hasFocus() and self._at is not None:
+                x, y = t.x() + self._at[0] * t.width(), t.y() + self._at[1] * t.height()
+                for colour, wide in ((ui.BG, 5), (ui.TEXT, 2)):  # seen on any picture
+                    p.setPen(QPen(QColor(colour), wide))
+                    p.drawLine(QPointF(x - 12, y), QPointF(x + 12, y))
+                    p.drawLine(QPointF(x, y - 12), QPointF(x, y + 12))
             p.restore()
         else:
             p.setPen(QColor(ui.MUTED))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, "No frame")
-        p.setPen(QPen(QColor(ui.BORDER), 1))
+        p.setPen(QPen(QColor(ui.ACCENT if self.hasFocus() else ui.BORDER), 2 if self.hasFocus() else 1))
         p.drawPath(clip)
 
 
@@ -124,7 +161,7 @@ class CalibrationDialog(QDialog):
         root = QHBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(14)
-        self.canvas = FrameCanvas(720, 405)
+        self.canvas = FrameCanvas(600, 338)
         root.addWidget(self.canvas, 1)
 
         side = QVBoxLayout()
@@ -148,6 +185,8 @@ class CalibrationDialog(QDialog):
 
         self.zoom = FrameCanvas(side_w, 220)
         self.zoom.setFixedWidth(side_w)
+        ui.say({self.canvas: "Picture: arrows move the cross, Space presses and lets go",
+                self.zoom: "Minimap, enlarged: arrows move the cross, Space presses and lets go"})
         self.zoom.setToolTip("The minimap box, enlarged: click here for precise arrow and colour picks")
         side.addWidget(self.zoom)
 
