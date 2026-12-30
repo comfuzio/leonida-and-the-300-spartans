@@ -218,6 +218,7 @@ class Agent(GuardPart, ReflexPart, PlanPart, GoalsPart, TargetsPart, MovesPart, 
         self._map_since: float | None = None  # the minimap is seen again since
         self._offer_t = float("-inf")  # a Square sign was an offer until then
         self.traffic = Traffic()  # the vehicle in front
+        self._sees_badly = False
         self._eyes: Detector | None = None
         self._looming = Looming()
         self._turning = Turning(FOCAL)

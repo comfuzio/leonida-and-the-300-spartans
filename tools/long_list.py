@@ -54,16 +54,16 @@ SLOW_S = (0.8, 2.5)  # a menu that opens late
 class NightTown(MapTown):
     """The street with a map, a pause menu, and everything that goes wrong."""
 
-    def __init__(self, folder: Path, goals: GoalList, rng, each) -> None:
+    def __init__(self, folder: Path, goals: GoalList, rng, each, kinds=KINDS, first: float = 40.0) -> None:
         self.menu, self.queue, self.pressed_now = test_savegame.Menu(), [], set()
-        self.rng, self.trouble, self.until, self.next = rng, None, 0.0, 1000.0 + 40
+        self.kinds, self.trouble, self.until, self.next = kinds, None, 0.0, 1000.0 + first
         self.count = dict.fromkeys(KINDS, 0)
         self.wrong: list[str] = []
         self.saves, self.last, self.resume_t, self.began = 0, None, None, 0.0
         self.seen_each = each
         super().__init__(folder, MARKER, each=lambda _t: None, road=((60, 0), (100, 0)), save_slot=test_savegame.OURS,
                          struggle_button="X", fps=12.0)
-        self.each = NightTown.watch
+        self.each, self.rng = NightTown.watch, rng
         self.a.goals, self.a._understand = goals, lambda text: understand(text, GTA)
         self.start = self.me.x, self.me.y, self.me.way
         self.free_road, self.menu_drawn = self.a._eyes, (None, None)
@@ -104,6 +104,9 @@ class NightTown(MapTown):
             self.n += 1
             self.frame_t = t
             g = self.menu
+            if self.shown == "black":  # also covers a menu
+                self.frame = self.pictures["black"][0]
+                return self.frame
             key = (g.at, g.t, g.e, g.i, g.answer, tuple(g.slots))
             if key != self.menu_drawn[0]:
                 self.menu_drawn = key, resize_max_width(g.picture())
@@ -114,6 +117,8 @@ class NightTown(MapTown):
                 f = super().grab()
             finally:
                 self.each = each
+            if self.shown == "black":
+                self.frame = f = self.pictures["black"][0]
             if self.trouble == "call" and self.shown == "road" and not self.game.map:
                 f = f.copy()
                 h, w = f.shape[:2]
@@ -130,7 +135,7 @@ class NightTown(MapTown):
             self.last = now_at
             self.new_leg()
         if self.trouble is None and t >= self.next and not a.paused:
-            self.trouble = str(self.rng.choice(KINDS))
+            self.trouble = str(self.rng.choice(self.kinds))
             self.count[self.trouble] += 1
             self.began, self.until = t, t + self.rng.uniform(*{"short gap": (0.5, 4), "call": (5, 25), "late": (30, 60), "gone": (10, 60),
                                                                "black": (22, 60), "controller": (5, 40)}.get(self.trouble, (3, 40)))
@@ -189,8 +194,8 @@ def memory_mb() -> float:
     return d[9] / 1e6
 
 
-def part(folder: Path, hours: float, seed: int, rows: int = 8) -> dict:
-    """One list for so long -> what was in use, and what went wrong."""
+def part(folder: Path, hours: float, seed: int, rows: int = 8, **kw) -> dict:
+    """One list for so long -> what was in use, and what went wrong. ``kw``: see ``NightTown``."""
     cv2.setNumThreads(1)
     night.FOLDER, old = folder / "reports", night.FOLDER
     goals = GoalList([Step(t) for t in LIST], rounds=99, file=folder / "goal-list.json")
@@ -211,10 +216,10 @@ def part(folder: Path, hours: float, seed: int, rows: int = 8) -> dict:
         nxt.t += step
         gc.collect()
         table.append({"hours": (t.clock.now - 1000) / 3600, "MB": memory_mb(), "objects": len(gc.get_objects()),
-                      "threads": threading.active_count(), "handles": open_handles(), "goals": tries.ok, "sizes": sizes(t.a)})
+                      "threads": threading.active_count(), "names": sorted(t.name for t in threading.enumerate()), "handles": open_handles(), "goals": tries.ok, "sizes": sizes(t.a)})
         if t.clock.now >= end - 1:
             t.a.stop()
-    town, began = NightTown(folder, goals, np.random.default_rng(seed), each), time.perf_counter()
+    town, began = NightTown(folder, goals, np.random.default_rng(seed), each, **kw), time.perf_counter()
     town.keep_logs = False
     try:
         town.run()
@@ -235,8 +240,10 @@ def grown(table: list[dict]) -> list[str]:
         return ["it ended too early"]
     a, b, out = table[len(table) // 4], table[-1], []
     for name, more in (("threads", 0), ("handles", 12), ("MB", 40.0), ("objects", 25_000)):
-        if b[name] > a[name] + more:
-            out.append(f"{name} {a[name]:.0f} -> {b[name]:.0f}")
+        # A thread may just be at work at the last look (a try to reach the controller): one that stays is there in every look.
+        end = min(t[name] for t in table[-max(1, len(table) // 4):]) if name == "threads" else b[name]
+        if end > a[name] + more:
+            out.append(f"{name} {a[name]:.0f} -> {end:.0f}" + (f" {b['names']}" if name == "threads" else ""))
     return out + [f"{k} {a['sizes'].get(k, 0)} -> {v}" for k, v in b["sizes"].items() if v > a["sizes"].get(k, 0) + 100]
 
 

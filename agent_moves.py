@@ -176,6 +176,14 @@ class MovesPart:
         new = self._frame_t is None or self._frame_t != self._look_frame_t
         pause = 0.4 if not new else LOOK_STANDING_S if self.traffic.standing else LOOK_S
         if self._looking is None and now - self._look_t >= pause:
+            if new:
+                h, w = frame.shape[:2]
+                self.traffic.sight.picture(now)
+                self.traffic.sight.light(float(np.median(frame[int(0.25 * h):int(0.7 * h):8, int(0.35 * w):int(0.65 * w):8])))
+            if (self.traffic.poor > 0.5) != self._sees_badly and not 0.3 < self.traffic.poor < 0.6:
+                self._sees_badly = not self._sees_badly
+                self.cb.log("The road is hard to see: driving more slowly and braking earlier." if self._sees_badly
+                            else "The road is easy to see again.")
             self._look_t, self._look_frame_t = now, self._frame_t
             picture, own = frame.copy(), self.traffic.own
             self._looking = self._look_pool.submit(self._look_ahead, picture,

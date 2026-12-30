@@ -20,8 +20,8 @@ _TILE = 512  # metres until the ground on the minimap repeats itself
 
 
 class Picture:
-    def __init__(self, rng: np.random.Generator) -> None:
-        self.frame = np.full((H, W, 3), 70, np.uint8)
+    def __init__(self, rng: np.random.Generator, dark: bool = False) -> None:
+        self.frame = np.full((H, W, 3), 25 if dark else 70, np.uint8)
         x0, y0, x1, y1 = GAME.minimap_roi
         self.box = int(x0 * W), int(y0 * H), int(x1 * W), int(y1 * H)
         self.arrow = (GAME.minimap_center[0] * (self.box[2] - self.box[0]), GAME.minimap_center[1] * (self.box[3] - self.box[1]))
@@ -58,7 +58,7 @@ class Picture:
         return self.frame
 
     def _compass(self, car: OwnCar, route: Route) -> None:
-        self.frame[8:52, 330:694] = 70
+        self.frame[8:52, 330:694] = self.frame[300, 512]
         mid = W // 2, round(0.034 * H)
         cv2.circle(self.frame, mid, 6, (15, 15, 15), -1)
         cv2.circle(self.frame, mid, 2, (255, 255, 255), -1)
