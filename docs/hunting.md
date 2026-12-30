@@ -40,3 +40,15 @@ From the PS5, full size, not cropped. Two or three of each are enough.
 7. What the screen says at the car, and at the giver's place when handing over.
 8. A ruined animal and what the game says about it.
 9. The map with the cursor on a hunting icon.
+
+## The whole hunt
+
+`hunt_steps.py` puts it in order: save, drive to the edge of the area, walk in, look, one shot, see what became of the animal. Then for a large one: to the body, D-pad up **when the game asks**. For a small one: hold Triangle, carry it to the car, drive to the giver, hand it over.
+
+- A missed shot, a ruined animal, an attack, death or the police end the hunt at once. Everything is let go and the report says to load the save.
+- No save, no hunt. No button without the game's own sign. "Cannot tell" is never taken for yes.
+- The car stays about 120 m outside the area, so it never gets into the swamp and does not scare the animals. If the ground cannot be judged, it stops earlier.
+- It keeps 30 m away from animals that attack.
+- Which button puts a carcass into the car is not certain (one guide says Square), so it presses only what the game names.
+
+In 2,000 pretended hunts with 13 kinds of trouble none of what must never happen did: a second bullet, a hunt without a save, a car in the swamp, a button without a sign, going on after the end. **That tests the order of the steps, not the eyes and hands**: walking to the body, finding animals and reading the game's signs do not exist yet, and nothing is connected to the controller.
