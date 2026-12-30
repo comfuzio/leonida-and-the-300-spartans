@@ -30,6 +30,8 @@ class NotesDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["When the goal mentions", "Note", "By"])
         self.table.verticalHeader().hide()
         self.table.setWordWrap(True)
+        self.table.setTabKeyNavigation(False)  # Tab leads out of the table, the arrows move in it
+        self.table.setAccessibleName("Notes")
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         head = self.table.horizontalHeader()
         head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)

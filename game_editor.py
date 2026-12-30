@@ -59,6 +59,7 @@ class GameEditor(QDialog):
         self.has_autodrive = QCheckBox("The game can drive itself to the waypoint")
         self.has_autodrive.setChecked(bool(g and g.has_autodrive))
         self.combo = QLineEdit(g.autodrive_combo if g and g.has_autodrive else "")
+        self.combo.setAccessibleName("Autodrive buttons")
         self.combo.setPlaceholderText("buttons in order, e.g. DPAD_DOWN:1.2, START, B:1.2")
         self.has_autodrive.toggled.connect(self.combo.setEnabled)
         self.combo.setEnabled(self.has_autodrive.isChecked())
@@ -68,6 +69,7 @@ class GameEditor(QDialog):
         self.notes.setPlaceholderText("What the AI should know: where the minimap is, route colours, how to open "
                                       "the map and set a waypoint…")
         self.notes.setFixedHeight(96)
+        self.notes.setTabChangesFocus(True)
         form.addRow("Name", self.name)
         form.addRow("Guide name", self.guide)
         form.addRow("Window title", self.titles)

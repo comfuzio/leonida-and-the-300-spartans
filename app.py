@@ -133,6 +133,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
         self._preview_timer.timeout.connect(self._preview_tick)
 
         self._build_ui()
+        self._name()
         self._wire()
         ui.style_title_bar(self)
         self._set_state("preview")

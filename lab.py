@@ -321,7 +321,7 @@ h1{{margin:0;font-size:22px}}h2{{font-size:15px;color:#8a91a3;text-transform:upp
 .meta,.d{{color:#8a91a3}}.d{{font-size:12px}}a{{color:#2dd4bf}}
 table{{border-collapse:collapse;margin-top:8px}}td,th{{padding:7px 9px;border-bottom:1px solid #252b37;text-align:left;vertical-align:top}}
 th{{color:#8a91a3;font-weight:600;position:sticky;top:0;background:#0b0d12}}img{{width:220px;border-radius:6px}}
-td.good{{background:rgba(34,197,94,.12)}}td.bad{{background:rgba(239,68,68,.14)}}td.na{{color:#5c6375}}td.lab{{color:#f59e0b}}
+td.good{{background:rgba(34,197,94,.12)}}td.bad{{background:rgba(239,68,68,.14)}}td.na{{color:#858da0}}td.lab{{color:#f59e0b}}
 </style></head><body><h1>Footage lab · {title}</h1><div class="meta">{meta}</div>
 <h2>Scores</h2><table>{summary}</table>
 <p class="d">Action/Status/Pickups/Trophies/Hazards are scored only on labelled frames. Hazard frames counts
