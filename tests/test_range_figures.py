@@ -194,6 +194,53 @@ def test_an_officer_with_one_side_hidden_is_still_a_friend(side):
     assert range_figures._is_officer(_grey(f), found[0].x, found[0].y, tall, 0.59, 0.5)  # the free side is enough by itself
 
 
+def in_front(seed, dx, size=7, ratio=1.0, noisy=0.7):
+    """A robber with raised hands, as in the game, before an officer whose head is so many halves of a head to the side."""
+    f = police(scene(seed, (95, 112, 125)), round(420 + dx * size), 232, size * ratio)
+    return cv2.GaussianBlur(robber(f, 420, 230, size, hands=True), (0, 0), noisy)
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("dx, ratio", [(d * side, r) for d, r in ((1.5, 1.2), (2, 1.0), (2.5, 1.0), (3, 1.0)) for side in (-1, 1)])
+def test_an_officer_right_behind_a_robber_holds_the_shot_back(seed, dx, ratio):
+    found = cops_and_robbers(in_front(seed, dx, ratio=ratio))
+    assert [o for o in found if o.foe] and not targets(found)
+
+
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("size", [5, 7, 9])
+def test_a_robber_alone_keeps_the_shot(seed, size):
+    f = cv2.GaussianBlur(robber(scene(seed, (95, 112, 125)), 420, 230, size, hands=True), (0, 0), 0.7)
+    assert targets(cops_and_robbers(f))
+
+
+def test_a_line_alone_is_no_officer():
+    """Behind a line of an officer there is dark cloth. The same line around something bright is a hill or a wall."""
+    f = scene(1, (95, 112, 125))
+    dark = robber(police(f.copy(), 436, 232, 8), 420, 230, 8, hands=True)
+    light = robber(police(f.copy(), 436, 232, 8, cloth=(150, 160, 165)), 420, 230, 8, hands=True)
+    one = range_figures.Figure(420, 230, 8, 0.9, True)
+    assert range_figures._looks_out(_grey(dark), one) and not range_figures._looks_out(_grey(light), one)
+
+
+def test_a_doubt_lasts_half_a_second_and_turns_with_the_view(monkeypatch):
+    follower, f = Follower(), robber(scene(1), 300, 230, 8)
+    hidden = [range_figures.Figure(308, 232, 8, 0.7, False, foe=False, hidden=True)]
+    monkeypatch.setattr(range_figures, "_half_hidden", lambda *_: [])
+    monkeypatch.setattr(range_figures, "_looks_out", lambda *_: hidden)
+    assert not targets(follower.look(f, 1.0))
+    monkeypatch.setattr(range_figures, "_looks_out", lambda *_: [])
+    assert not targets(follower.look(f, 1.2))
+    assert not targets(follower.look(robber(scene(1), 400, 230, 8), 1.4, turned=(100.0, 0.0)))
+    assert targets(follower.look(robber(scene(1), 400, 230, 8), 1.6)) and not follower.behind
+
+
+def test_an_old_doubt_does_not_hold_back_somebody_elsewhere(monkeypatch):
+    follower = Follower()
+    follower.behind = [(range_figures.Figure(308, 232, 8, 0.7, False, foe=False, hidden=True), 1.0)]
+    assert targets(follower.look(robber(scene(1), 700, 230, 8), 1.1))
+
+
 def test_half_an_outline_and_a_poor_fit_are_no_officer():
     """Light walls with a dark window were taken for officers and held back shots."""
     empty = np.full((H, W), 90, np.float32)

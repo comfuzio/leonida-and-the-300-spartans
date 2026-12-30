@@ -92,7 +92,7 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 - The saloon at night: lanterns turn the blue jackets yellow, and nothing is found.
 - Zombies in weak light are never sure, because there are no such pictures.
 - Robbers are found through the scope. Without it the stripes are too fine. Robbers with folded arms are missed.
-- An officer is seen when at least one half of the body looks out behind a robber (drawn pictures); one hidden further is not.
+- An officer right behind a robber is seen only as far as something of them looks out: see [An officer right behind a robber](#an-officer-right-behind-a-robber).
 - Friends in the higher zombie rounds, which have penalties, are unknown: pictures are missing. Those rounds must not be shot with this reader.
 
 `Follower` is for a live picture, for aliens, zombies, robbers or robots. It looks around the figures it knows, for robbers always with a look for officers beside them, and at everything twice a second or as soon as one is lost.
@@ -195,17 +195,33 @@ Two rules from a player's video guide by TheXclusiveAce (watched, nothing copied
 | Zombies | 5 | 7,700 | 9,900 | 6,525 | 91 % | 0 |
 | Robbers | 5 | 6,875 | 7,750 | 4,775 | 98 % | 0 |
 | Robots | 5 | 3,275 | 4,025 | 2,125 | 79 % | 0 |
-| Robbers and officers, invented, walking | 20 | 1,988 | 3,075 | 1,200 | 100 % | 0 |
+| Robbers and officers, invented, walking | 20 | 1,988 | 2,775 | 1,075 | 97 % | 0 |
 
 - **What this shows:** the parts fit together, and reading pictures costs nothing compared with the guessed errors used before. **What it does not show:** points in the game. The figures are drawn, clean and in good light, and five rounds are few.
 - **Lower than before the last change:** the loop now waits longer before it fires (see below). In these five rounds robbers and robots lost points by it; in the 50 rounds without pictures further down they gained. Five rounds cannot decide that.
-- **Three doubtful readings** in the 20 rounds with officers. Once a robber at the edge of the picture was read a little too low. Twice he stood exactly in front of an officer and was still called sure, which is the limit below. No officer was hit.
+- **The 20 rounds with officers** were played again with the look for officers right behind a robber (see below), and with robbers drawn with raised hands like the real ones. Before, they brought 3,075 (worst 1,200) with three doubtful readings, two of them a robber exactly in front of an officer. Now it is 2,775 with one doubtful reading. The drawing and the reader changed together, so how much each of them did is not known. No officer was hit, before or after.
 - **Found this way:** head shots were fired too low (see above), and an officer standing beside a robber's *chest* did not hold back the shot, only one beside the head. In an earlier run one officer was hit because of that. Both are corrected; in a third of the real pictures of robbers no sure target was lost (66 before and after).
-- **Limit:** an officer almost completely behind a robber (less than half a degree to the side) is not seen, even when the shoulders look out on both sides. In 54 drawings for each distance the stricter rule for officers (see "Tried on real pictures") changed nothing here, for better or worse. Whether the game ever places them like that is not known.
+- **Limit:** an officer almost completely behind a robber is still often not seen: see the next section.
 - **Time counts:** the rounds assume that a picture is ready 0.2 to 0.26 s after it was taken, reading included. When the laptop was hot, with one thread, a robber picture took 0.3 s in these runs, too slow for a live round. The reader has been made about two and a half times faster since (see the table further up).
 - Not in the drawn pictures: muzzle flash, dust, texts such as "+75 HIT", slow motion, weak light.
 
 **Not connected yet:** neither app nor controller uses any of this, and the chain has never run on a real picture stream.
+
+## An officer right behind a robber
+
+The rule is: when in doubt, do not shoot. Besides whole and half officers, the reader now looks for any piece of an officer's light line that comes out behind a sure robber. It lays the outline of an officer behind him in 2,673 places and sizes and leaves out what his own board hides. A piece of line counts only when it is about as bright as the robber's own line and has something as dark as his shirt inside. A doubt lasts half a second, also when the next picture does not show the officer. Cost: about 4 ms, only for robbers who would be shot at.
+
+**Pasted together from real pictures** (real robbers put in front of 10 real officers, in the same light; 560 pictures in which the robber was still "sure" before). Share in which the shot is now held back, by how far the officer's head is to the side, in halves of a head's width:
+
+| | 0 | 0.5 | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 7 officers, near or middling | 18 % | 50 % | 52 % | 78 % | 98 % | 94 % | 98 % | 95 % |
+
+- **Up to about one step to the side the robber hides the officer** almost or completely: he holds his hands up and is wider. What cannot be seen cannot hold back a shot.
+- **Far away it works badly:** with the three smallest, blurred officers (head about 6 points wide) only 32 %, all distances together.
+- **Drawn:** robbers still called sure with an officer drawn behind them: 35 instead of 100 % at one step, 4 instead of 46 % at one and a half. All 18 robbers alone stay sure.
+- **The price:** in the 455 real pictures 11 of 199 sure robbers lose it; beside three of them a real officer stands. The loop fires in 162 pictures instead of 177.
+- The limits were chosen on these same pictures. No real picture shows an officer right behind a robber, so whether the game ever places them like that is still not known.
 
 ## Tried on real pictures
 
@@ -215,14 +231,14 @@ Two rules from a player's video guide by TheXclusiveAce (watched, nothing copied
 
 | Range | Pictures | With a sure target | Fired in | Shots | Beside what was aimed at |
 |---|---:|---:|---:|---:|---:|
-| Robbers and officers (4 rounds) | 455 | 184 | 177 | 513 | 14 |
+| Robbers and officers (4 rounds) | 455 | 177 | 162 | 467 | 13 |
 | Zombies | 78 | 46 | 38 | 113 | 3 |
 | Saloon robots by day | 94 | 52 | 50 | 143 | 2 |
 | Aliens (5 rounds; of one, every second picture) | 601 | 343 | 340 | 1,016 | 19 |
-| **Together** | **1,228** | **625** | **605** | **1,785** | **38 (2 %)** |
+| **Together** | **1,228** | **618** | **590** | **1,739** | **37 (2 %)** |
 
-- **Every shot was aimed at a real target.** None went at an officer, a prop or the player's own character. This was judged by eye, by one viewer, on sheets with every shot marked.
-- 36 of the 38 shots beside were at the body, fired while the view was still turning; two of 576 head shots missed the head.
+- **Every shot was aimed at a real target.** None went at an officer, a prop or the player's own character. This was judged by eye, by one viewer, on sheets with every shot marked, before the last change, which only takes shots away.
+- Nearly all shots beside were at the body, fired while the view was still turning.
 - **The saloon at night:** 125 pictures, no sure target, so no shot.
 - The first shot comes after about 0.9 to 1.5 s.
 
@@ -239,7 +255,7 @@ Two rules from a player's video guide by TheXclusiveAce (watched, nothing copied
 
 The new values were chosen on that selection, which is part of the table further up. They cost time: the first shot comes about 0.2 s later. In 50 new simulated rounds each, without pictures, the median went from 9,288 to 9,638 for aliens, 7,300 to 8,038 for zombies, 6,975 to 7,638 for robbers and 2,888 to 3,375 for robots; where aliens walk among friends it fell from 5,462 to 4,862. Fewer misses everywhere, no friend hit.
 
-**A sure target, but no shot: 20 pictures.** Seven of them show robbers (it was 27 of 175 before the corrections below): four times a real officer stands beside him, twice a second figure the reader is not sure of, once a van window is taken for an officer. The other 13 (zombies, robots, aliens) have not been traced.
+**A sure target, but no shot: 28 pictures.** 15 of them show robbers. Before the look for officers right behind a robber it was seven, and 27 of 175 before the corrections below. Of those seven, four times a real officer stands beside him, twice a second figure the reader is not sure of, once a van window is taken for an officer. The other 13 (zombies, robots, aliens) have not been traced.
 
 **Why robbers were not shot at, and what changed**
 

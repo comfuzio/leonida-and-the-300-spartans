@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 import cv2
@@ -31,7 +31,7 @@ from range_look import AIM_FOCAL, BODY, Look  # noqa: E402
 from range_sim import Person, course  # noqa: E402
 from range_targets import H, W  # noqa: E402
 
-DRAW = {"aliens": drawn.alien, "zombies": drawn.zombie, "robbers": drawn.robber, "robots": drawn.robot}
+DRAW = {"aliens": drawn.alien, "zombies": drawn.zombie, "robbers": partial(drawn.robber, hands=True), "robots": drawn.robot}
 HEADS = {"aliens": 20.0, "zombies": 10.0, "robbers": 8.0, "robots": 5.0}  # half a head's width in points; real medians: 20, 9, 6, 4
 F = AIM_FOCAL * W
 PER_DEG = 24  # points of the painted surroundings
