@@ -254,6 +254,12 @@ class Rules:
         self._go(self._halt, now)
         return "brake" if self._drove else "wait"
 
+    def end(self, why: str, now: float) -> None:
+        """Somebody else ends it: brake, let go, and over. What runs by itself (a map, a save) ends first."""
+        if not self.done and self._step not in (self._halt, self._map, self._cab, self._work, self._save, self._refuel):
+            self._after.clear()
+            self._end(False, why, now)
+
     @property
     def limit(self) -> float:
         """How long the step that is running may take."""

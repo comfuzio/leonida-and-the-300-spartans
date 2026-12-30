@@ -25,6 +25,7 @@ from controller import Controller
 from couple import Couple
 from defence import Danger
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
+from goal_list import GoalList
 from goals import Goal
 from homing import Hunt
 from ign_scraper import Guide
@@ -65,7 +66,8 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
                  guide_loader: Callable[[list[str]], Guide | None] | None = None, footage=None,
                  behaviour: BehaviourConfig | None = None, copilot=None,
-                 learned: LearnedSteps | None = None, goal: Goal | None = None) -> None:
+                 learned: LearnedSteps | None = None, goal: Goal | None = None, goals: GoalList | None = None,
+                 understand: Callable[[str], Goal | None] = lambda _text: None) -> None:
         """``capture``: an already-open capture (e.g. the GUI preview's) that the agent takes
         over and closes; None opens a new one. Sharing matters for capture cards, which only
         one reader can open at a time.
@@ -76,8 +78,12 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
         ``guide_loader``: fetches guide URLs for a target that has none loaded yet (runs on the
         planner worker, never on the reflex loop).
         ``learned``: steps that worked before, repeated without an AI call.
-        ``goal``: a simple goal that fixed rules reach (goals.py); then the AI is never asked."""
+        ``goal``: a simple goal that fixed rules reach (goals.py); then the AI is never asked.
+        ``goals``: a list of them (goal_list.py), and ``understand`` tells what its lines mean in this game."""
         self.goal, self._rules = goal, None
+        self.goals, self._understand = goals, understand
+        self._between: tuple[bool, str] | None = None  # how the last step of the list ended; the next one waits
+        self._between_t = self._usual_t = 0.0
         self._goal_t = float("-inf")  # when the rules were asked last
         self._told: set[str] = set()  # for the rules: "arrived", "beside", "lost way"
         self._ended: tuple[bool, str] | None = None  # how the last workout or scan went

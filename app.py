@@ -32,6 +32,7 @@ from profiles import parse_combo
 from controller import Controller, PadState
 from copilot import Copilot
 from crashlog import SessionLog
+from goal_list import GoalList
 from goals import EXAMPLES, Goal, NoAI, understand
 from ign_scraper import Guide
 from version import __version__
@@ -46,6 +47,7 @@ from setup_dialog import SetupDialog
 from window_ai import AiPart
 from window_build import BuildPart
 from window_games import GamesPart
+from window_goals import GoalListPart
 from window_guides import GuidesPart
 from window_lab import LabPart
 from window_pad import PadPart
@@ -95,7 +97,7 @@ def _k(n: int) -> str:
     return f"{n / 1_000_000:.1f}M" if n >= 1_000_000 else f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
 
-class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart, PadPart, QMainWindow):
+class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart, PadPart, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Leonida Autopilot")
@@ -373,16 +375,19 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
     def _show_no_ai(self, _text: str = "") -> None:
         self.no_ai.setVisible(self._simple_goal() is not None)
 
-    def on_start(self) -> None:
+    def on_start(self, goals: GoalList | None = None) -> None:
+        """``goals``: the list from the tab "Goals" instead of the objective or the queue."""
         if self.agent and self.agent.running:  # resume from pause / e-stop
             self.agent.set_paused(False)
             self._set_state("running")
             self._log("Resumed.")
             return
-        use_queue = any(not t.finished for t in self.queue.targets)
+        use_queue = goals is None and any(not t.finished for t in self.queue.targets)
         objective = self.objective.text().strip()
         if use_queue:
             objective = next(t for t in self.queue.targets if not t.finished).objective
+        if goals is not None:
+            objective = goals.step.text
         if not objective:
             QMessageBox.warning(self, "Objective", "Enter an objective first.")
             return
@@ -438,13 +443,13 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
         prov = self._prov()
         info = PROVIDERS[prov]
         m = info.model(self._model_id())
-        goal = self._simple_goal()
+        goal = self._simple_goal() if goals is None else goals.goal(game)
         if goal is None and m is not None and not m.vision:
             QMessageBox.warning(self, "Model", f"{m.id} is text only: it can plan achievements but cannot see "
                                 "the screen. Pick a model with vision in the AI tab to drive.")
             self.tabs.setCurrentWidget(self.claude_tab)
             return
-        missing = self._nothing_says_where(next(t for t in self.queue.targets if not t.finished) if use_queue else None,
+        missing = "" if goals is not None else self._nothing_says_where(next(t for t in self.queue.targets if not t.finished) if use_queue else None,
                                            objective, game.search_name)
         if missing and QMessageBox.question(
                 self, "Where is it?", f"{missing}\n\nThe AI would search the map blindly, and every look costs a call. "
@@ -479,7 +484,8 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
                        stopped=self.bridge.stopped.emit, queue_changed=self.bridge.queue_changed.emit)
         self.store.load()
         self._fetch_client = self._claude_client()
-        self.recorder = SessionRecorder(title=self.queue.title if use_queue and self.queue.title else objective,
+        self.recorder = SessionRecorder(title="List of goals" if goals is not None else
+                                        self.queue.title if use_queue and self.queue.title else objective,
                                         model="no AI" if goal is not None else f"{PROVIDERS[prov].name}: {brain.model}", dry_run=pad.dry_run,
                                         currency=getattr(brain, "currency", "$"))
         if self.guide is not None:
@@ -500,7 +506,7 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
                            learned=self.learned,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
-                           copilot=self.copilot, goal=goal)
+                           copilot=self.copilot, goal=goal, goals=goals, understand=lambda text: understand(text, game))
         self._live_behaviour = bcfg
         on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
             ["de-escalate"] if bcfg.defuse else [])
@@ -512,7 +518,7 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
                 self._log("WARNING: the objective mentions a guide, but none is loaded, so the AI does not know "
                           "where the item is and can only search the map blindly. Load one first: Mission tab "
                           "-> Find guides, or paste its address under Guide and press Fetch.")
-        what = f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
+        what = f"the list of {len(goals.steps)} goals" if goals is not None else f"queue '{self.queue.title or 'targets'}' ({len(self.queue)} targets)" if use_queue else f"'{objective}'"
         self._log(f"START: {what} without AI, by fixed rules" if goal is not None else
                   f"START: {what} with {brain.model} (effort {brain.effort})")
         if goal is None and cfg.max_cost > 0 and not info.local and not price_known(prov, brain.model):
@@ -557,6 +563,7 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
             if self.controller is not None and not self.controller.dry_run:
                 self._log("The virtual controller stays connected (no buttons held). Press Unplug controller "
                           "under Controls when you want to play with your own controller.")
+        self._goals_stopped()
         self.agent = None
         live = getattr(self, "_live_behaviour", None)
         if live is not None and live.current_character:  # switches made during the run
@@ -579,6 +586,7 @@ class MainWindow(BuildPart, AiPart, GuidesPart, UpdatesPart, LabPart, GamesPart,
             self.footage = None
             self._refresh_recordings()
         self._refresh_queue()
+        self._show_goals()
         self._save_settings()
         self.dry_run.setEnabled(True)
         self.start_btn.setText("Start")

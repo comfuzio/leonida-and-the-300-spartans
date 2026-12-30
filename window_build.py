@@ -208,6 +208,7 @@ class BuildPart:
         mf.addRow("", q_row)
         mf.addRow("", self.queue_status)
         tabs.addTab(mission, "Mission")
+        tabs.addTab(self._build_goal_list(), "Goals")
 
         setup = QWidget()
         sf = _form()
@@ -794,6 +795,7 @@ class BuildPart:
         self.bridge.notice.connect(self._on_notice)
         self.bridge.plan_progress.connect(self._log)
         self.bridge.queue_changed.connect(self._refresh_queue)
+        self.bridge.queue_changed.connect(self._show_goals)
         self.lab_recording: Recording | None = None
         self._lab_stop = threading.Event()
         self.lab_rec.currentIndexChanged.connect(self._on_lab_rec_changed)
@@ -844,7 +846,7 @@ class BuildPart:
             changed.connect(lambda _=None: self._live_settings())
         # A window is opened for so many pictures per second, and Start takes over the preview's.
         self.max_fps.editingFinished.connect(self._on_max_fps)
-        self.start_btn.clicked.connect(self.on_start)
+        self.start_btn.clicked.connect(lambda: self.on_start())
         self.pause_btn.clicked.connect(self.on_pause)
         self.stop_btn.clicked.connect(self.on_stop)
         self.estop_btn.clicked.connect(self.on_emergency)
