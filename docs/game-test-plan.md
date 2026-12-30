@@ -22,6 +22,9 @@ You don't have to do everything in one evening. **If you only have 20 minutes, d
 | 12 | Following a route | yes | yes |
 | 13 | Braking for cars and people | yes | yes |
 | 14 | Goals without the AI | no | yes |
+| 15 | A short list of goals | no | yes |
+| 16 | Quick reactions | yes | yes |
+| 17 | Driving in the dark and in rain | yes | yes |
 
 ## Stop at once when
 
@@ -225,6 +228,29 @@ Added later. These cost nothing, and each is tried by itself. Do **Save** last, 
 | `Save my game` | on foot in a quiet place, the name of the save written under **Save over** in the Controls tab | it reads the list, and overwrites only that save | any other save is marked when the question comes |
 
 **"Not recognised" is a good result too**: then nothing was pressed. Send the log and a 1080p picture of that screen.
+
+### 15. A short list of goals
+
+- **When:** after each goal has worked by itself in step 14. Stay beside it, and no mission running.
+- **Do:** **Goals** tab: add `Go to the nearest gym` and `Work out`, one round, and press **Start the list**.
+- **Should happen:** it ticks off a goal only when it is really done, then goes on. At the end the log says how it went.
+- **Then:** start it again and press any button on your own controller, if it is connected to the PC. Leonida should stop at once and pause the game.
+- **Last:** press **Morning report** and look whether it tells what really happened, and whether anybody can be recognised in the pictures.
+- **Write down:** every goal that it ticked off wrongly. That is the most important number here.
+
+### 16. Quick reactions
+
+**Take 1080p pictures** of these three moments, by day and by night: the "get up" prompt, "WASTED" and "BUSTED". They are worth more than the test, because two of the reactions are off until somebody has compared them with real pictures.
+
+- **Do:** **Controls** tab: leave **Let go at once when thrown off the bike** on. Let Leonida ride a motorbike along a route on a quiet road, and wait until it falls off, or brush a kerb yourself with the co-pilot.
+- **Should happen:** gas and steering go to zero at once, and the log says so.
+- **Write down:** how often it let go although nobody had fallen off.
+
+### 17. Driving in the dark and in rain
+
+- **Where:** the same route as in step 13, at night, and once more in rain.
+- **Should happen:** the log says "The road is hard to see: driving more slowly and braking earlier". It drives more slowly than by day and brakes earlier.
+- **Write down:** whether it was too slow or still too fast, and how often it braked for nothing.
 
 ---
 

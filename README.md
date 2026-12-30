@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Pull requests welcome](https://img.shields.io/badge/pull%20requests-welcome-brightgreen)](CONTRIBUTING.md)
 
-![Leonida on real GTA VI footage from a PS5: the minimap route and the compass waypoint are tracked on the video](docs/screenshots/main.png)
+![Leonida's window with a drawn coast road: it follows the route on the minimap and the waypoint on the compass](docs/screenshots/main.png)
 
 **[Download](#download-windows)** · **[First steps](#first-steps-windows-and-a-ps5)** · **[How it works](docs/architecture.md)** · **[Help build it](#help-build-it)** · **[Changelog](CHANGELOG.md)**
 
@@ -20,6 +20,7 @@
 - **It sees what you see.** The picture comes from a capture card, a Remote Play window or the PC game's window. OpenCV follows the GPS line on the minimap and steers, on your own computer.
 - **It presses what you could press.** A virtual controller (a DualSense for the PS5, through [VIIPER](https://github.com/Alia5/VIIPER)), and nothing else. No mods, no memory reading, no injection.
 - **It plans with the AI you choose.** Bring your own API key, or run a local model with Ollama or LM Studio. The log shows what each call costs.
+- **Some goals need no AI at all**: driving to a place, a workout, refuelling, saving. They cost nothing, and you can put them [in a list](#a-list-of-goals-goals-tab).
 - **You stay in charge.** Dry run is on at every start, and F12 lets go of all controls at once.
 
 ## Where it stands (December 2026)
@@ -34,11 +35,13 @@
 | Running, feeling the way to a place by vibration | **Work** on a PS5; not in a release yet |
 | Guides and target queue, with E-Arena guides | **Works** without an AI call for E-Arena guides |
 | The AI travelling on its own | **In progress.** It sets a destination and calls a cab by itself, but has not finished a trip yet ([#42](https://github.com/comfuzio/leonida-and-the-300-spartans/pull/42)) |
+| Goals without AI, the list of goals, the morning report | **New, not tried in the game.** Tested only in a drawn town, for eight simulated hours with troubles on purpose |
 | GTA VI's autodrive | **Works** from test scripts on a PS5, trips of several km by bike and car; the AI has hardly used it yet |
-| Shooting ranges and workouts | **Not in the app yet.** Test scripts won 8 gold medals at Rodgers Ranch and trained both characters |
+| Workouts | **In the app, not tried there yet.** Test scripts trained both characters |
+| Shooting ranges | **Not in the app yet.** Test scripts won 8 gold medals at Rodgers Ranch |
 | Driving a car itself, other games | **Not tested enough.** Reports are very welcome |
 
-**Next:** steering and braking earlier, the AI finishing a trip on its own, and moving the workouts and the shooting ranges from test scripts into the app.
+**Next:** trying the goals without AI in the real game, the AI finishing a trip on its own, and moving the shooting ranges from test scripts into the app.
 
 ## Help build it
 
@@ -56,13 +59,17 @@ Setup takes a few commands: [CONTRIBUTING.md](CONTRIBUTING.md). If you like the 
 
 ## Screenshots
 
-| AI providers and models | Behaviour | Footage lab | About |
-|---|---|---|---|
-| ![AI tab](docs/screenshots/ai-providers.png) | ![Behaviour tab](docs/screenshots/behaviour.png) | ![Lab tab](docs/screenshots/lab.png) | ![About box](docs/screenshots/about.png) |
+| List of goals | AI providers and models | Behaviour |
+|---|---|---|
+| ![Goals tab](docs/screenshots/goals.png) | ![AI tab](docs/screenshots/ai-providers.png) | ![Behaviour tab](docs/screenshots/behaviour.png) |
+
+| Footage lab | Criminal profile | About |
+|---|---|---|
+| ![Lab tab](docs/screenshots/lab.png) | ![Criminal profile page](docs/screenshots/criminal-profile.png) | ![About box](docs/screenshots/about.png) |
 
 ![HUD calibration: drag the minimap box, click the player arrow and the route line](docs/screenshots/calibrate.png)
 
-The video in these screenshots is real PS5 footage of GTA VI, captured from the Asobi (Remote Play) window while Leonida's own steering was riding the bike with a virtual DualSense through VIIPER. The minimap box, route arrow and compass pin are Leonida's own detection on that frame; the queue and session numbers are example values. Regenerate them with `.venv\Scripts\python docs\make_screenshots.py --frames <folder of captured .png frames>` (without `--frames` a generated demo frame is used). Only the screenshots are in the repo, not raw game captures.
+The window is the real one; the picture of the road in it is drawn, and the queue and the numbers are examples. The minimap box, the route arrow and the compass pin are Leonida's own detection on that picture. `.venv\Scripts\python docs\make_screenshots.py` makes them again. No picture of a game belongs in this repository.
 
 The code, the two loops and what each file does: **[docs/architecture.md](docs/architecture.md)**.
 
@@ -73,16 +80,18 @@ The code, the two loops and what each file does: **[docs/architecture.md](docs/a
 3. **Connect to the PS5** with a Remote Play app (PS Remote Play, Asobi, chiaki-ng) and start the game. Turn your own controller off, so that Leonida's becomes player 1.
 4. **Check the picture**: Leonida finds the Remote Play window by itself and shows it. The red corners should sit around the minimap. For a capture card, pick it in the **Capture** tab.
 5. **Check the controller**: untick **Dry run**, open the **Controls** tab, choose **DualSense · VIIPER** and press **Test input → START → Press once**. The game's pause menu should open. This costs nothing.
-6. **Choose the AI**: without one, Leonida shows the picture and can test the controller, but it does not play. In the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
-7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI, but presses nothing.
+6. **Choose the AI**, unless [goals without AI](#goals-without-ai-gta-vi) are enough for you: those need no key. In the **AI** tab, paste your own API key (the provider charges you for its use) or pick a local model.
+7. **Say what you want** in the **Mission** tab, for example `Go to the nearest gym`, and press **Start**. Beside a goal that costs nothing you see **no AI needed**. Dry run is on again at every launch: with it on, Leonida watches and plans, which also uses the AI for the other goals, but presses nothing.
 
 **Check my setup** at the top of the window does these checks for you: it says in green, yellow or red what is there and how to fix the rest. It opens by itself at the very first start, presses nothing, installs nothing and costs nothing.
 
 **F12** or the red button lets go of all controls at once.
 
+**The window** has seven tabs: **Mission** (what to do now, guides, the queue), **Goals** (a list without AI), **Capture** (picture and game), **Controls** (controller, autodrive, quick reactions, cabs, saving), **Behaviour**, **AI** (key, model, limits) and **Lab**. Everything can be reached with the Tab key and has a name for screen readers. On a small screen the tabs scroll.
+
 ## Download (Windows)
 
-The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need **VIIPER** for the virtual controller (`winget install Alia5.VIIPER`) and an AI: your own key, or a local model.
+The easiest way is the packaged app: download `Leonida-<version>-windows-x64.zip` from the [latest release](https://github.com/comfuzio/leonida-and-the-300-spartans/releases/latest), unzip it anywhere you can write to (e.g. `Documents\Leonida`), and run `Leonida.exe`. No Python is needed. You still need **VIIPER** for the virtual controller (`winget install Alia5.VIIPER`) and, for everything but the goals without AI, your own key or a local model.
 
 - Windows may show a SmartScreen warning because the app is not code-signed yet: choose **More info → Run anyway**.
 - The packaged app updates itself from **About** (see [Updates](#updates)).
@@ -310,7 +319,7 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 
 Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
 grabs the character or it takes too long, Leonida stops, lets go of everything and says why in the log. **Resume** tries it
-again. It does not hand over to the AI by itself, takes no vehicle
+again, or goes on with the next goal of a list. It does not hand over to the AI by itself, takes no vehicle
 that is not yours, buys nothing except the cab and the fuel, and does not fight. Any word more in
 the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
 would do first. Not tried in the game yet.
@@ -344,6 +353,31 @@ nearest ...` take a cab by themselves only when **Take a cab when it is too far 
 `Take a cab ...` always may. These limits do not count for cabs that the AI books. Leonida opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
 when the game says "to get in your ride", or right beside the icon when only one car is there. During the ride it presses
 nothing, so no extras are paid. It never books a second cab for the same goal. Built from public pictures and guides.
+
+### A list of goals (Goals tab)
+
+Put goals without AI one after the other, for example `Go to the nearest gym`, `Work out`, `Save my game`, and press **Start the
+list**. Leonida goes on only when the picture shows that a goal is done.
+
+- You choose how many times it does the list, the time at which no new goal begins, and whether it goes on or stops when a goal
+  has failed twice. The place in the list is kept when you close the app.
+- **When to stop.** Leonida stops and pauses the game after an arrest, a death or a wanted star, when the picture or the controller
+  is gone, when nothing on the screen has changed for some minutes (you choose how many), and as soon as you press something on your own controller, if it
+  is connected to this PC. This counts for every goal without AI. **Resume** goes on.
+- **Morning report**: what was done when, what failed and why, and what it cost, with a picture at the end of every goal. It stays on
+  this PC. You choose how much space the pictures may take; the oldest go first.
+- **Criminal profile**: a small calculator for what moves Jason's and Lucia's profile, with unofficial numbers from players. It
+  warns before "irredeemable", which cannot be undone. Leonida commits no crime because of this page.
+
+Not tried in the game yet: stay near it the first times.
+
+### Quick reactions (Controls tab)
+
+Some things cannot wait for the AI or the next step. Leonida acts once, only after it has seen the sign in several pictures, and
+then looks again. They do nothing in a dry run, when paused, or while you have the controller.
+
+- **Let go at once when thrown off the bike** (on at first).
+- **Get up at once**, and **"Wasted": let go** (off at first, until somebody has checked them with real pictures).
 
 ## Choosing the AI (AI tab)
 
@@ -432,7 +466,7 @@ The same works from the command line, with the keys saved in the app:
 - **IGN does not let AI fetchers read its pages at all**, so use **Paste guide**: open the guide in your own browser, press Ctrl+A then Ctrl+C, and press **Paste guide** (Mission tab, next to Fetch). Leonida keeps the page's headings, so it can pick the right entry ("#12") later. The address in the box is kept as the source.
 - If **Find guides** reports that your Anthropic organization limits web-search domains, Leonida retries without its site list and keeps only results from known guide sites.
 - Single-player only. Using automation online may break the game's terms.
-- **Crash or freeze**: Leonida writes `crash.log` in its log folder (Capture tab → Open log folder). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports. A session log is limited to twice 10 MB; the oldest part is dropped.
+- **Crash or freeze**: Leonida writes `crash.log` in its log folder (**Open log folder**, below the log). It records crashes, errors, and what was running if the window stopped responding for 10 s. Please attach it to bug reports. A session log is limited to twice 10 MB; the oldest part is dropped.
 - **"No virtual controller"**: Leonida cannot reach VIIPER, so nothing it chooses reaches the game. Start VIIPER from the Start menu. If it is not there, run `winget install Alia5.VIIPER` and restart Windows. On [Linux](#linux) the message says what to do. `VIGEM_ERROR_BUS_NOT_FOUND` means that a ViGEmBus controller is selected without its driver: choose a VIIPER one instead.
 
 ## Contributing
@@ -488,4 +522,4 @@ Wheelies: Leonida's own code, inspired by ["Learning Bicycle Stunts"](https://fa
 
 Released under the [MIT License](LICENSE). Copyright © 2026 comfuzio.
 
-This is an independent fan project. It is **not affiliated with, endorsed by or sponsored by** Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, Microsoft, Elgato/Corsair or Anthropic. All trademarks belong to their owners. Game names are used only to describe compatibility. Leonida contains no game files and changes none; the screenshots here show the game, whose pictures belong to Rockstar Games. Use it at your own risk and within the terms of the games and services you use.
+This is an independent fan project. It is **not affiliated with, endorsed by or sponsored by** Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, Microsoft, Elgato/Corsair or Anthropic. All trademarks belong to their owners. Game names are used only to describe compatibility. Leonida contains no game files and changes none, and the pictures here are drawn. Use it at your own risk and within the terms of the games and services you use.

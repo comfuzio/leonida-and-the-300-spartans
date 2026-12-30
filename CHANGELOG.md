@@ -4,6 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **README and pictures match the app again**: the tabs, the list of goals, what works without AI. The pictures show the real window with a drawn road; none shows the game any more.
 - **A quicker start.** The library of the AI provider is loaded after the window is there, and only with a key: before, every start waited for it. Reading distances on the map takes a quarter of the time. The tests can share the processors (`pytest -n auto`).
 - **The whole app by keyboard and with a screen reader.** Tab reaches every control and never gets stuck, and you can see where it is. Every control has a name. In the minimap calibration the arrows move a cross and Space presses, so the box can be drawn without a mouse. Small text and the edges of check boxes and fields have more contrast.
 - **Repairs for the first start.** The window fits on a laptop whose display is enlarged to 125, 150 or 175 % (before, it needed 1360 rows and Start and Emergency release could lie below the edge). Keeping distance works when the folder or the Windows user name has Greek, Cyrillic or other such letters in it. A capture card that is missing or in use no longer freezes the window; it stays chosen when it is unplugged, and one that is plugged in later appears in the list. A key with a foreign letter or text around it is refused at once.
