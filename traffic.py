@@ -504,12 +504,14 @@ class Traffic:
         lately = [(t, gap) for t, gap in self._glimpses if now - t < GLIMPSE_S]
         if lately and now >= self._ignore_until:
             t, gap = lately[-1]
+            if len(lately) > 2 and self._speed < 0.6 and self.ahead is not None and np.median([g for _, g in lately]) < 2 * STOP_GAP:
+                self._wait_on(now)  # it stands behind something, further off than usual: then it may steer round it or ask
             gap -= 0.5 * self._fast * (now - t + self._late)  # it may drive away as well
             most = min(most, max(CREEP, math.sqrt(2 * 0.6 * STOP_MS2 * max(0.0, gap - STOP_GAP / 2))))
         gas = min(gas, max(0.26, most / PER_GAS))  # a steady little gas holds that speed; to and fro would lose it
         if self._fast > 1.15 * most:
             gas = 0.0
-            if self._fast > 1.3 * most and (len(lately) > 1 or abs(self._steer) > 0.45):  # one look alone can be wrong
+            if self._fast > 1.3 * most and self._speed > 0.3 and (len(lately) > 1 or abs(self._steer) > 0.45):  # one look alone can be wrong
                 stop = max(stop, min(1.0, 0.25 * (self._fast - most)))
         return gas, stop
 
