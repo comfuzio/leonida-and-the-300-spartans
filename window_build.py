@@ -47,12 +47,104 @@ def _form() -> QFormLayout:
     return f
 
 
+def _scrolled(page: QWidget) -> QScrollArea:
+    """A tab that scrolls when the window is low: at 150 % scaling a laptop has only 720 rows, and all controls must stay on it."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setWidget(page)
+    area.viewport().setAutoFillBackground(False)
+    page.setAutoFillBackground(False)
+    page.setMinimumWidth(1)  # as wide as the tab, never wider: nothing scrolls sideways
+    return area
+
+
+class Tabs(QTabWidget):
+    """Tabs whose pages scroll. Everybody else goes on speaking of the pages, or of something on one."""
+
+    def add(self, page: QWidget, name: str) -> None:
+        self.addTab(_scrolled(page), name)
+
+    def currentWidget(self) -> QWidget | None:
+        area = super().currentWidget()
+        return area.widget() if isinstance(area, QScrollArea) else area
+
+    def indexOf(self, widget: QWidget) -> int:
+        while widget is not None:
+            at = super().indexOf(widget)
+            if at >= 0:
+                return at
+            widget = widget.parentWidget()
+        return -1
+
+    def setCurrentWidget(self, widget: QWidget) -> None:
+        self.setCurrentIndex(self.indexOf(widget))
+
+
+class SourceBox(QComboBox):
+    """Where the picture comes from. Opening the list looks for cards that were plugged in later."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.addItem("Viewer / game window", "window")
+        self.look()
+
+    def look(self) -> None:
+        for name in list_capture_devices():
+            if self.findData(CARD_PREFIX + name) < 0:
+                self.addItem(f"Capture device: {name}", CARD_PREFIX + name)
+
+    def showPopup(self) -> None:
+        self.look()
+        super().showPopup()
+
+
+class LeftSide(QWidget):
+    """The picture and the tiles. When it gets narrow, the drawing of the controller goes first."""
+
+    PAD_FROM = 1000
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pad_card: QWidget | None = None
+        self.setMinimumWidth(500)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if self.pad_card is not None:
+            self.pad_card.setVisible(self.width() >= self.PAD_FROM)
+
+
+class RightSide(QWidget):
+    """Tabs, buttons and the log. In a low window the log goes without its title and buttons, so that the tabs keep some room."""
+
+    LOW = 640
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.extras: list[QWidget] = []
+        self.log: QWidget | None = None
+        self.setMinimumWidth(440)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        for w in self.extras:
+            w.setVisible(self.height() >= self.LOW)
+        if self.log is not None:  # a third of what there is to spare; the tabs scroll, so they can give some
+            self.log.setMinimumHeight(max(44, min(180, 44 + (self.height() - self.LOW) // 3)))
+
+
 class BuildPart:
     # -------------------------------------------------------------------- UI
     def _build_ui(self) -> None:
         root = QWidget()
         root.setObjectName("root")
-        self.setCentralWidget(root)
+        everything = QScrollArea()  # a very small screen, or 200 %: scroll rather than hide the buttons below its edge
+        everything.setWidgetResizable(True)
+        everything.setFrameShape(QFrame.Shape.NoFrame)
+        everything.setWidget(root)
+        self.setCentralWidget(everything)
         outer = QVBoxLayout(root)
         outer.setContentsMargins(20, 14, 20, 20)
         outer.setSpacing(14)
@@ -94,7 +186,7 @@ class BuildPart:
         outer.addWidget(split, 1)
 
         # ---- left: video + stat tiles
-        left = QWidget()
+        left = LeftSide()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(14)
@@ -115,20 +207,20 @@ class BuildPart:
         pad_card.body.addWidget(self.pad_view)
         pad_card.setFixedHeight(ui.TILE_HEIGHT)
         tiles.addWidget(pad_card, 0, 4)
+        left.pad_card = pad_card
         for c in range(4):
             tiles.setColumnStretch(c, 1)
         ll.addLayout(tiles)
         split.addWidget(left)
 
         # ---- right: settings tabs, controls, log
-        right = QWidget()
-        right.setMinimumWidth(440)
+        right = RightSide()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(14)
 
         cfg_card = ui.Card(margins=14)
-        tabs = self.tabs = QTabWidget()
+        tabs = self.tabs = Tabs()
         cfg_card.body.addWidget(tabs)
 
         mission = QWidget()
@@ -207,8 +299,8 @@ class BuildPart:
         mf.addRow("Queue", self.queue_list)
         mf.addRow("", q_row)
         mf.addRow("", self.queue_status)
-        tabs.addTab(mission, "Mission")
-        tabs.addTab(self._build_goal_list(), "Goals")
+        tabs.add(mission, "Mission")
+        tabs.add(self._build_goal_list(), "Goals")
 
         setup = QWidget()
         sf = _form()
@@ -239,11 +331,10 @@ class BuildPart:
             game_btns.addWidget(b)
         game_btns.addStretch(1)
         self.game.setToolTip("Game-specific window matches, map/autodrive controls and HUD notes for the AI")
-        self.source = QComboBox()
-        self.source.addItem("Viewer / game window", "window")
-        for name in list_capture_devices():
-            self.source.addItem(f"Capture device: {name}", CARD_PREFIX + name)
-        saved_src = self.settings.value("source", "window")
+        self.source = SourceBox()
+        saved_src = str(self.settings.value("source", "window"))
+        if self.source.findData(saved_src) < 0 and saved_src.startswith(CARD_PREFIX):  # keep the choice: it may only be unplugged
+            self.source.addItem(f"Capture device: {saved_src[len(CARD_PREFIX):]}", saved_src)
         self.source.setCurrentIndex(max(0, self.source.findData(saved_src)))
         self.source_hint = QLabel()
         self.source_hint.setObjectName("hint")
@@ -276,7 +367,7 @@ class BuildPart:
         self.calibrate_btn.clicked.connect(self.on_calibrate)
         roi_row.addWidget(self.calibrate_btn)
         sf.addRow("Minimap box", roi_row)
-        tabs.addTab(setup, "Capture")
+        tabs.add(setup, "Capture")
 
         controls = QWidget()
         cf = _form()
@@ -447,7 +538,7 @@ class BuildPart:
         self.test_press_btn.clicked.connect(self._test_press)
         self.test_combo_btn.clicked.connect(self._test_combo)
         self.unplug_btn.clicked.connect(self.on_unplug_clicked)
-        tabs.addTab(controls, "Controls")
+        tabs.add(controls, "Controls")
 
         # ---- Behaviour: polite interactions, de-escalation, character care, character switching
         beh = QWidget()
@@ -527,12 +618,8 @@ class BuildPart:
         bh_hint.setWordWrap(True)
         bf.addRow("", bh_hint)
         self._fill_characters(bcfg.current_character)
-        scroll = self.behaviour_tab = QScrollArea()  # taller than the other tabs: scroll instead of growing
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(beh)
-        scroll.viewport().setAutoFillBackground(False)
-        tabs.addTab(scroll, "Behaviour")
+        self.behaviour_tab = beh
+        tabs.add(beh, "Behaviour")
 
         ai = self.claude_tab = QWidget()
         af = _form()
@@ -637,7 +724,7 @@ class BuildPart:
         af.addRow("", learned_row)
         af.addRow("Your tips", self.notes_btn)
         self._ai_form = af
-        tabs.addTab(ai, "AI")
+        tabs.add(ai, "AI")
 
         lab_w = self.lab_tab = QWidget()
         lf = _form()
@@ -724,8 +811,8 @@ class BuildPart:
         lf.addRow("Trophies", th_row)
         lf.addRow("Note", note_row)
         lf.addRow("Replay", run_row)
-        tabs.addTab(lab_w, "Lab")
-        rl.addWidget(cfg_card)
+        tabs.add(lab_w, "Lab")
+        rl.addWidget(cfg_card, 3)
 
         ctl = ui.Card("Control", margins=14)
         self.dry_run = QCheckBox("Dry run - watch and plan only, send no controller input")
@@ -758,6 +845,7 @@ class BuildPart:
         log_head.addStretch(1)
         log_card.body.addLayout(log_head)
         self.log_view = ui.LogView()
+        right.log = self.log_view
         log_card.body.addWidget(self.log_view, 1)
         self.logs_btn = _button("Open log folder", "", 32)
         self.logs_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_DIR))))
@@ -779,6 +867,7 @@ class BuildPart:
             b.setMinimumHeight(36)
             log_btns.addWidget(b, 1)
         log_card.body.addLayout(log_btns)
+        right.extras = [log_title, self.clear_log_btn, self.report_btn, self.progress_btn, self.logs_btn]
         rl.addWidget(log_card, 1)
 
         split.addWidget(right)

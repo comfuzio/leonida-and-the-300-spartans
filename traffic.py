@@ -60,7 +60,8 @@ def _part_of(b: Box, own: Box) -> bool:
 
 class Detector:
     def __init__(self, path: Path = MODEL_FILE) -> None:
-        self.net = cv2.dnn.readNet(str(path))
+        # From memory: OpenCV cannot open a path with, say, Greek letters in it on Windows.
+        self.net = cv2.dnn.readNetFromONNX(np.frombuffer(path.read_bytes(), np.uint8))
         grid = []
         for stride in (8, 16, 32):
             n = SIZE // stride
