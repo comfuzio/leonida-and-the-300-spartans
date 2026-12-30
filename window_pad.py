@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QMessageBox
 import capture
 from autodrive import ROLL_GAS, combo_text, press_plan
 from controller import Controller, PAD_LABELS
-from copilot import Copilot
+from copilot import Copilot, PlayerWatch
 from profiles import parse_combo
 
 
@@ -38,8 +38,9 @@ class PadPart:
                 or self.controller.pad_type != pad_type):
             if self.controller is not None:
                 self.controller.close()
-            if self.copilot is not None and not want_dry:
-                self.copilot.expect_virtual_pad()  # never read Leonida's own pad back as "the player"
+            for reads in (self.copilot, self.player_watch):
+                if reads is not None and not want_dry:
+                    reads.expect_virtual_pad()  # never read Leonida's own pad back as "the player"
             self.controller = Controller(dry_run=want_dry, pad_type=pad_type)
             if self.controller.dry_run:
                 why = "" if want_dry else f" ({self.controller.error})"
@@ -163,6 +164,23 @@ class PadPart:
             self._unplug_pad()  # never pull the pad out from under a run
 
     # ------------------------------------------------------------ co-pilot
+    def _watch_player(self, on: bool) -> None:
+        """For goals without AI when the co-pilot is off: notice that the player presses something."""
+        if not on:
+            watch, self.player_watch = self.player_watch, None
+            if watch is not None:
+                watch.stop()
+            return
+        if self.copilot is not None or self.player_watch is not None:
+            return
+        if self.controller is not None and not self.controller.dry_run:
+            self._unplug_pad()  # plugged in again in a moment, so that it can be told from the player's
+        self.player_watch = PlayerWatch(self.bridge.log.emit)
+        self.player_watch.start()
+        if not self.player_watch.ready.wait(3.0):
+            self._log("WARNING: Your own controller cannot be watched. Press Stop or F12 to stop Leonida.")
+            self._watch_player(False)
+
     def _start_copilot(self) -> None:
         if self.copilot is not None:
             return

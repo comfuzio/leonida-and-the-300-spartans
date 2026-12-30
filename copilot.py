@@ -195,6 +195,7 @@ class Copilot:
         self.opened: PadInfo | None = None
         self.error = ""
         self._reopen = False
+        self.ready = threading.Event()  # it knows which controllers were there before Leonida's own
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -233,6 +234,7 @@ class Copilot:
             self.log(self.error)
             return
         self._known_ids = {p.instance_id for p in reader.pads()}
+        self.ready.set()
         last_scan = 0.0
         try:
             while not self._stop.is_set():
@@ -275,8 +277,11 @@ class Copilot:
             pick = next((p for p in self.pads if self.prefer_name and p.name == self.prefer_name), self.pads[0])
             if reader.open(pick.instance_id):
                 self.opened = reader.opened
-                self.log(f"Co-pilot: reading your controller '{self.opened.name}'. Touch it to take over; "
-                         f"it goes back to the AI after {self.mixer.idle_s:g} s without input, or hold L3+R3.")
+                self._say_opened()
+
+    def _say_opened(self) -> None:
+        self.log(f"Co-pilot: reading your controller '{self.opened.name}'. Touch it to take over; "
+                 f"it goes back to the AI after {self.mixer.idle_s:g} s without input, or hold L3+R3.")
 
     def _announce(self, who: str) -> None:
         if who == "player":
@@ -287,3 +292,17 @@ class Copilot:
             self.on_change(who)
         except Exception:  # noqa: BLE001
             log.exception("co-pilot callback failed")
+
+
+class PlayerWatch(Copilot):
+    """Only notices that the player presses something on their own controller, so that a goal without AI can stop at
+    once. Nothing is passed on. A controller that is connected straight to the console cannot be seen from here."""
+
+    def __init__(self, log_fn: Callable[[str], None] = lambda m: None, reader_factory: Callable[[], object] = SdlPadReader) -> None:
+        super().__init__(lambda: None, log_fn=log_fn, idle_s=1.0, reader_factory=reader_factory)
+
+    def _say_opened(self) -> None:
+        self.log(f"Leonida stops as soon as you press something on '{self.opened.name}'.")
+
+    def _announce(self, who: str) -> None:
+        """The agent says what it does about it."""

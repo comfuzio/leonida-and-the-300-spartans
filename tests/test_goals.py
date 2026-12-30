@@ -475,7 +475,8 @@ def test_after_an_interruption_it_goes_on_and_arrives(town, what):
                 t.a.set_paused(False)
     t = town(MARKER, each=each)
     said = t.play()
-    assert said.startswith("DONE") and any("beginning again" in s for s in t.logs), t.logs
+    # The player's own hands stop it; only Resume goes on.
+    assert said.startswith("DONE") and any(("you took the controller" if what == "player" else "beginning again") in s for s in t.logs), t.logs
 
 
 def test_nothing_set_too_far_or_unclear(town, tmp_path):

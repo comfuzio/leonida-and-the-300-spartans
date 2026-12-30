@@ -83,6 +83,19 @@ class GoalListPart:
         self.gl_fail.setAccessibleName("What to do when a goal fails twice")
         box.addWidget(self.gl_fail)
 
+        self.gl_still = QSpinBox()
+        self.gl_still.setRange(0, 30)
+        self.gl_still.setPrefix("Stop when nothing moves for ")
+        self.gl_still.setSuffix(" min")
+        self.gl_still.setSpecialValueText("Do not stop when nothing moves")
+        self.gl_still.setValue(int(self.settings.value("goals_still_min", 2)))
+        self.gl_still.setAccessibleName("Stop when nothing on the screen changes for so many minutes")
+        self.gl_still.setToolTip("Every goal without AI stops and pauses the game after an arrest, a death or a wanted star, when the "
+                                 "picture or the controller is gone, when nothing changes for so long, and as soon as you press "
+                                 "something on your own controller (if it is connected to this PC).")
+        self.gl_still.valueChanged.connect(lambda v: self.settings.setValue("goals_still_min", v))
+        box.addWidget(self.gl_still)
+
         self.gl_place = QLabel()
         self.gl_place.setObjectName("hint")
         self.gl_place.setWordWrap(True)
