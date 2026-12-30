@@ -40,6 +40,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake. Slower and earlier when the road is hard to see. `tools/sim/drive.py --in dark` tries that |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `shooting_range.py`, `range_plan.py`, `range_losses.py`, `tools/range_sim.py` | Groundwork, not used by the app yet: whom to shoot at a range and when; the fixed groups, learned by watching a round once; and a pretended range to try both |
+| `hunting.py`, `assets/gta_vi_hunting.json` | Groundwork, not used by the app yet: the hunting missions, the animals, what the guides say and how certain it is |
 | `criminal_profile.py`, `profile_dialog.py`, `profile_popups.py` | GTA VI's criminal profile: a calculator with unofficial numbers, its page, and counting the game's pop-ups (off at first) |
 | `range_place.py` | Groundwork as well: compares the view with a start picture and gives the steps and degrees back that the character has moved |
 | `range_aim.py`, `tools/range_hard.py` | Groundwork as well: one closed aiming loop that learns the stick in every round and checks every shot, and a pretended range about as hard as the real one to try it |

@@ -71,7 +71,7 @@ def pyinstaller() -> Path:
         args += ["--exclude-module", f"PySide6.{qt}"]
     for name in ("README.md", "LICENSE", "CHANGELOG.md"):
         args += ["--add-data", f"{ROOT / name}{sep}."]
-    for name in ("gta_vi_places.json", "gta_vi_criminal_profile.json", "yolox_nano.onnx", "yolox_LICENSE.txt"):
+    for name in ("gta_vi_places.json", "gta_vi_criminal_profile.json", "gta_vi_hunting.json", "yolox_nano.onnx", "yolox_LICENSE.txt"):
         args += ["--add-data", f"{ROOT / 'assets' / name}{sep}assets"]
     PyInstaller.__main__.run(args)
     exe = DIST / "Leonida" / exe_name()
