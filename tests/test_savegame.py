@@ -1,6 +1,8 @@
 """Saving, with a drawn pause menu that answers the buttons. How the real one looks and moves was only read about, so it is
 drawn in several ways. What counts: no other save is ever overwritten, and Square is never pressed."""
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
@@ -141,15 +143,20 @@ class Menu:
         return f
 
 
-def play(m, slot=OURS, late=0.15, rate=20, seconds=200):
-    s, t, later, key, shown = Saver(slot, 0.0), 0.0, [], None, None
+def play(m, slot=OURS, late=0.15, rate=20, seconds=300, cover=None, frozen=0.0):
+    """``cover``: changes the picture for 0.6 s after the last Cross; ``frozen``: no new picture for so long then."""
+    s, t, later, key, shown, last = Saver(slot, 0.0), 0.0, [], None, None, None
     while not s.done and t < seconds:
         while later and later[0][0] <= t:
             m.tap(later.pop(0)[1])
         now = (m.at, m.t, m.e, m.i, m.answer, tuple(m.slots))
-        fresh = now != key
-        if fresh:
-            key, shown = now, m.picture()
+        if s.asked and last is None:
+            last = t
+        hidden = cover is not None and last is not None and t - last < 0.6
+        now = (*now, hidden)
+        fresh = last is None or t - last > frozen  # a stream goes on when nothing moves
+        if now != key and fresh:
+            key, shown = now, cover(m.picture()) if hidden else m.picture()
         p = s.update(shown, t, fresh)
         assert p.lx == p.ly == p.lt == p.rt == 0 and p.keep == ""
         if p.press:
@@ -245,6 +252,61 @@ def test_an_unclear_list_ends_it(slots, why):
     assert not s.ok and why in s.why and not m.saved and m.at == "game"
 
 
+FAR = [f"{n}%" for n in ("Boat Trip 51", "Old Harbour 7", "Muscle Sands 12", "Zenith Plaza 48", "Quiet Lagoon 63", "Fast Money 71", "Iron Gate 82",
+                         "Coral Road 87", "Pink Sunset 93", "Deep Water 96", "Wild Card 97")]
+
+
+@pytest.mark.parametrize("wrap", (True, False))
+@pytest.mark.parametrize("first", (0, 8))
+@pytest.mark.parametrize("slots", ([OURS, *FAR, OURS], [OURS, *FAR[:4], OURS, *FAR[4:]], [OURS + " 12/24", *FAR, OURS + " 12/29"], [OURS, *["Empty"] * 6, *FAR[:3], OURS],
+                                   [OURS, *FAR[:3], OURS, *FAR[3:6], OURS]), ids=("ends", "middle", "dates", "empty", "three"))
+def test_two_of_the_same_name_never_on_the_screen_together(slots, first, wrap):
+    m = Menu(slots, wrap=wrap, first=first)
+    s = play(m)
+    assert not s.ok and not m.saved and "once" in s.why + s.why.replace("more than one", "once"), s.why
+
+
+@pytest.mark.parametrize("slots", ([FAR[0], *["Empty"] * 6, OURS], [OURS, *["Empty"] * 9], [f"Other Job {n}%" for n in (82, 87, 93, 96, 97)] + [OURS], [OURS], [OURS, FAR[0]]), ids=len)
+@pytest.mark.parametrize("wrap", (True, False))
+def test_rows_that_look_alike(slots, wrap):
+    m = Menu(slots, wrap=wrap)
+    s = play(m)
+    assert s.ok and m.saved == [OURS], (s.why, m.pressed)
+
+
+def box(f):
+    f = f.copy()
+    f[230:490] = 20
+    write(f, "Connection unstable", 400, 350, 22)
+    return f
+
+
+@pytest.mark.parametrize("cover", (lambda f: f * 0, lambda f: (f * 0.35).astype(np.uint8), lambda f: cv2.GaussianBlur(f, (0, 0), 6), box), ids=("black", "dim", "blurred", "box"))
+@pytest.mark.parametrize("lost", (True, False))
+def test_only_the_list_says_that_it_is_saved(cover, lost):
+    first = Menu()
+    play(first)
+    m = Menu(deaf=(first.pressed.index("A", len(first.pressed) - 1 - first.pressed[::-1].index("A")) + 1,) if lost else ())
+    s = play(m, cover=cover)
+    assert s.ok == bool(m.saved) and m.saved in ([], [OURS]), s.why
+    assert s.ok or lost
+
+
+def test_the_last_cross_is_not_repeated_on_a_picture_that_stands_still():
+    m = Menu()
+    s = play(m, frozen=5.0)
+    assert m.saved == [OURS] and m.at == "game" and not s.ok and "not clear" in s.why
+
+
+@pytest.mark.parametrize("said", ("DEL ETE SAVE7", "Hemove thIs save7", "Delete this save?", "Load this save?"))
+def test_a_badly_read_question_counts_as_the_wrong_one(said):
+    s = Saver(OURS, 0.0)
+    s.screen = savegame.Screen(lines=[menutext.Line(said, 400, 340, 200, 20, 0.7), replace(line(OURS), x=400, y=400)])
+    assert "something else" in s._question(savegame.Screen())
+    s.screen.lines[0] = replace(s.screen.lines[0], text="Overwrite this existing save?")
+    assert s._question(savegame.Screen()) == "ours"
+
+
 def test_without_a_name_nothing_is_pressed():
     m = Menu()
     assert not play(m, slot=" ").ok and not m.pressed
@@ -269,8 +331,12 @@ def test_a_blocked_button_never_leaves_the_controller():
     assert not pad.state.buttons
     pad.tap("X")
     pad.hold("X")
-    pad.set_state(type(pad.state)(buttons={"X", "A"}))
-    assert pad.state.buttons == {"A"}
+    assert not pad.state.buttons
+    pad.set_state(type(pad.state)(buttons={"X", "A"}))  # the player's own controller is another matter
+    assert pad.state.buttons == {"X", "A"}
+    pad.set_state(type(pad.state)())
+    pad.tap("X")
+    assert not pad.state.buttons
     pad.block()
     pad.tap("X")
     assert "X" in pad.state.buttons

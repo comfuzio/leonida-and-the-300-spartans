@@ -327,12 +327,27 @@ def test_no_price_no_cab(spoil):
     assert not c.ok and g.booking == 0 and not g.phone and "price was not readable" in c.why
 
 
-def test_the_price_changes_while_it_is_read():
-    """Then the readings do not agree, and the higher one counts."""
+@pytest.mark.parametrize("shift", (0, 1))
+def test_the_price_changes_all_the_time(shift):
     g = Street()
     draw = g.draw
-    g.draw = lambda *a: (setattr(g, "price", (46, 146)[round(g.t / 0.13) % 2]), draw(*a))[1]
+    g.draw = lambda *a: (setattr(g, "price", (46, 146)[(round(g.t / 0.13) + shift) % 2]), draw(*a))[1]
     assert not play(g).ok and g.booking == 0
+
+
+@pytest.mark.parametrize("after", range(1, 11))
+def test_the_price_goes_up_while_it_is_read(after):
+    g, seen = Street(), []
+    draw = g.draw
+
+    def picture(*a):
+        if g.phone == "rydeme" and g.buttons[g.button] == "Book Ryde":
+            seen.append(1)
+        g.price = 46 if len(seen) <= after else 146
+        return draw(*a)
+    g.draw = picture
+    play(g, stop=lambda g: g.booking and not g.phone)
+    assert not g.booking or g.price == 46
 
 
 def test_the_messages_are_told_apart():

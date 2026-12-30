@@ -187,7 +187,7 @@ class MovesPart:
                                                        self._frame_t or now)
         what = self.traffic.event(now)
         if what == "ask":
-            self._foot_event = (f"standing behind a {self.traffic.ahead.box.kind} for {ASK_S:.0f} s: at a red light or "
+            self._foot_event = (f"standing behind a {self.traffic.blocker} for {ASK_S:.0f} s: at a red light or "
                                 "in a queue keep follow_gps; if it is parked or broken down, use unstuck_reverse "
                                 "and then drive round it")
         elif what == "go":

@@ -7,7 +7,9 @@ import pytest
 from test_mapindex import write
 from test_savegame import bar, put
 
+import menutext
 from refuel import Refuel, gauge
+from savegame import Screen
 
 W, H = 1280, 720
 
@@ -154,6 +156,24 @@ def test_what_stops_it(how, why):
     s = play(g)
     assert not s.ok and why in s.why, s.why
     assert g.drove < (3 if how.get("spoil") == "rolls" else 0.5)
+
+
+@pytest.mark.parametrize("light", (0.3, 0.12))
+def test_a_rolling_vehicle_is_noticed_at_night(light):
+    g = Pump(spoil="rolls")
+    g.ground = (g.ground * light).astype(np.uint8)
+    s = play(g)
+    assert not s.ok and g.drove < 5, (s.why, g.drove)
+
+
+def test_two_marked_rows_are_not_clear():
+    g = Pump()
+    s = Refuel(0.0)
+    row = lambda text, y: menutext.Line(text, 100, y, 200, 20, 0.9)  # noqa: E731
+    s.screen = Screen(bars=[row("REFUEL", 60), row("REPAIR", 200)])
+    assert not s._chosen()
+    s.screen = Screen(bars=[row("REFUEL", 200)])
+    assert s._chosen()
 
 
 def test_a_full_tank_needs_nothing():

@@ -59,6 +59,7 @@ class GoalsPart:
             self._stopping = False
             self._brake_t, self._foot_brake, self._slowed = now, 0.0, False
             self._map_speed.reset()
+        rules.may_ride = self.goal.cab or self.cfg.cab_alone  # the player may change it meanwhile
         looked = self._look_where(frame, reading, now) if rules.looking else None
         cab = View(frame) if rules.looking and not driven else None
         do = rules.update(Seen(looked=looked, blind="blind" in self._told, minimap=self.gps.shown,

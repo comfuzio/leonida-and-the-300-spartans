@@ -366,14 +366,19 @@ class Cab:
         return self._no('the button "Book Ryde" was not recognised')
 
     def _cheap(self) -> Steps:
-        """Read the price in several pictures. Only when all that it may be is within the limit, the cab is booked."""
-        end, n, total, last = self.now + PRICE_S, 0, {}, -math.inf
+        """Read the price in several pictures. Only when all that it may be is within the limit, the cab is booked.
+        When one picture says too much and another does not, it counts again from there: the price may just have changed."""
+        end, n, total, last, too_much = self.now + PRICE_S, 0, {}, -math.inf, False
         while self.now < end:
             if self._fresh and self.view.button not in ("Book Ryde", ""):
                 return self._no("the chosen button changed while the price was read, so nothing was booked")
             if self._fresh and self.now - last >= LOOK_S / 2 and self.view.price:
-                n, last = n + 1, self.now
-                for v, like in self.view.price.items():
+                price = self.view.price
+                high = max(v for v, like in price.items() if like > max(price.values()) - NOT_SURE / 2) > self.limit
+                if n and high != too_much:
+                    n, total = 0, {}
+                n, last, too_much = n + 1, self.now, high
+                for v, like in price.items():
                     total[v] = total.get(v, 0.0) + like
                 if n == PRICES:
                     break
@@ -382,7 +387,7 @@ class Cab:
         if n < PRICES:
             return self._no("the price was not readable, so nothing was booked")
         may_be = [v for v, like in total.items() if like > total[best] - NOT_SURE / 2 * n]
-        if max(may_be) <= self.limit:
+        if max(may_be) <= self.limit and not too_much:
             self.log.append(f"Cab: it costs ${best}, and up to ${self.limit} is allowed.")
             return True
         if best > self.limit:

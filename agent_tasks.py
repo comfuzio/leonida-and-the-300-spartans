@@ -10,6 +10,7 @@ from agent_base import OFFER_S, PROMPT_OLD_S
 from cab import Cab
 from defence import MASH_S
 from goals import others, posture
+from savegame import Saver
 from vision_gps import steering_source
 
 
@@ -17,7 +18,7 @@ class TasksPart:
     # ------------------------------------------------------------- trouble with people
     def _menu_gone(self) -> None:
         """Square is only allowed again when the minimap is back for a while: a save menu may still be open."""
-        if not self.pad.blocked:
+        if not self.pad.blocked or isinstance(self.task, Saver) and not self.task.done:
             return
         now = time.monotonic()
         self._map_since = (self._map_since or now) if self.gps.shown else None
@@ -143,6 +144,8 @@ class TasksPart:
             return
         now = time.monotonic()
         if isinstance(task, Cab):
+            if self.goal is not None:  # both count at once when the player changes them
+                task.limit = self.cfg.cab_limit if self.goal.cab or self.cfg.cab_alone else 0
             boxes = self._look_around(frame, reading, now) if task.looks else None
             if boxes is not None:
                 task.see(boxes, posture(boxes))
