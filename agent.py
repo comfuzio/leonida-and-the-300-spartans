@@ -27,6 +27,7 @@ from defence import Danger
 from foot import ApproachController, TargetTracker, TrackResult, draw_target
 from goal_list import GoalList
 from goals import Goal
+from guard import Guard
 from homing import Hunt
 from ign_scraper import Guide
 from learned import LearnedSteps
@@ -48,6 +49,7 @@ from wheelie import Wheelie
 from workout import Workout
 from agent_autodrive import AutodrivePart
 from agent_goals import GoalsPart
+from agent_guard import GuardPart
 from agent_moves import MovesPart
 from agent_plan import PlanPart
 from agent_targets import TargetsPart
@@ -60,7 +62,7 @@ log = logging.getLogger(__name__)
 cv2.setNumThreads(min(4, cv2.getNumberOfCPUs()))
 
 
-class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePart):
+class Agent(GuardPart, PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePart):
     def __init__(self, cfg: AgentConfig, controller: Controller, brain: ClaudeBrain,
                  guide: Guide | None, cb: Callbacks, capture=None, queue: MissionQueue | None = None,
                  store: ProgressStore | None = None, recorder: SessionRecorder | None = None,
@@ -85,6 +87,7 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
         self._between: tuple[bool, str] | None = None  # how the last step of the list ended; the next one waits
         self._between_t = self._usual_t = 0.0
         self._goal_t = float("-inf")  # when the rules were asked last
+        self.guard, self._park = Guard(cfg.still_s), None  # stops a goal without AI when something goes wrong
         self._told: set[str] = set()  # for the rules: "arrived", "beside", "lost way"
         self._ended: tuple[bool, str] | None = None  # how the last workout or scan went
         self._stopping = False  # brake as soon as the normal camera is back
@@ -269,6 +272,7 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
             self.action, self._action_until = "wait", 0.0  # not started again by itself
 
     def set_paused(self, paused: bool) -> None:
+        self._park = None
         if paused:
             self._paused.set()
             self._cancel_macro()
@@ -287,6 +291,7 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
         """Latching emergency release: zero the pad and keep it zeroed until resumed."""
         self._estop.set()
         self._paused.set()
+        self._park = None
         self._cancel_macro()
         self.pad.release_all()
 
@@ -328,6 +333,8 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
                     self._frame_t = None
                     self._drop_task()
                     self._cancel_macro()  # its next button would come at a wrong moment
+                    self._watch_over(None, None, t0)
+                    self._park_on(None, False, False)
                     self._stop.wait(1.0)
                     continue
                 arrived, taken = getattr(cap, "frame_t", None), time.monotonic()
@@ -365,6 +372,10 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
                 blind = self._watch_picture(frame, fresh, t0, cap.source_name)
                 quick = False  # wake up for every new picture
                 players = self.copilot is not None and self.copilot.player_has_control
+                if self.goal is not None and players and not self._paused.is_set():
+                    self._park = None
+                    self._stop_safely("you took the controller", park=False)
+                self._watch_over(frame, blind, t0)
                 if players:
                     # The player is driving through the co-pilot (it writes the pad); the AI only watches.
                     if not self._player_drove:  # a plan asked for before the takeover is out of date
@@ -393,6 +404,10 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
                     self.look.reset()
                     self._warm_up_stuck()
                     label = "E-STOP" if self._estop.is_set() else "PAUSED"
+                elif self._park is not None:
+                    self._park_on(frame, fresh, blind is None and not self._no_pad and not behind)
+                    self._warm_up_stuck()
+                    label = "pausing the game"
                 elif self._no_pad:  # and no AI calls for buttons that nobody presses
                     self.pad.release_all()
                     self._cancel_macro()

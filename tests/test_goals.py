@@ -431,7 +431,7 @@ def test_it_stops_on_the_way(town, foot, change, why):
     if foot:
         t.a._destination = lambda *_: {"on_map": True, "near": False}
     said = t.play()
-    assert said.startswith("STOPPED") and why in said and t.pressed <= ({"RB"} if not foot else set())
+    assert said.startswith("STOPPED") and why in said and t.pressed <= ({"RB"} if not foot else set()) | ({"START"} if why == "police" else set())
     assert t.recorder.counts() == {"not_found": 1}
 
 
@@ -475,6 +475,9 @@ def test_after_an_interruption_it_goes_on_and_arrives(town, what):
                 t.a.set_paused(False)
     t = town(MARKER, each=each)
     said = t.play()
+    if what == "player":  # only Resume goes on after that
+        assert said.startswith("STOPPED") and "you took the controller" in said and t.a.paused
+        return
     assert said.startswith("DONE") and any("beginning again" in s for s in t.logs), t.logs
 
 

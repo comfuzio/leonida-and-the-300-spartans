@@ -30,7 +30,7 @@ from ai_providers import PROVIDERS, price_known
 from claude_brain import system_rules
 from profiles import parse_combo
 from controller import Controller, PadState
-from copilot import Copilot
+from copilot import Copilot, PlayerWatch
 from crashlog import SessionLog
 from goal_list import GoalList
 from goals import EXAMPLES, Goal, NoAI, understand
@@ -106,6 +106,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
         note_first_start(self.settings)
         self.bridge = Bridge()
         self.controller: Controller | None = None  # created at START, per the dry-run box
+        self.player_watch: PlayerWatch | None = None  # notices the player's own controller during goals without AI
         self.copilot: Copilot | None = None  # the player's own controller, passed through the virtual pad
         self.agent: Agent | None = None
         self.guide: Guide | None = None
@@ -424,6 +425,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
                           cab_limit=self.cab_limit.value(), cab_alone=self.cab_alone.isChecked(),
+                          still_s=60.0 * self.gl_still.value(),
                           save_slot=self.save_slot.text(), save_after=self.save_after.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
@@ -435,6 +437,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                     QMessageBox.warning(self, "Characters", f"Switch sequence for {ch.name}: {exc}")
                     self.tabs.setCurrentWidget(self.behaviour_tab)
                     return
+        self._watch_player(not self.dry_run.isChecked() and (goals is not None or self._simple_goal() is not None))
         if not self.dry_run.isChecked() and not self._pad_ready_or_dry_ok():
             return
         rules = system_rules(prof.button_legend, open_map, self.combo.text().strip(),
@@ -506,7 +509,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                            queue=self.queue if use_queue else None, store=self.store, recorder=self.recorder,
                            learned=self.learned,
                            guide_loader=self._load_guides, footage=self.footage, behaviour=bcfg,
-                           copilot=self.copilot, goal=goal, goals=goals, understand=lambda text: understand(text, game))
+                           copilot=self.copilot or self.player_watch, goal=goal, goals=goals, understand=lambda text: understand(text, game))
         self._live_behaviour = bcfg
         on = [r.label.lower() for r in bcfg.enabled_care()] + (["polite"] if bcfg.polite else []) + (
             ["de-escalate"] if bcfg.defuse else [])
@@ -556,6 +559,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
 
     @Slot()
     def on_agent_stopped(self) -> None:
+        self._watch_player(False)
         if self.unplug_after_run.isChecked():
             self._unplug_pad()
         else:
@@ -682,6 +686,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
             if self.agent:
                 self.agent.stop()
             self._stop_copilot()
+            self._watch_player(False)
             self.hotkey.stop()
         finally:
             if self.controller is not None:
