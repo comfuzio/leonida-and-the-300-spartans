@@ -222,7 +222,7 @@ def _likeness(g: np.ndarray) -> dict[str, np.ndarray]:
                            nonzeroRows=rows)[:rows, :columns]
         light = back(plain, where)
         spread = back(squares, where) - light * light / n
-        flat = spread < 0.05  # less than one level of grey: nothing is written there
+        flat = spread < 1e-3  # nothing is written there
         score = np.where(flat, 0.0, back(plain, letter) / np.sqrt(np.where(flat, 1.0, spread) * power))
         like[c] = np.maximum(like[c], score) if c in like else score
     return like
