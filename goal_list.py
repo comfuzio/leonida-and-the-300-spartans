@@ -85,7 +85,7 @@ class GoalList:
             out.stopped = str(d.get("stopped", ""))
             out.history = [Tried(str(t["text"]), int(t["round"]), float(t["began"]), float(t["ended"]), bool(t["ok"]), str(t["why"]))
                            for t in d.get("history", [])[-MOST_HISTORY:]]
-        except FileNotFoundError:
+        except FileNotFoundError:  # there is no list yet
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
             log.warning("The list of goals could not be read completely: %r", exc)
