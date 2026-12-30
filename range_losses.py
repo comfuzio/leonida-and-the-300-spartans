@@ -76,7 +76,7 @@ class Round:
                 elif "target" in d:
                     seen, aimed = (None if d.get(k) is None else float(d[k]) for k in ("seen", "aimed"))
                     out.targets.append(Target(d["target"], float(d["came"]), float(d["went"]), seen, aimed, float(d.get("off") or 0.0)))
-            except (ValueError, KeyError, TypeError, AttributeError):
+            except (ValueError, KeyError, TypeError, AttributeError):  # half a line, or none of ours: the others still count
                 continue
         return out
 
