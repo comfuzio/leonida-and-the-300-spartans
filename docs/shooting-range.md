@@ -71,7 +71,7 @@ Tried on the private pictures (**real**; the limits were chosen on the same pict
 | Wrong "sure" heads | none seen among the least certain ones; none in 408 pictures of other ranges |
 | Red spots of the hunting range | 289 sure spots in 408 pictures; the smallest animals stay "maybe" |
 | Wrong "sure" red spots | 19 in 874 pictures of **other** ranges (a red lamp, a blanket in a car, an orange cone), so this reader is only for the hunting range |
-| Display | read in about 9 of 10 pictures; the final scores agree with the written ones. 10 of 316 readings contradict the one before, and `plausible` refuses those. Bullets are often not read |
+| Display | read in about 9 of 10 pictures; the final scores agree with the written ones. 10 of 316 readings contradict the one before, and `plausible` refuses those. The bullets have their own digits and are read in every one of these pictures (see "Magazine and heads") |
 | Time | 0.02 s for a whole picture on the laptop, less when only a part is searched |
 
 ### Zombies, robbers and robots
@@ -147,6 +147,41 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 - No friend was hit in these 400 mixed rounds; before the last change (see "Tried on real pictures") it was two. With less room beside them it was 3 in 200.
 - A head shot now waits until the pictures show most of the way from the chest to the head, because the game slows the view on a target. That brings about 1,000 points in the median and fewer misses; where targets walk it costs about 400.
 - Slow motion is not used in these rounds. The loop learns its own speed for it, but **when** it is worth using is open.
+
+## Magazine and heads
+
+Two rules from a player's video guide by TheXclusiveAce (watched, nothing copied) that the loop did not have.
+
+**1. How many bullets are left, from the display.** The loop always believed in 33.
+
+- **Real:** the recorded weapons show up to 5 or 6 (the sniper), 20 or 33. The bullets are written in other, blocky digits than the rest, and the old reader got 65 of 126 right, 30 wrong and 31 not at all. The digits are now drawn in the code: all 126 right. The shapes were drawn after these same pictures, so eight other recordings were read as well: a number in all 846 pictures with a display, and the 201 of them looked at were all right.
+- **Loop:** two pictures in a row have to show the same number. The most it has seen is what fits in. Numbers from while it reloads, or from the moment of a shot, are not used. When a number cannot be read, it counts by itself as before. When a reload did not work, it notices.
+- **Simulated,** 20 rounds each without pictures, 70 s, median points:
+
+| The weapon holds | Aliens: believes 33 | reads it | Zombies: believes 33 | reads it | Robbers: believes 33 | reads it |
+|---:|---:|---:|---:|---:|---:|---:|
+| 33 | 10,338 | 10,338 | 9,525 | 9,525 | 8,212 | 8,212 |
+| 20 | 8,088 | 9,688 | 7,362 | 8,900 | 6,762 | 8,512 |
+| 6 | 1,125 | 9,675 | 938 | 8,662 | 975 | 8,350 |
+| 3 | 400 | 7,925 | 400 | 7,488 | 400 | 6,875 |
+
+- The left columns are too dark: an empty weapon does nothing here, while the game may reload by itself. Reloading takes 1.6 s for every weapon here, and shooting is equally quick; a real sniper is slower. So this does not say which weapon is best.
+- **Read from drawn pictures,** a weapon with 6: aliens 9,175 (5 rounds), robbers and officers 2,950 (15 rounds), no officer hit. The first try failed: in front of a bright sky the white digits were not read, and the loop stood there with an empty weapon. Two brighter levels repaired that. In front of a pure white cloud the number may still be missing; then the loop counts by itself.
+- With officers, 300 rounds without pictures: 2,088 points with 6 bullets, 2,175 with 33, no officer hit.
+
+**2. Only heads at x5.** In the simulation this **costs** points, so it is off (`Sharpshooter(heads_from=5)` turns it on). 30 rounds each, the same ones for every column, median points:
+
+| Range | Body, body, head (as now) | Heads only at x5 | From x3 | Always |
+|---|---:|---:|---:|---:|
+| Aliens | 9,600 | 8,375 | 6,575 | 4,200 |
+| Zombies | 9,800 | 7,975 | 5,838 | 2,925 |
+| Robbers | 8,388 | 7,825 | 5,162 | 2,588 |
+| Robots | 4,362 | 4,362 | 3,562 | 2,038 |
+| Robbers and officers, invented, walking | 2,925 | 2,712 | 2,400 | 1,188 |
+| Aliens, invented, walking | 4,800 | 4,888 | 4,088 | 2,775 |
+
+- Why: a head ends the target after one shot. Two shots at the body before it bring 50 points more, times five, and two more steps for the multiplier. Here the targets run out, not the time.
+- That is a **guess about the game**: it holds as long as the next group only comes when the last one is gone, and a third hit at the body ends a target. Real rounds would have to decide.
 
 ## Readers and loop together
 

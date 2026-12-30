@@ -33,6 +33,7 @@ class Glance:
     moved: tuple[float, float] | None = None  # degrees since the last picture; None: cannot tell
     points: int | None = None  # None: not read
     on_range: bool = True
+    bullets: int | None = None  # left in the magazine; None: not read
 
 
 class Look:
@@ -53,8 +54,8 @@ class Look:
         k = self.focal * W
         shift = (-k * math.tan(math.radians(way[0])), k * math.tan(math.radians(way[1]))) if way else (0.0, 0.0)
         found = self.follower.look(frame, now, shift)
-        return Glance([self._seen(o) for o in found], way, self._points(range_hud.read(frame), now),
-                      now - self._hud_at < self.GONE_S)
+        hud = self._believed(range_hud.read(frame), now)
+        return Glance([self._seen(o) for o in found], way, hud and hud.points, now - self._hud_at < self.GONE_S, hud and hud.bullets)
 
     def _seen(self, o) -> Seen:
         down, wide = BODY[self.kind]
@@ -68,7 +69,7 @@ class Look:
         # A friend is a friend even when the reader is not sure; a target has to be sure.
         return Seen(x, y, wide * o.size * point, False if not foe else True if o.sure else None, head - y, HEAD * o.size * point)
 
-    def _points(self, hud: range_hud.Hud | None, now: float) -> int | None:
+    def _believed(self, hud: range_hud.Hud | None, now: float) -> range_hud.Hud | None:
         if self._hud_at is None:
             self._hud_at = now
         if hud is None:
@@ -79,4 +80,4 @@ class Look:
             if len(self._other) < self.STUBBORN:
                 return None
         self._hud, self._other = hud, []
-        return hud.points
+        return hud

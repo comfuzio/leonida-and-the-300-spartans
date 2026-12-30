@@ -112,7 +112,8 @@ class Stick:
 class Sharpshooter(Marksman):
     """``update`` needs more than its parents: ``new``: there is a new picture; ``moved``: how far the view turned since the last one
     in degrees (None: cannot tell); ``mode``: "normal", "aim" or "focus"; ``points``: the score on the display (None: not read);
-    ``view``: where it looks compared with the start picture, if that could be told. It takes away what adds up over time."""
+    ``view``: where it looks compared with the start picture, if that could be told. It takes away what adds up over time;
+    ``bullets``: what the display says is left in the magazine (None: not read). How many fit in is learned from it."""
 
     REACH = 0.10  # s in which an error is to be gone
     FORGET = 0.3
@@ -130,8 +131,11 @@ class Sharpshooter(Marksman):
     KNOWN_S, GIVE_UP_S = 0.05, 0.4  # so long after a shot, and the delay, the score has to have changed; and then it was not readable
     AGAIN_S = 4 * PULSE_S  # s of measuring after two misses
 
-    def __init__(self, book: Book | None = None, watch: bool = False, stands: tuple[float, float] = (0.0, 0.0), name: str = "", **kw) -> None:
-        """``stands``: how far the view is turned at the start, compared with the start picture (range_place.compare)."""
+    def __init__(self, book: Book | None = None, watch: bool = False, stands: tuple[float, float] = (0.0, 0.0), name: str = "",
+                 heads_from: int | None = None, **kw) -> None:
+        """``stands``: how far the view is turned at the start, compared with the start picture (range_place.compare).
+        ``heads_from``: from this multiplier on aim at heads only. Players advise it for x5; in the simulation it costs points."""
+        self.heads_from = heads_from
         self.stick, self._stands, self._name = Stick(kw.pop("gain", 30.0), kw.pop("delay", 0.25)), stands, name
         super().__init__(book, watch, gain=1.0, delay=self.stick.delay, **kw)
 
@@ -150,6 +154,10 @@ class Sharpshooter(Marksman):
         self.noticed: list[tuple[float, float]] = []  # when a miss happened and when it was noticed
         self._diary, self._ids = Round(self._name), {}
         self._reload_from = 0.0
+        self._bullets: int | None = None  # what the newest picture said
+        self._fits: int | None = None  # the most that was ever in the magazine
+        self._shot_at: list[float] = []
+        self._reloaded = -9.0
         self._target = None
         self._i, self._hit_places, self._came_at, self._gone_at, self._since = 0, set(), None, None, 0.0
 
@@ -157,15 +165,20 @@ class Sharpshooter(Marksman):
 
     # ------------------------------------------------------------ one step
     def update(self, now: float, seen: list[Seen], on_range: bool = True, new: bool = False, moved: tuple[float, float] | None = None,
-               mode: str = "aim", points: int | None = None, view: tuple[float, float] | None = None) -> Command:
+               mode: str = "aim", points: int | None = None, view: tuple[float, float] | None = None,
+               bullets: int | None = None) -> Command:
         if self.active and on_range:
             self._new, self._moved, self._view, self._mode = new, moved, view, mode if new else self._mode
             if new:
                 self._look_at_score(now, points)
+                self._look_at_bullets(now, bullets)
         c = super().update(now, seen, on_range)
         if self.active:
             self.stick.pushes.append((now, *self._now))
+            if c.fire:
+                self._shot_at = [t for t in self._shot_at if now - t < 2.0] + [now]
             if c.reload:
+                self._reloaded = now
                 self._diary.reloads.append((round(now - self._begun, 2), round(now - self._begun + self.reload_s, 2)))
         return c
 
@@ -223,6 +236,21 @@ class Sharpshooter(Marksman):
         self._checked = now
         if self.stick.learn():
             self._learnt, self.delay = True, self.stick.delay
+
+    # ------------------------------------------------------------ the magazine
+    LATE = 0.1  # s: so near a shot it is not certain whether the picture counts it
+
+    def _look_at_bullets(self, now: float, bullets: int | None) -> None:
+        """The display knows better than counting: weapons hold different numbers, and a button may be lost. Two pictures have to agree."""
+        if bullets is None:
+            return
+        same, self._bullets = bullets == self._bullets, bullets
+        then = now - self.delay  # when the picture was true
+        if not same or then < self._reloaded + self.reload_s + self.LATE or any(abs(t - then) < self.LATE for t in self._shot_at):
+            return  # reloading, or just fired: it may be the number before or the one after
+        if self._fits is None or bullets > self._fits:
+            self._fits = self.magazine = bullets
+        self.shots = max(0, bullets - sum(t > then for t in self._shot_at))
 
     # ------------------------------------------------------------ what a shot did
     def _look_at_score(self, now: float, points: int | None) -> None:
@@ -361,7 +389,11 @@ class Sharpshooter(Marksman):
         return self.stick.speed(self._mode, 0)
 
     def _aim(self, tr: _Track) -> tuple[float, bool]:
-        return (0.0, False) if self.row else super()._aim(tr)  # after a miss: the easier one first
+        if self.row:
+            return 0.0, False  # after a miss: the easier one first
+        if tr.head and self.heads_from is not None and self.score.factor >= self.heads_from:
+            return tr.head, True
+        return super()._aim(tr)
 
     def _may_fire(self, now: float, tr: _Track) -> bool:
         if tr.unsure or self._pending is not None or now < self._pulse_end or not super()._may_fire(now, tr):

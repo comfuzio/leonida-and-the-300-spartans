@@ -10,7 +10,7 @@ import pytest
 
 sys.path[:0] = [str(p) for p in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parent.parent / "tools")]
 
-from range_drawings import write  # noqa: E402
+from range_drawings import blocks, write  # noqa: E402
 from range_hud import SHIFTS, H, Hud, W, change, plausible, read  # noqa: E402
 
 def display(points=2350, clock="00:41.270", factor=3, bar=0.4, eyes=7, bullets=28, shift=0, back=40) -> np.ndarray:
@@ -19,7 +19,7 @@ def display(points=2350, clock="00:41.270", factor=3, bar=0.4, eyes=7, bullets=2
     write(f, clock, 1000, 513 + shift, 14)
     write(f, str(eyes), 998, 418 + shift, 11)
     write(f, str(factor), 1002, 446 + shift, 12)
-    write(f, str(bullets), 985, 14, 10)
+    blocks(f, bullets, 983, 17)
     f[464 + shift:468 + shift, 893:893 + round(110 * bar)] = (170, 90, 240)
     return f
 
@@ -33,6 +33,28 @@ def test_everything_is_read(shift):
 @pytest.mark.parametrize("points", [0, 25, 175, 975, 4200, 7525, 11125])
 def test_points(points):
     assert read(display(points=points)).points == points
+
+
+def test_bullets():
+    """The digits are drawn with the reader's own shapes: this shows that they are kept apart, not that the game's look like this."""
+    for n in range(100):
+        assert read(display(bullets=n)).bullets == n
+    f = cv2.GaussianBlur(display(bullets=16), (0, 0), 0.6)
+    assert read(f).bullets == 16
+
+
+def test_a_number_without_its_last_digit_is_not_read():
+    f = display(bullets=16)
+    f[:40, 975:990] = 40
+    assert read(f).bullets is None
+
+
+def test_bullets_in_front_of_a_bright_sky():
+    for n in (0, 4, 6, 16, 28, 33):
+        f = display(bullets=n)
+        sky = np.random.default_rng(n).integers(205, 222, (60, 200, 3), np.uint8)
+        f[:60, 824:] = np.where(f[:60, 824:] > 240, f[:60, 824:], sky)
+        assert read(f).bullets == n
 
 
 def test_all_digits_at_full_hd():

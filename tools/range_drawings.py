@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import range_hud  # noqa: E402
 from range_targets import H, W  # noqa: E402
 
 K = 8  # drawn so much larger, then made small
@@ -157,6 +158,16 @@ def glyph(d: str, h: int) -> np.ndarray:
     ys, xs = np.nonzero(a > 127)
     w = max(2, round(h * (0.26 if d == "1" else 0.56)))
     return cv2.resize(a[ys.min():ys.max() + 1, xs.min():xs.max() + 1], (w, h), interpolation=cv2.INTER_AREA)
+
+
+def blocks(f: np.ndarray, number: int, right: int, top: int) -> None:
+    """The bullets, in the blocky digits the reader knows (range_hud). Whether the real ones look like this, no drawing can tell."""
+    for i, c in enumerate(reversed(str(number))):
+        a = np.full((110, 80), 255, np.uint8)
+        for x0, y0, x1, y1 in range_hud._CUTS[c]:
+            a[round(10 * y0):round(10 * y1), round(10 * x0):round(10 * x1)] = 0
+        x = right - 9 * i
+        f[top:top + 11, x - 8:x] = np.maximum(f[top:top + 11, x - 8:x], cv2.resize(a, (8, 11), interpolation=cv2.INTER_AREA)[..., None])
 
 
 def write(f: np.ndarray, text: str, right: int, top: int, h: int) -> None:
