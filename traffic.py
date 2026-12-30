@@ -238,7 +238,7 @@ class Walker:
         _, side, ahead, _ = self.seen[-1]
         gap = max(0.0, ahead - (OWN_FRONT_M - OWN_M))
         radius = max(TURN_RADIUS_M, speed ** 2 / 7.0)  # 7 m/s2: more grip no car has
-        bend = math.copysign(radius - math.sqrt(max(0.0, radius ** 2 - min(ahead, radius) ** 2)), steer)
+        bend = 0.0 if abs(steer) <= TURN_STEER else math.copysign(radius - math.sqrt(max(0.0, radius ** 2 - min(ahead, radius) ** 2)), steer)
         room = HALF_M + 1.4 * min(2.0, gap / max(3.0, speed))
         return gap < 25.0 and min(0.0, bend) - room < side < max(0.0, bend) + room
 
@@ -256,6 +256,11 @@ class Walker:
                 and (side + HALF_M) / towards > gap / speed - spare)  # and not gone yet
 
 
+GLIMPSE_S = 1.2  # so long something counts that was seen only now and then
+PER_GAS = 24.0  # m/s with full gas, guessed
+WALKS_ON = 1.5  # m/s that somebody may walk towards the vehicle
+POOR, SLOWER = 0.3, 0.45  # from here on it sees badly; so much less gas when it sees very badly
+MISS_NEW, HOLE_S = 0.02, 0.2  # so much counts one look; no new picture for so long is a hole
 LOOK_S = 0.045  # looks at the road are at least this far apart: about 20 a second ...
 LOOK_STANDING_S = 0.12  # ... and 8 while the vehicle stands
 ENOUGH = 11  # so many looks tell the closing speed as well as 0.9 s of fewer looks, and sooner:
@@ -275,6 +280,36 @@ ASK_S = 12.0  # standing behind the same thing: the AI looks
 WAIT_S = 35.0  # longer than a red light
 
 
+class Sight:
+    """How badly Leonida sees at the moment, from 0 (well) to 1: from the pictures alone, as nobody tells it about rain, night or
+    a bad connection. ``Traffic`` then drives more slowly, brakes earlier and passes people at a crawl; it never does more than usual."""
+
+    def __init__(self) -> None:
+        self._missed = 0.1  # how often something that is certainly there was not recognised
+        self._light = 200.0
+        self._holes: deque[tuple[float, float]] = deque(maxlen=40)  # when, how long no new picture had come
+        self._last: float | None = None
+
+    def looked(self, there: int, seen: int) -> None:
+        for i in range(there):
+            self._missed += MISS_NEW * ((i >= seen) - self._missed)
+
+    def light(self, grey: float) -> None:
+        """How bright the road is, 0-255."""
+        self._light += 0.2 * (grey - self._light)
+
+    def picture(self, now: float) -> None:
+        """A new picture has come."""
+        if self._last is not None and HOLE_S < now - self._last < 5.0:
+            self._holes.append((now, now - self._last))
+        self._last = now
+
+    def poor(self, now: float) -> float:
+        holes = sum(length for t, length in self._holes if now - t < 30.0)
+        parts = ((self._missed - 0.2) / 0.2, (55.0 - self._light) / 25.0, holes / 0.8)
+        return min(1.0, sum(max(0.0, min(1.0, p)) for p in parts))
+
+
 class Traffic:
     """What to do about the vehicle or person in front."""
 
@@ -284,6 +319,9 @@ class Traffic:
         self._own_t = float("-inf")
         self._speed = 0.0  # its own, m/s, guessed from the gas
         self._limit_t: float | None = None
+        self.sight, self.poor = Sight(), 0.0  # how badly it sees, 0-1
+        self._steer = 0.0
+        self._fast = 0.0  # its own speed at the most: the car may be quick, and a wet road brakes badly
         self.reset()
 
     def reset(self) -> None:
@@ -295,6 +333,7 @@ class Traffic:
         self._person: Walker | None = None  # who is or walks in the way ...
         self._person_t = float("-inf")  # ... and when that was last so
         self._turn_gap: tuple[float, float, float] | None = None  # in a turn: when, metres to somebody near the way, m/s
+        self._glimpses: deque[tuple[float, float]] = deque(maxlen=8)  # when something was in the way, and how far off
         self._still_t: float | None = None  # since when it should be standing
         self._twice = False
         self._waiting: float | None = None
@@ -312,7 +351,8 @@ class Traffic:
         last = self._person if now - self._person_t < KEEP_S else None
         people = [b for b in boxes if b.kind == "person" and (distance(b, own) > OWN_FRONT_M or last is not None and last.fits(b, now))
                   and not (own.kind in RIDER and _overlap(b, own) > 0)]
-        self._walkers = [w for w in self._walkers if now - w.seen[-1][0] < 0.35]
+        self._walkers = [w for w in self._walkers if now - w.seen[-1][0] < 0.35 + 0.4 * self.poor]
+        sure = [w for w in self._walkers if len(w.seen) > 3 and 5.0 < w.gaps()[-1][1] < 40.0 and abs(w.box.cx - 0.5) < 0.35]
         free = list(self._walkers)
         for b in people:
             same = min((w for w in free if w.fits(b, now)), key=lambda w: abs(w.box.cx - b.cx), default=None)
@@ -322,7 +362,9 @@ class Traffic:
                 free.remove(same)
             same.add(b, own, heading, now)
         here = [w for w in self._walkers if w.seen[-1][0] == now]
-        near = [w for w in here if len(w.seen) > 1 and w.in_turn(steer, self._speed)] if abs(steer) > TURN_STEER else []
+        self.sight.looked(len(sure), sum(w in here for w in sure))
+        # Who sees badly cannot measure whether somebody walks: then people near a straight way count as well.
+        near = [w for w in here if len(w.seen) > 1 and w.in_turn(steer, self._speed)] if abs(steer) > TURN_STEER or self.poor > POOR else []
         if near:  # the own speed is only guessed from the gas; how fast somebody comes nearer is measured
             self._turn_gap = now, min(w.gaps()[-1][1] for w in near), max(self._speed, *(w.comes() for w in near))
         found = [w for w in here if w.look()]
@@ -357,6 +399,11 @@ class Traffic:
         elif now - self._own_t > OWN_KEEP_S:
             self.own = None
         ahead = in_the_way(boxes, self.own, steer, self._speed < SLOW)
+        self.poor, self._steer = self.sight.poor(now), steer
+        if ahead is not None:
+            self._glimpses.append((now, ahead.gap))
+        if self.ahead is not None and len(self._seen) > 3 and now - self._seen[-1][0] < 0.35 and 5.0 < self.ahead.gap < 40.0:
+            self.sight.looked(1, int(ahead is not None))
         walker = self._crossing(boxes, steer, heading, now)
         if walker is not None and (ahead is None or walker.gaps()[-1][1] < ahead.gap):
             self._seen = deque(walker.gaps())  # it has been followed for a while: how fast it comes nearer is known
@@ -416,6 +463,8 @@ class Traffic:
     def limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
         """Gas and brake with regard to the traffic."""
         gas, stop = self._limit(throttle, brake, now)
+        if self.poor > POOR:
+            gas, stop = self._by_sight(gas, stop, now)
         for more in (self._for_person(now), self._for_turn(now)):
             if more is not None:  # also after waiting for long: a person is never pushed aside
                 gas, stop = 0.0, max(stop, more)
@@ -430,8 +479,40 @@ class Traffic:
             stop = brake
         if self._limit_t is not None:
             dt = min(0.3, max(0.0, now - self._limit_t))
-            self._speed = max(0.0, self._speed + dt * (5.0 * gas - 8.0 * stop - 0.2 * self._speed))
+            # Guessed high: it speeds up well, rolls on for long, and a wet road brakes badly.
+            self._fast = max(0.0, self._fast + dt * (-5.0 * stop if stop > 0.05 else min(5.0, max(-1.5, (PER_GAS * gas - self._fast) / 0.3))))
+            self._speed = max(0.0, self._speed + dt * (5.0 * gas - 8.0 * (1 - 0.4 * self.poor) * stop - 0.2 * self._speed))
+            if self.poor > POOR:  # a wet road brakes badly: whoever still comes nearer shows that it has not stopped yet
+                came = [w.comes() - WALKS_ON for w in self._walkers if now - w.seen[-1][0] < 0.3]
+                self._speed = max(self._speed, min(15.0, max(came, default=0.0)))
+                self._fast = max(self._fast, self._speed)
         self._limit_t = now
+        return gas, stop
+
+    @property
+    def _late(self) -> float:
+        """The delay to plan with: a bad connection adds to it."""
+        return self.delay + 0.15 * self.poor
+
+    def _by_sight(self, gas: float, stop: float, now: float) -> tuple[float, float]:
+        """Who sees badly drives slowly: never faster than it can stop before the place where something was last seen,
+        even when it was seen only now and then."""
+        gas = min(gas, 1.0 - SLOWER * self.poor)
+        most = 15.0 - 5.0 * self.poor
+        if abs(self._steer) > 0.45:  # round the corner somebody may stand whom it sees late
+            most = 6.0
+        lately = [(t, gap) for t, gap in self._glimpses if now - t < GLIMPSE_S]
+        if lately and now >= self._ignore_until:
+            t, gap = lately[-1]
+            if len(lately) > 2 and self._speed < 0.6 and self.ahead is not None and np.median([g for _, g in lately]) < 2 * STOP_GAP:
+                self._wait_on(now)  # it stands behind something, further off than usual: then it may steer round it or ask
+            gap -= 0.5 * self._fast * (now - t + self._late)  # it may drive away as well
+            most = min(most, max(CREEP, math.sqrt(2 * 0.6 * STOP_MS2 * max(0.0, gap - STOP_GAP / 2))))
+        gas = min(gas, max(0.26, most / PER_GAS))  # a steady little gas holds that speed; to and fro would lose it
+        if self._fast > 1.15 * most:
+            gas = 0.0
+            if self._fast > 1.3 * most and self._speed > 0.3 and (len(lately) > 1 or abs(self._steer) > 0.45):  # one look alone can be wrong
+                stop = max(stop, min(1.0, 0.25 * (self._fast - most)))
         return gas, stop
 
     def _for_person(self, now: float) -> float | None:
@@ -440,26 +521,28 @@ class Traffic:
             return None
         seen = self._person.gaps()
         # Not seen for a moment, it still counts; seen beside the way, it does not.
-        if now - self._person_t > KEEP_S or seen[-1][0] - self._person_t > CLEAR_S or len(seen) < 2:
+        longer = 1.0 + 1.5 * self.poor
+        if now - self._person_t > KEEP_S * longer or seen[-1][0] - self._person_t > CLEAR_S * longer or len(seen) < 2:
             self._person = None
             return None
         t, gap = np.array(seen).T
         closing = -float(np.polyfit(t - t[-1], gap, 1)[0]) if t[-1] - t[0] > 0.2 else self._speed
-        left = float(np.median(gap[-3:])) - max(0.0, closing) * (now - t[-1] + self.delay)
+        left = float(np.median(gap[-3:])) - max(0.0, closing) * (now - t[-1] + self._late)
         if closing < 0.5:
             return 0.0 if left < STOP_GAP else None
         if left < STOP_GAP:
             return 1.0
         soon = (left - STOP_GAP / 2) / closing
-        return min(1.0, 0.35 + 0.5 * (BRAKE_S - soon)) if soon < BRAKE_S else 0.0 if soon < EASE_S else None
+        brake_s = BRAKE_S + self.poor
+        return min(1.0, 0.35 + 0.5 * (brake_s - soon)) if soon < brake_s else 0.0 if soon < EASE_S + self.poor else None
 
     def _for_turn(self, now: float) -> float | None:
         """The same for somebody near the way in a turn: slow enough to stop, but it goes on past."""
-        if self._turn_gap is None or now - self._turn_gap[0] > 0.3:
+        if self._turn_gap is None or now - self._turn_gap[0] > 0.3 + 0.4 * self.poor:
             return None
         _, gap, speed = self._turn_gap
-        gap -= speed * (now - self._turn_gap[0] + self.delay)
-        most = max(CREEP, math.sqrt(2 * STOP_MS2 * max(0.0, gap - STOP_GAP / 2)))
+        gap -= speed * (now - self._turn_gap[0] + self._late)
+        most = max(CREEP, math.sqrt(2 * STOP_MS2 * (1 - 0.35 * self.poor) * max(0.0, gap - STOP_GAP / 2)))
         return None if speed < 0.85 * most else 0.0 if speed < most else min(1.0, 0.4 + 0.3 * (speed - most))
 
     def _stands(self, now: float) -> bool:
@@ -493,7 +576,7 @@ class Traffic:
         last = [g for t, g in self._seen if self._seen[-1][0] - t < GAP_S]
         last = last if len(last) > 2 else [g for _, g in list(self._seen)[-3:]]
         closing = self.closing()
-        gap = max(0.0, float(np.median(last)) - max(0.0, closing) * self.delay)
+        gap = max(0.0, float(np.median(last)) - max(0.0, closing) * self._late)
         left = (gap - STOP_GAP / 2) / closing if closing > 0.5 else math.inf  # seconds
         if gap < STOP_GAP:
             self._wait_on(now)
@@ -501,12 +584,13 @@ class Traffic:
             return 0.0, max(brake, 0.8 if closing > 0.5 else 0.0)
         self._waiting = None
         self._asked = False
-        if left < BRAKE_S:
-            stop = 0.35 + 0.5 * (BRAKE_S - left)
+        brake_s = BRAKE_S + self.poor
+        if left < brake_s:
+            stop = 0.35 + 0.5 * (brake_s - left)
             if closing < SLOW:  # only as hard as it takes, or it stops too early, and the held brake pushes it back
-                stop = min(stop, 0.15 + closing ** 2 / (2 * max(0.5, gap - STOP_GAP / 2)) / STOP_MS2)
+                stop = min(stop, 0.15 + closing ** 2 / (2 * max(0.5, gap - STOP_GAP / 2)) / (STOP_MS2 * (1 - 0.35 * self.poor)))
             return 0.0, max(brake, min(1.0, stop))
-        if left < EASE_S:
+        if left < EASE_S + self.poor:
             return 0.0, brake
         if gap < 2.5 * STOP_GAP and closing > -0.5:  # rolls slowly in a queue
             return min(throttle, 0.3), brake

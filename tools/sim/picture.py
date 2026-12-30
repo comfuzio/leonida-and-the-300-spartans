@@ -20,8 +20,8 @@ _TILE = 512  # metres until the ground on the minimap repeats itself
 
 
 class Picture:
-    def __init__(self, rng: np.random.Generator) -> None:
-        self.frame = np.full((H, W, 3), 70, np.uint8)
+    def __init__(self, rng: np.random.Generator, dark: bool = False) -> None:
+        self.frame = np.full((H, W, 3), 25 if dark else 70, np.uint8)
         x0, y0, x1, y1 = GAME.minimap_roi
         self.box = int(x0 * W), int(y0 * H), int(x1 * W), int(y1 * H)
         self.arrow = (GAME.minimap_center[0] * (self.box[2] - self.box[0]), GAME.minimap_center[1] * (self.box[3] - self.box[1]))
@@ -58,7 +58,7 @@ class Picture:
         return self.frame
 
     def _compass(self, car: OwnCar, route: Route) -> None:
-        self.frame[8:52, 330:694] = 70
+        self.frame[8:52, 330:694] = self.frame[300, 512]
         mid = W // 2, round(0.034 * H)
         cv2.circle(self.frame, mid, 6, (15, 15, 15), -1)
         cv2.circle(self.frame, mid, 2, (255, 255, 255), -1)
@@ -69,7 +69,18 @@ class Picture:
         self.frame[y:y + self.drop.shape[0], x:x + self.drop.shape[1]][self.drop] = (215, 190, 10)
 
 
-def boxes(car: OwnCar, others: list, route: Route, rng: np.random.Generator) -> list[Box]:
+def missed(kind: str, far: float, dark: bool, rain: bool) -> float:
+    """How often the car recognition does not see something ``far`` metres from the camera. Guessed, not measured: by day it
+    misses one in ten, in the dark above all what is far away and people, in rain a little of everything."""
+    p = 0.1
+    if dark:
+        p += 0.1 + 0.4 * min(1.0, far / 60) + 0.1 * (kind == "person")
+    if rain:
+        p += 0.15
+    return min(0.85, p)
+
+
+def boxes(car: OwnCar, others: list, route: Route, rng: np.random.Generator, dark: bool = False, rain: bool = False) -> list[Box]:
     """What the car recognition would answer: right on the whole, with the mistakes it makes."""
     out = [OWN]
     c, s = math.cos(car.way), math.sin(car.way)
@@ -79,16 +90,16 @@ def boxes(car: OwnCar, others: list, route: Route, rng: np.random.Generator) -> 
         turned = abs(math.sin(way - car.way))
         long = 0.0 if o.kind == "person" else LENGTH / 2 * (1 - turned) + 0.95 * turned
         far = ahead + OWN_M - long  # from the camera, 7 m behind the middle of the own car
-        if not 4.0 < far < 80 or rng.random() < 0.1:  # missed now and then
+        if not 4.0 < far < 80 or rng.random() < missed(o.kind, far, dark, rain):  # missed now and then
             continue
         wide, high = METRES[o.kind]
         wide = wide if o.kind == "person" else wide * (1 - turned) + LENGTH * turned
-        size = 1 + rng.normal(0, 0.03)
+        size = 1 + rng.normal(0, 0.03 + 0.02 * dark + 0.02 * rain)
         w, h = wide * FOCAL / far * size, high * FOCAL / far * W / H * size
         mid, low = 0.5 + side * FOCAL / far, 0.43 + 1.75 * FOCAL / far * W / H
         if mid + w / 2 > 0.02 and mid - w / 2 < 0.98:
             out.append(Box(o.kind, 0.8, max(0.0, mid - w / 2), low - h, min(1.0, mid + w / 2), min(1.0, low)))
-    if rng.random() < 0.004:  # something that is not there
+    if rng.random() < 0.004 * (1 + 2 * dark + 2 * rain):  # something that is not there
         far = rng.uniform(5, 25) + OWN_FRONT_M
         out.append(Box("car", 0.4, 0.5 - 0.95 * FOCAL / far, 0.45, 0.5 + 0.95 * FOCAL / far, 0.43 + 1.75 * FOCAL / far * W / H))
     return out

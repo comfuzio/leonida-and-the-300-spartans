@@ -11,7 +11,7 @@ from test_traffic import OWN, make, seen
 from vision_gps import GpsReading
 
 ROUTE = GpsReading(True, 0.0, 0.0, 99, (20, 540, 300, 700), (160, 660), "teal")
-FRAME, NO_PIN = np.zeros((90, 160, 3), np.uint8), NS(found=False, error=0.0, distance=None)
+FRAME, NO_PIN = np.full((90, 160, 3), 110, np.uint8), NS(found=False, error=0.0, distance=None)
 
 
 def brakes(monkeypatch, boxes, seconds, speed=14.0, start=100.0):
