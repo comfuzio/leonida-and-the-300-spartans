@@ -47,6 +47,8 @@ class Tried:
     ended: float
     ok: bool
     why: str
+    picture: str = ""  # file beside the report
+    numbers: dict[str, float] = field(default_factory=dict)  # what changed: repetitions, breaths, dollars of the game
 
 
 @dataclass
@@ -62,6 +64,7 @@ class GoalList:
     ends_at: float = 0.0  # time.time(); 0 = no set time
     stopped: str = ""  # why it has ended or stopped
     history: list[Tried] = field(default_factory=list)
+    run: str = ""  # when it was begun; names the folder of its report (night.py)
     file: Path | None = field(default=None, compare=False)
     most_tries: int = field(default=TRIES, compare=False)
     _began: float = field(default=0.0, compare=False)
@@ -83,8 +86,10 @@ class GoalList:
             out.at = min(max(0, len(out.steps) - 1), max(0, int(d.get("at", 0))))
             out.tries = min(TRIES, max(0, int(d.get("tries", 0))))
             out.stopped = str(d.get("stopped", ""))
-            out.history = [Tried(str(t["text"]), int(t["round"]), float(t["began"]), float(t["ended"]), bool(t["ok"]), str(t["why"]))
+            out.history = [Tried(str(t["text"]), int(t["round"]), float(t["began"]), float(t["ended"]), bool(t["ok"]), str(t["why"]),
+                                 Path(str(t.get("picture", ""))).name, {str(k): float(v) for k, v in t.get("numbers", {}).items()})
                            for t in d.get("history", [])[-MOST_HISTORY:]]
+            out.run = str(d.get("run", "")) if str(d.get("run", "")).replace("-", "").isdigit() else ""
         except FileNotFoundError:  # there is no list yet
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
@@ -144,7 +149,7 @@ class GoalList:
 
     def start_over(self) -> None:
         self.round = self.at = self.tries = 0
-        self.stopped = ""
+        self.stopped = self.run = ""
         self.history.clear()
         for s in self.steps:
             s.state = s.why = ""
@@ -174,6 +179,7 @@ class GoalList:
         """Start was pressed: go on where it was."""
         now = time.time() if now is None else now
         self.stopped, self.ends_at, self._began = "", next_time(self.until, now), now
+        self.run = self.run or datetime.fromtimestamp(now).strftime("%Y%m%d-%H%M%S")
         self.save()
 
     def step_begins(self, now: float | None = None) -> None:
@@ -182,14 +188,14 @@ class GoalList:
     def time_is_up(self, now: float | None = None, late: float = 0.0) -> bool:
         return bool(self.ends_at) and (time.time() if now is None else now) >= self.ends_at + late
 
-    def result(self, ok: bool, why: str, now: float | None = None, stop: bool = False) -> bool:
+    def result(self, ok: bool, why: str, now: float | None = None, stop: bool = False, picture: str = "", numbers: dict | None = None) -> bool:
         """The step is over -> does the list go on? ``stop``: whatever the player chose, nothing may follow now."""
         now = time.time() if now is None else now
         step = self.step
         if step is None:
             return False
         self.tries += 1
-        self.history.append(Tried(step.text, self.round + 1, self._began or now, now, ok, why))
+        self.history.append(Tried(step.text, self.round + 1, self._began or now, now, ok, why, picture, numbers or {}))
         del self.history[:-MOST_HISTORY]
         step.state, step.why = "done" if ok else "failed", why
         if ok:

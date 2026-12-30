@@ -174,6 +174,7 @@ class Meditate:
         self.why = ""
         self.log: list[str] = []
         self.breaths = 0
+        self.numbers: dict[str, float] = {}  # for the report
         self._step = self._find
         self._t = self._new_t = now
         self._times: list[float] = []  # when the prompt was seen
@@ -209,6 +210,7 @@ class Meditate:
 
     def _end(self, ok: bool, why: str) -> Pads:
         self.done, self.ok, self.why = True, ok, why
+        self.numbers["breaths"] = self.breaths
         self._let_go()
         return Pads()
 

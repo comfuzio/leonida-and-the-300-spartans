@@ -244,6 +244,8 @@ class Cab:
     def __init__(self, now: float, limit: int) -> None:
         """``limit``: the most dollars it may cost; 0: book none, only ride along in one that is there already."""
         self.limit = limit
+        self.numbers: dict[str, float] = {}  # for the report
+        self._price = 0
         self.done, self.ok, self.why = False, False, ""
         self.log: list[str] = []
         self.now = now
@@ -344,6 +346,7 @@ class Cab:
                 yield "A"
                 booked = lambda: self.view.notice == "coming" or self.view.button == "Cancel Ryde"  # noqa: E731
                 if (yield from self._wait(SCREEN_S, lambda: booked() or self.view.notice == "none", apart=1.5)) and booked():
+                    self.numbers["$ spent on cabs"] = self._price
                     self.log.append("Cab: booked. The fare is paid with the game's money, from BuckMe.")
                     return True
                 return self._no("no driver is near by" if self.view.notice == "none" else "RydeMe did not take the booking")
@@ -388,6 +391,7 @@ class Cab:
             return self._no("the price was not readable, so nothing was booked")
         may_be = [v for v, like in total.items() if like > total[best] - NOT_SURE / 2 * n]
         if max(may_be) <= self.limit and not too_much:
+            self._price = best
             self.log.append(f"Cab: it costs ${best}, and up to ${self.limit} is allowed.")
             return True
         if best > self.limit:

@@ -79,6 +79,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `app.py` | PySide6 GUI: the window itself, Start, Pause and Stop, the preview, the self-test. Its other methods are in the parts below, which `MainWindow` inherits |
 | `window_build.py` | Builds all tabs, and connects the buttons |
 | `guard.py`, `agent_guard.py` | Goals without AI: when to stop at once (arrest, death, police, no picture, no controller, nothing moves, the player), and pausing the game |
+| `night.py` | The morning report of a list: one page, a small log, pictures up to a size limit |
 | `goal_list.py`, `window_goals.py` | The list of goals without AI: its steps, rounds and place in a file; the tab "Goals" |
 | `window_ai.py`, `window_guides.py`, `window_games.py` | The AI key and models; guides, plans and the queue; the game, the platform and your own games |
 | `window_pad.py`, `window_lab.py`, `window_updates.py` | The controller, its test and the co-pilot; the footage lab; About and updates |

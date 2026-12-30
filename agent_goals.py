@@ -16,6 +16,7 @@ from homing import Hunt
 from mapindex import Finder, look as map_open
 from meditate import Meditate
 from minimap_icons import HIGH, destination_ring
+from night import NightReport
 from refuel import Refuel
 from savegame import Saver, over
 from traffic import Detector
@@ -184,6 +185,7 @@ class GoalsPart:
         if self.goals is not None:
             self._cancel_macro()
             self.pad.release_all()
+            self._keep_picture(ok)
             self._between, self._between_t, self._usual_t = (ok, why), time.monotonic(), time.monotonic()
             return
         self.set_paused(True)
@@ -206,9 +208,25 @@ class GoalsPart:
             return False
         self.goal, self.cfg.objective = goal, goals.step.text
         goals.step_begins()
+        self._kept, self._numbers = "", {}
+        if self.night is None and goals.file is not None:  # a dry run writes no report
+            self.night = NightReport(goals, self.cfg.pictures_mb)
         self.cb.log(f"List of goals: {goals.at + 1} of {len(goals.steps)}, round {goals.round + 1} of {goals.rounds}.")
         self.cb.queue_changed()
         return True
+
+    # -- its report (night.py)
+    def _keep_picture(self, ok: bool) -> None:
+        if self.night is not None and self._seen is not None:
+            self._kept = self.night.keep(*self._seen[:1], self.goal, ok, self.goals.step.text, self._seen[1])
+
+    def _for_report(self) -> dict:
+        out, self._kept, self._numbers = {"picture": self._kept, "numbers": self._numbers}, "", {}
+        return out
+
+    def _write_report(self) -> None:
+        if self.night is not None:
+            self.night.write()
 
     def _next_goal(self, now: float, again: bool) -> None:
         """After a goal: wait until the game is on the screen as usual, write down how it went, and begin the next."""
@@ -222,9 +240,10 @@ class GoalsPart:
             return
         (ok, why), self._between = self._between, None
         lost = not usual and not self.pad.dry_run
-        goes_on = self.goals.result(ok, why, stop=lost)
+        goes_on = self.goals.result(ok, why, stop=lost, **self._for_report())
         if lost and not self.goals.stopped:
             self.goals.halt("the minimap did not come back")
+        self._write_report()
         self.cb.queue_changed()
         if lost or not goes_on:
             self.cb.log(f"The list of goals ends here: {self.goals.stopped}.")

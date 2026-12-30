@@ -68,6 +68,7 @@ class AgentConfig:
     save_slot: str = ""  # the save that goals without AI may overwrite, by its name in the game's list; "" = none (savegame.py)
     save_after: bool = False  # ... also after arriving somewhere
     still_s: float = 120.0  # goals without AI: stop when nothing changes on the screen for so long; 0 = never (guard.py)
+    pictures_mb: int = 200  # for the pictures of the morning reports (night.py); 0 = no pictures
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart
     autodrive_available: bool = True  # False for games that cannot drive themselves (GTA V, Cyberpunk 2077)

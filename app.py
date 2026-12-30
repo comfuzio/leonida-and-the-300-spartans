@@ -425,7 +425,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
                           cab_limit=self.cab_limit.value(), cab_alone=self.cab_alone.isChecked(),
-                          still_s=60.0 * self.gl_still.value(),
+                          still_s=60.0 * self.gl_still.value(), pictures_mb=self.gl_pictures.value(),
                           save_slot=self.save_slot.text(), save_after=self.save_after.isChecked(),
                           repeat_learned=self.use_learned.isChecked())
         bcfg = self._behaviour()
