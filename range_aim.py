@@ -124,8 +124,9 @@ class Sharpshooter(Marksman):
     HEAD_ROOM = 0.45
     ROOM = BODY_ROOM = 0.45  # as a part of half the width
     STRICT = 0.6  # stricter after a miss
-    HEAD_DOUBT = 0.3  # the game slows the view on a target, so the way from chest to head is shorter than believed
-    DOUBT, WALKS = 0.12, 0.02  # of the way since the newest picture; s of a walking target's way
+    BODY_LEAST, HEAD_LEAST = 0.2, 0.1  # degrees: more exactly it does not try to aim. Small heads are only 0.4 wide
+    HEAD_DOUBT = 0.4  # the game slows the view on a target, so the way from chest to head is shorter than believed
+    DOUBT, WALKS = 0.2, 0.02  # of the way since the newest picture; s of a walking target's way
     KNOWN_S, GIVE_UP_S = 0.05, 0.4  # so long after a shot, and the delay, the score has to have changed; and then it was not readable
     AGAIN_S = 4 * PULSE_S  # s of measuring after two misses
 
@@ -369,7 +370,7 @@ class Sharpshooter(Marksman):
         believed = math.hypot(self._turned[-1] - self._truth[0], self._tilted[-1] - self._truth[1])
         doubt = (self.HEAD_DOUBT if self._aimed_at_head else self.DOUBT) * believed + self.WALKS * abs(tr.speed(self.gain) or 0.0)
         room = (self.HEAD_ROOM * (tr.round or 0.45 * tr.size) if self._aimed_at_head else self.BODY_ROOM * tr.size) * (self.STRICT if self.row else 1.0)
-        return math.hypot(*self._off(now, tr)) + doubt < max(room, 0.2)
+        return math.hypot(*self._off(now, tr)) + doubt < max(room, self.HEAD_LEAST if self._aimed_at_head else self.BODY_LEAST)
 
     def _turn(self, now: float, target: _Track | None) -> Command:
         if now < self._pulse_end:
