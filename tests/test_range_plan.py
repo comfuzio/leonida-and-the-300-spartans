@@ -42,7 +42,7 @@ def test_the_multiplier_goes_up_to_five():
         s.hit(True)
     assert s.factor == 5
     s.miss()
-    assert s.factor == 1
+    assert s.factor == 4 and s.row == 15  # one step down, and its bar is empty
 
 
 def test_two_on_the_body_then_the_head():
