@@ -38,6 +38,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `shooting_range.py`, `range_plan.py`, `tools/range_sim.py` | Groundwork, not used by the app yet: whom to shoot at a range and when; the fixed groups, learned by watching a round once; and a pretended range to try both |
+| `criminal_profile.py`, `profile_dialog.py`, `profile_popups.py` | GTA VI's criminal profile: a calculator with unofficial numbers, its page, and counting the game's pop-ups (off at first) |
 | `range_eyes.py`, `tools/range_light.py` | Groundwork as well: finds drawn targets in the picture from noon to night, and compares that with fixed colour limits |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `goals.py` | Simple goals without any AI: which sentences count, and the fixed rules from step to step |

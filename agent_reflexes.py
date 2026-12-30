@@ -7,6 +7,7 @@ import time
 
 import numpy as np
 
+from criminal_profile import Book
 from vision_gps import RouteAhead
 
 BACK_S, BACK_MOST_S = 1.0, 60.0  # after "Wasted": the minimap has to be there for so long; the longest wait for it
@@ -37,6 +38,15 @@ class ReflexPart:
             self._lost_t, self._back_t = now, None
             self.cb.log("\"Wasted\" or \"Busted\": everything let go, the route forgotten. No save is loaded.")
         return self._after_over(now)
+
+    def _count_popups(self, frame: np.ndarray, now: float) -> None:
+        """The criminal profile's pop-ups, also while the player plays: only counted, nothing is pressed."""
+        icon = self._popups.see(frame, now)
+        if icon:
+            book = Book.load()
+            book.saw(icon)
+            book.save()
+            self.cb.log(f"Criminal profile: \"{icon}\" was shown (counted {book.seen[icon]} times).")
 
     def _after_over(self, now: float) -> bool:
         """Wait until the game is back, then ask."""

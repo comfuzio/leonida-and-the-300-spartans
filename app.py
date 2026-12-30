@@ -22,6 +22,7 @@ from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
+import criminal_profile
 import secrets_store
 import ui
 from agent import Agent, AgentConfig, Callbacks
@@ -268,6 +269,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
             cfg.max_cost, cfg.keep_distance = self.max_cost.value(), self.keep_distance.isChecked()
             cfg.reflex_thrown, cfg.reflex_get_up = self.reflex_thrown.isChecked(), self.reflex_get_up.isChecked()
             cfg.reflex_over = self.reflex_over.isChecked()
+            cfg.count_profile = self._counts_popups()
             cfg.cab_limit, cfg.cab_alone = self.cab_limit.value(), self.cab_alone.isChecked()
             cfg.save_slot, cfg.save_after = self.save_slot.text(), self.save_after.isChecked()
             cfg.stream_delay_s = self.stream_delay.value() / 1000
@@ -427,7 +429,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
                           keep_distance=self.keep_distance.isChecked(), game=game.search_name, platform=str(self.platform.currentData()),
                           save_calls=self.save_calls.isChecked(), max_cost=self.max_cost.value(),
                           reflex_thrown=self.reflex_thrown.isChecked(), reflex_get_up=self.reflex_get_up.isChecked(),
-                          reflex_over=self.reflex_over.isChecked(),
+                          reflex_over=self.reflex_over.isChecked(), count_profile=self._counts_popups(),
                           cab_limit=self.cab_limit.value(), cab_alone=self.cab_alone.isChecked(),
                           still_s=60.0 * self.gl_still.value(), pictures_mb=self.gl_pictures.value(),
                           save_slot=self.save_slot.text(), save_after=self.save_after.isChecked(),
@@ -743,6 +745,7 @@ def self_test() -> dict[str, str]:
             raise RuntimeError("assets/gta_vi_places.json is missing or damaged")
         return f"{n} places"
     check("GTA VI place list", place_list)
+    check("Criminal profile", lambda: f"{len(criminal_profile.facts()['events'])} things that move it")
 
     def car_recognition() -> str:
         import numpy as np

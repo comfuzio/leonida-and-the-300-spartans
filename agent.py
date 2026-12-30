@@ -37,6 +37,7 @@ from meditate import Meditate
 from minimap_icons import Spot
 from missions import MissionQueue, Target
 from night import NightReport
+from profile_popups import Watch
 from progress import ProgressStore
 from reflex_timing import ReflexTiming
 from reflexes import GetUp, Over, Thrown
@@ -204,6 +205,7 @@ class Agent(GuardPart, ReflexPart, PlanPart, GoalsPart, TargetsPart, MovesPart, 
         self.danger = Danger()  # somebody grabs the character, the police
         self._mash_t, self._punches = 0.0, 0
         self.thrown, self.get_up, self.over = Thrown(), GetUp(), Over()  # quick reactions (reflexes.py)
+        self._popups = Watch()
         self._fell, self._rider_t = False, None  # thrown off a moment ago; the picture that was looked at for it
         self._lost_t = self._back_t = None  # "Wasted" or "Busted" was seen then, and the minimap is there again since
         self.ride: Wheelie | None = None  # on the back wheel: nothing else is looked at meanwhile
@@ -368,6 +370,8 @@ class Agent(GuardPart, ReflexPart, PlanPart, GoalsPart, TargetsPart, MovesPart, 
                     compass = (self.compass.analyze(frame) if fresh and self._needs_compass(reading)
                                else self.compass.again(compass))
                     self._read_shape = frame.shape
+                    if fresh and self.cfg.count_profile:
+                        self._count_popups(frame, t0)
                     if self.goals is not None:
                         self._seen = frame, reading.roi_px if self.gps.shown else None
                     self._collect_planner()

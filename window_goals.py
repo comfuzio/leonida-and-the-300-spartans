@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from goal_list import MOST_ROUNDS, SKIP, STOP, GoalList, clock
 from night import PICTURES_MB, NightReport
+from profile_dialog import ProfileDialog
 
 IDEAS = ("Go to the nearest gym", "Work out", "Meditate", "Go to the nearest food place", "Go to the nearest gas station and refuel",
          "Go to my marker", "Take a cab to the nearest gym", "Scan this place", "Save my game")
@@ -113,9 +114,14 @@ class GoalListPart:
         self.gl_report.setToolTip("What was done when, what failed and why, and what it cost")
         self.gl_report.setStyleSheet("padding: 5px 8px; font-weight: 500;")
         self.gl_report.clicked.connect(self.on_morning_report)
+        self.gl_profile = QPushButton("&Criminal profile")
+        self.gl_profile.setToolTip("GTA VI: what moves Jason's and Lucia's profile, what a plan would bring, and what was counted. Unofficial numbers")
+        self.gl_profile.setStyleSheet("padding: 5px 8px; font-weight: 500;")
+        self.gl_profile.clicked.connect(self.on_criminal_profile)
+        box.addWidget(self.gl_pictures)
         row = QHBoxLayout()
-        row.addWidget(self.gl_pictures, 1)
         row.addWidget(self.gl_report)
+        row.addWidget(self.gl_profile)
         box.addLayout(row)
 
         self.gl_place = QLabel()
@@ -232,6 +238,17 @@ class GoalListPart:
             self._log("The morning report could not be written.")
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _counts_popups(self) -> bool:
+        return self.settings.value("count_profile", False, type=bool) and self._game().search_name == "GTA VI"
+
+    @Slot()
+    def on_criminal_profile(self) -> None:
+        ProfileDialog(self.settings.value("count_profile", False, type=bool), self._count_popups, self).exec()
+
+    def _count_popups(self, on: bool) -> None:
+        self.settings.setValue("count_profile", on)
+        self._live_settings()
 
     def _goals_stopped(self) -> None:
         """The agent has ended: the list keeps its place."""

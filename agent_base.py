@@ -72,6 +72,7 @@ class AgentConfig:
     reflex_thrown: bool = True
     reflex_get_up: bool = False
     reflex_over: bool = False
+    count_profile: bool = False  # count the criminal profile's pop-ups (profile_popups.py); presses nothing, off until checked as well
     pictures_mb: int = 200  # for the pictures of the morning reports (night.py); 0 = no pictures
     repeat_learned: bool = True  # use and add to what Leonida learned; the player's own notes always count
     platform: str = ""  # menus look different per platform: learned steps are kept apart

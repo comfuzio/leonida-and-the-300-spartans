@@ -44,6 +44,7 @@ QToolTip {{ background: {SURFACE_3}; color: {TEXT}; border: 1px solid {BORDER}; 
 #appTitle {{ font-size: 15pt; font-weight: 700; }}
 #appSubtitle {{ color: {MUTED}; font-size: 9pt; }}
 #hint {{ color: {MUTED}; font-size: 9pt; }}
+#warning {{ color: {WARN}; font-weight: 600; }}
 
 QLabel#pill {{ border-radius: 11px; padding: 3px 12px; font-size: 8.5pt; font-weight: 700;
                letter-spacing: 1px; background: {SURFACE_3}; color: {MUTED}; }}
