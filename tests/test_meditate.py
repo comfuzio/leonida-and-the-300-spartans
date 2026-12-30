@@ -260,6 +260,17 @@ def test_it_lets_go_when_the_picture_stands_still():
     assert m.update(still, g.t + 0.6, fresh=False) == signs.Pads()
 
 
+def test_it_goes_on_after_a_gap_while_breathing_out():
+    g = Mat()
+    m = Meditate(0.0)
+    while not (m._phase == "out" and m._out.lt == 1.0):
+        g.send(m.update(g.picture(), g.t))
+        g.go(1 / 30)
+    still = g.picture()
+    assert m.update(still, g.t + 0.6, fresh=False) == signs.Pads()
+    assert 0.0 < m.update(still, g.t + 0.7).lt < 1.0  # from the start again, not all at once
+
+
 def test_bad_pictures_in_between_do_no_harm():
     g, dark = Mat(5, length=66.0), np.zeros((576, 1024, 3), np.uint8)
     m = play(g, spoil=lambda f, t: dark if t % 1.7 < 0.1 and t > 12 else f)

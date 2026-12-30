@@ -24,6 +24,7 @@ from menutext import Line, fits
 from signs import Pads
 
 # ---- how sure ----
+NOT_THAT = 0.78  # what must not be asked: here a doubtful word counts
 WORD, NAME, LIKE = 0.8, 0.82, 0.7  # a word of the menu, the chosen save, and what may be it as well
 PERCENT_H, PERCENT_W = 0.75, 0.82  # the first ring of a percent sign is lower than a digit; one that is a single blot is wider
 # ---- what the menu says ----
@@ -36,7 +37,8 @@ NEVER = ("delete", "deleting", "erase", "remove", "load", "loading", "quit", "ex
 MAX_S = 120.0
 LOOK_S = 0.12  # the whole picture is searched for text so often
 OPEN_S, CHANGE_S, SAVED_S = 6.0, 1.2, 10.0
-MOST_TABS, MOST_ROWS, MOST_PRESSES = 12, 40, 90
+MOST_TABS, MOST_ROWS, MOST_PRESSES = 12, 40, 120
+EMPTY = 16  # so many rows may have the same name, like "Empty"
 TAP_S = 0.1
 W, H = 1536, 864
 
@@ -102,7 +104,9 @@ def one_of(line: Line, words: tuple[str, ...], least: float = WORD) -> bool:
 
 
 def _same(a: Line, b: Line) -> bool:
-    return abs(a.y - b.y) < 8 and abs(a.x - b.x) < 12 and fits(a.text, b.text) > 0.85
+    """The same line at the same place. In a list that scrolls below the bar, only a digit may differ."""
+    return abs(a.y - b.y) < 8 and abs(a.x - b.x) < 12 and fits(a.text, b.text) > 0.85 and (len(a.marks) != len(b.marks) or not any(
+        m.digits and n.digits and m.digits[0] not in n.digits and n.digits[0] not in m.digits for m, n in zip(a.marks, b.marks)))
 
 
 class Reader:
@@ -123,8 +127,8 @@ class Reader:
         if line is self:
             line = menutext.read(strip, dark)
         self._new.append((soft, line))
-        # The place of the strip is enough.
-        return None if line is None else replace(line, x=x, y=y, w=w, h=h)
+        # The place of the strip is enough; in a bar the text begins somewhere.
+        return None if line is None else replace(line, x=x + (line.x if dark else 0), y=y, w=w, h=h)
 
 
 def look(frame: np.ndarray, _read: Reader | None = None) -> Screen:
@@ -215,13 +219,15 @@ class Saver:
         self._frame: np.ndarray | None = None
         self._look_t, self._looks, self._opened = float("-inf"), 0, False
         self._unread, self._read = True, Reader()
+        self._pictures = 0  # new ones
         self._run = self._steps()
 
     def update(self, frame: np.ndarray, now: float, fresh: bool = True) -> Pads:
         self.now = now
         if self.done:
             return Pads()
-        self._unread |= fresh
+        self._unread |= fresh and frame is not self._frame
+        self._pictures += fresh
         if now - self._look_t < LOOK_S:
             return Pads()  # decide nothing between two looks
         self._look_t, self._looks = now, self._looks + 1
@@ -331,9 +337,13 @@ class Saver:
         return bool(there)
 
     def _find(self, before: Screen) -> Steps:
-        """Read the whole list first: the name must be there once and nothing else may be mistaken for it."""
+        """Read the whole list first: the name must be there once and nothing else may be mistaken for it.
+
+        A second one of the same name may be too far away to be on the screen together. In a list that goes round, the way
+        from the name to the name is therefore walked twice: with two of them the two ways differ."""
         rows: list[str] = []
         ours = None
+        ways: list[list[str]] = []  # the rows after each time the name was marked
         idle, button, turned = 0, "DPAD_DOWN", False
         for _ in range(MOST_PRESSES):
             row = self._row(before)
@@ -353,17 +363,26 @@ class Saver:
                     self.why = f'more than one save looks like "{self.slot}"'
                     return False
                 ours = row.text
-            if idle > len(rows):  # once round, also when the cursor has jumped back in between
+                if len(ways) > 2 and len(ways[-1]) == len(ways[-2]) and all(fits(a, b) > 0.85 for a, b in zip(*ways[-2:])):
+                    break
+                ways.append([])
+            elif ways:
+                ways[-1].append(row.text)
+            if ours is None and idle > len(rows) + EMPTY:  # once round, also when the cursor has jumped back in between
                 break
             if self._late() or len(rows) > MOST_ROWS:
                 self.why = "it took too long"
                 return False
-            if not ((yield from self._moves(button)) or (yield from self._moves(button))):
-                if turned:
+            if not ((yield from self._moves(button)) or (yield from self._moves(button)) or (yield from self._moves(button))):
+                if turned:  # it has gone from one end to the other
+                    if len(ways) > 1:
+                        self.why = f'more than one save looks like "{self.slot}"'
+                        return False
                     break
                 button, turned = "DPAD_UP", True  # the end of a list that does not go round
+                ways = []  # the same row is read again now
         else:
-            self.why = "the list of saves has no end"
+            self.why = "the list of saves has no end" if ours is None else f'it is not clear whether "{self.slot}" is there only once'
             return False
         if ours is None:
             self.why = f'there is no save "{self.slot}" among {len(rows)}'
@@ -391,7 +410,9 @@ class Saver:
         new = self._added(listed).lines
         words = [w for v in new for w in v.text.lower().split()]
         said = " ".join(v.text for v in new)
-        if any(fits(w, n) >= 0.86 for w in words for n in NEVER):
+        joined = ["".join(v.text.lower().split()) for v in new]  # "DEL ETE"
+        if any(fits(w, n) >= NOT_THAT for w in words for n in NEVER) or any(
+                fits(j[i:i + len(n)], n) >= WORD for j in joined for n in ("delete", "erase", "remove") for i in range(len(j) - len(n) + 1)):
             return f'the game asks something else ("{said[:80]}")'
         if not any(fits(w, a) >= 0.86 for w in words for a in ASKS):
             return ""
@@ -428,14 +449,27 @@ class Saver:
                 yield from self._moves(button)
             if confirms(self._frame, self._added(listed)):
                 break
+
+        def back() -> bool:
+            """The list is there again, and nothing in front of it. A black or dim picture without the question is not enough."""
+            new = self._added(listed).lines
+            return self._question(listed) == "" and self._row(before) is not None and (
+                not new or any(fits(w, "saved") >= WORD for v in new for w in v.text.lower().split()))
         for _ in range(2):
             if self._question(listed) != "ours" or not confirms(self._frame, self._added(listed)):
                 self.why = "it was not clear that Cross says yes to the question"
                 return False
             self.asked += 1
-            if (yield from self._press("A", lambda: self._question(listed) == "", SAVED_S if self.asked > 1 else 4.0)):
+            pictures = self._pictures
+            if (yield from self._press("A", back, SAVED_S if self.asked > 1 else 4.0)):
                 self.why = f'saved over "{self.slot}"; the save may have another name now, so choose it again for the next time'
                 return True
+            if self._question(listed) == "" and (yield from self._wait(SAVED_S, back)):  # it takes its time
+                self.why = f'saved over "{self.slot}"; the save may have another name now, so choose it again for the next time'
+                return True
+            if self._question(listed) == "" or self._pictures - pictures < 2:  # nobody presses twice on a picture that stands still
+                self.why = f'it is not clear whether it was saved over "{self.slot}": the list of saves did not come back'
+                return False
         self.why = "the question did not go away"
         return False
 

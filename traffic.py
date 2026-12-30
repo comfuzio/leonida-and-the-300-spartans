@@ -308,7 +308,9 @@ class Traffic:
         if own is None:
             self._walkers = []
             return None
-        people = [b for b in boxes if b.kind == "person" and distance(b, own) > OWN_FRONT_M
+        # Nearer than the bumper it may be the own driver, unless it is the person who was in the way just now.
+        last = self._person if now - self._person_t < KEEP_S else None
+        people = [b for b in boxes if b.kind == "person" and (distance(b, own) > OWN_FRONT_M or last is not None and last.fits(b, now))
                   and not (own.kind in RIDER and _overlap(b, own) > 0)]
         self._walkers = [w for w in self._walkers if now - w.seen[-1][0] < 0.35]
         free = list(self._walkers)
@@ -326,7 +328,9 @@ class Traffic:
         found = [w for w in here if w.look()]
         first = min(found, key=lambda w: w.seen[-1][2], default=None)
         # Followed apart from the cars: a car between them must not make it forget the person.
-        stands = [w for w in here if w not in found and len(w.seen) > 3 and in_the_way([w.box], own, steer) is not None]
+        stands = [w for w in here if w not in found and len(w.seen) > 3 and (
+            in_the_way([w.box], own, steer, self._speed < SLOW) is not None
+            or w is last and w.gaps()[-1][1] < 1.0 and abs(w.seen[-1][1]) < HALF_M)]
         if found or stands:
             self._person, self._person_t = min(found + stands, key=lambda w: w.seen[-1][2]), now
         return first
@@ -413,8 +417,10 @@ class Traffic:
         """Gas and brake with regard to the traffic."""
         gas, stop = self._limit(throttle, brake, now)
         for more in (self._for_person(now), self._for_turn(now)):
-            if more is not None and now >= self._ignore_until:
+            if more is not None:  # also after waiting for long: a person is never pushed aside
                 gas, stop = 0.0, max(stop, more)
+        if self._person is not None and self._waiting is None and self._person.gaps()[-1][1] < STOP_GAP and self._speed < 0.5:
+            self._wait_on(now)
         soon = self.touch_in(now)
         if now >= self._ignore_until and soon < GROW_EASE_S:
             gas = 0.0
@@ -467,6 +473,11 @@ class Traffic:
         # Standing for a while: only the noise of the measurement is left, and every touch of the brake would push it back.
         known, least = False, 1.0 if now - self._still_t > 1.5 else 0.3
         for seen in (self._seen, self._person.gaps() if self._person is not None else ()):
+            # The own speed is only guessed, and far too low when the player or the game drove before. While it stands,
+            # the looks are further apart, so these reach further back.
+            far = np.array([v for v in seen if now - v[0] < 0.9])
+            if len(far) >= 3 and far[-1][0] - far[0][0] > 0.2 and -np.polyfit(far[:, 0] - now, far[:, 1], 1)[0] > 1.0:
+                return False
             last = [g for t, g in seen if now - t < 0.5]
             if len(last) >= 5:
                 known = True
@@ -475,7 +486,7 @@ class Traffic:
         return known or now - self._still_t > 1.0  # not seen just now: it does not brake for longer than any stop takes
 
     def _limit(self, throttle: float, brake: float, now: float) -> tuple[float, float]:
-        if self.ahead is None or now < self._ignore_until or (self._new() and self._waiting is None) or now - self._seen[-1][0] > self._keep():
+        if self.ahead is None or now < self._ignore_until and self.ahead.box.kind != "person" or (self._new() and self._waiting is None) or now - self._seen[-1][0] > self._keep():
             self._waiting = None
             self._asked = False
             return throttle, brake
@@ -485,10 +496,7 @@ class Traffic:
         gap = max(0.0, float(np.median(last)) - max(0.0, closing) * self.delay)
         left = (gap - STOP_GAP / 2) / closing if closing > 0.5 else math.inf  # seconds
         if gap < STOP_GAP:
-            if self._waiting is None:  # rocking to and fro behind the same thing is one long wait
-                since, last, asked = self._waited
-                self._waiting, self._asked = (since, asked) if now - last < ROCK_S else (now, False)
-            self._waited = self._waiting, now, self._asked
+            self._wait_on(now)
             # A brake that is held turns into reverse gear: press it only while it still comes nearer.
             return 0.0, max(brake, 0.8 if closing > 0.5 else 0.0)
         self._waiting = None
@@ -503,6 +511,17 @@ class Traffic:
         if gap < 2.5 * STOP_GAP and closing > -0.5:  # rolls slowly in a queue
             return min(throttle, 0.3), brake
         return throttle, brake
+
+    def _wait_on(self, now: float) -> None:
+        if self._waiting is None:  # rocking to and fro behind the same thing is one long wait
+            since, last, asked = self._waited
+            self._waiting, self._asked = (since, asked) if now - last < ROCK_S else (now, False)
+        self._waited = self._waiting, now, self._asked
+
+    @property
+    def blocker(self) -> str:
+        """What it waits for."""
+        return self.ahead.box.kind if self.ahead is not None else "person" if self._person is not None else "vehicle"
 
     def dodge(self, now: float) -> float:
         """Which way to steer round something that only reaches into the way from one side, such as a motorhome

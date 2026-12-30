@@ -328,6 +328,8 @@ class Meditate:
                 self._on = min(1.2, self._on + 0.3)
                 return self._next("in", now)
             return Pads()
+        if self._pull is None:  # it had let go because no new picture came: pull again
+            self._pull = now
         empty = self._agrees(max(pink) <= EMPTY, self._on, now)
         if empty or t > PULL_MOST_S:
             self.breaths += empty

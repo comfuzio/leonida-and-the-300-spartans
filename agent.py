@@ -361,6 +361,7 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
                                 "Click the game to go on." if behind else "The game is in front again.")
 
                 self._watch_pad()
+                self._menu_gone()
                 blind = self._watch_picture(frame, fresh, t0, cap.source_name)
                 quick = False  # wake up for every new picture
                 players = self.copilot is not None and self.copilot.player_has_control
@@ -453,7 +454,6 @@ class Agent(PlanPart, GoalsPart, TargetsPart, MovesPart, TasksPart, AutodrivePar
                                     reading.center_px)
                                 and time.monotonic() >= self._stuck_ready_at)
                     self._watch_autodrive(frame, reading, compass)
-                    self._menu_gone()
                     self._watch_danger(frame)
                     if self.goal is not None:
                         if blind is None:

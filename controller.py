@@ -148,7 +148,7 @@ class Controller:
         self.dry_run = True
         self.error: str | None = None
         self._viiper = None  # ViiperPad when pad_type is "viiper:..."
-        self.blocked: frozenset[str] = frozenset()  # these buttons never reach the game now, whoever presses them
+        self.blocked: frozenset[str] = frozenset()  # Leonida may not press these now, whichever part of it wants to
         self.lost = False  # the driver stopped taking input: nothing reaches the game
         self._lost_t = float("-inf")
         self._retry_s = RETRY_S
@@ -280,13 +280,18 @@ class Controller:
         pad.update()
 
     def set_state(self, state: PadState) -> None:
-        """Replace the whole pad state at once (co-pilot passthrough of the player's own controller)."""
+        """Replace the whole pad state at once (co-pilot passthrough of the player's own controller).
+        What Leonida may not press now, the player still may."""
         with self._lock:
             self._state = PadState(_clamp(state.lx), _clamp(state.ly), _clamp(state.rx), _clamp(state.ry),
                                    _clamp(state.lt, 0.0), _clamp(state.rt, 0.0),
                                    {b for b in state.buttons if b in BUTTONS})
             self._release_at.clear()
-            self._push()
+            blocked, self.blocked = self.blocked, frozenset()
+            try:
+                self._push()
+            finally:
+                self.blocked = blocked
 
     # ------------------------------------------------------------- analogue
     def set_axes(

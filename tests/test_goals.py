@@ -693,6 +693,21 @@ def test_saving_from_start_to_finish(save_town):
     assert not t.squares and "X" not in g.pressed and not g.deleted
 
 
+def test_square_is_free_again_after_saving(save_town):
+    over = []
+
+    def each(town):  # a moment longer than play() waits
+        if town.a._rules is not None and town.a._rules.done and not over:
+            over.append((town.clock.now, town.pad.blocked))
+            town.a.stop = lambda: None
+        if over and town.clock.now > over[0][0] + 3:
+            del town.a.stop
+            town.a.stop()
+    t = save_town(understand("save my game", GTA), foot=True, each=each)
+    t.play()
+    assert over[0][1] and not t.pad.blocked
+
+
 def test_saving_after_it_has_arrived(save_town):
     t = save_town(MARKER, after=True)
     said, g = t.play(), t.game

@@ -36,6 +36,7 @@ K = 3  # the strip is enlarged so much
 # ---- times, in seconds ----
 MAX_S = 100.0
 STILL_S, MOVED = 0.8, 5.0  # nothing moves for so long; mean change of a small grey picture when it drives
+DAY = 15.0  # the contrast of that small picture by day
 FIND_S, OPEN_S, BEGIN_S = 4.0, 3.0, 3.0
 HOLD_S, TAP_S = 1.0, 0.1  # Cross for "Services"; for a row
 FILL_S, SIGN_S = 11.0, 0.8  # R2; the sign may be away so long
@@ -153,7 +154,8 @@ class Refuel:
             self._services(signs.fit(frame))
         small = cv2.resize(cv2.cvtColor(middle_16_9(frame), cv2.COLOR_BGR2GRAY)[:frame.shape[0] * 6 // 10], (48, 18),
                            interpolation=cv2.INTER_AREA).astype(np.float32)
-        if self._small is None or float(np.median(np.abs(small - self._small))) > MOVED:  # the median: somebody may walk by
+        moved = MOVED * min(1.0, max(0.1, float(small.std()) / DAY))  # at night everything differs less
+        if self._small is None or float(np.median(np.abs(small - self._small))) > moved:  # the median: somebody may walk by
             self._still_t = now
         self._small = small
 
@@ -283,7 +285,7 @@ class Refuel:
     def _chosen(self) -> bool:
         """Would Cross choose "Refuel" now, and nothing else that costs money?"""
         if self.screen.bars:
-            return any(one_of(b, REFUEL) for b in self.screen.bars)
+            return len(self.screen.bars) == 1 and one_of(self.screen.bars[0], REFUEL)  # with two it is not clear which one is marked
         return self._frame is not None and "A" in beside(self._frame, self.screen, REFUEL)
 
     def _leave(self) -> Steps:
