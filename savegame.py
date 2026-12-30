@@ -37,6 +37,7 @@ NEVER = ("delete", "deleting", "erase", "remove", "load", "loading", "quit", "ex
 MAX_S = 120.0
 LOOK_S = 0.12  # the whole picture is searched for text so often
 OPEN_S, CHANGE_S, SAVED_S = 6.0, 1.2, 10.0
+LATE_S = 3.0  # a press that seems lost may still arrive so late
 MOST_TABS, MOST_ROWS, MOST_PRESSES = 12, 40, 120
 EMPTY = 16  # so many rows may have the same name, like "Empty"
 TAP_S = 0.1
@@ -220,6 +221,7 @@ class Saver:
         self._look_t, self._looks, self._opened = float("-inf"), 0, False
         self._unread, self._read = True, Reader()
         self._pictures = 0  # new ones
+        self._pressed_t, self._loose = float("-inf"), False  # a press without an answer may still be on its way
         self._run = self._steps()
 
     def update(self, frame: np.ndarray, now: float, fresh: bool = True) -> Pads:
@@ -256,7 +258,16 @@ class Saver:
 
     def _press(self, button: str, until: Callable[[], bool], seconds: float = CHANGE_S) -> Steps:
         yield button
-        return (yield from self._wait(seconds, until))
+        self._pressed_t = self.now
+        ok = yield from self._wait(seconds, until)
+        self._loose |= not ok
+        return ok
+
+    def _calm(self) -> Steps:
+        """Before Cross: wait for presses that seemed lost. One that arrives late would move the mark just before it."""
+        while self._loose and self.now - self._pressed_t < LATE_S:
+            yield ""
+        self._loose = False
 
     def _moves(self, button: str) -> Steps:
         """Press it -> has the screen changed, and stands still again?"""
@@ -292,7 +303,7 @@ class Saver:
         before = self.screen
         opened = lambda: self._row(before) is not None  # noqa: E731
         if not (yield from self._press("A", opened, 3.0)) and not (
-                self.screen.same(before) and (yield from self._press("A", opened, 3.0))):  # a press can get lost
+                self.screen.same(before) and self._on_save() and (yield from self._press("A", opened, 3.0))):  # a press can get lost
             self.why = "the list of saves did not open: the game may not allow saving now"
             return False
         if not (yield from self._find(before)):
@@ -312,19 +323,27 @@ class Saver:
 
     def _to_save(self) -> Steps:
         if not self.screen.has(SAVE) and not (yield from self._wait(0.6, lambda: self.screen.has(SAVE))):
+            yield from self._calm()
             if not any(one_of(b, GAME) for b in self.screen.bars) or not (yield from self._press("A", lambda: self.screen.has(SAVE), 2.0)):
                 self.why = '"Save" was not found under "Game"'
                 return False
         for button in ("DPAD_DOWN", "A", "DPAD_DOWN", "A", "DPAD_DOWN", "DPAD_UP"):  # Cross only on "Game", to get into its entries
             for _ in range(MOST_TABS if button != "A" else 1):
-                if (yield from self._wait(0.5, lambda: any(one_of(b, SAVE) for b in self.screen.bars))):
-                    return True
+                if (yield from self._wait(0.5, self._on_save)):
+                    if not self._loose:
+                        return True
+                    yield from self._calm()
+                    if (yield from self._wait(0.5, self._on_save)):
+                        return True
                 if button == "A" and not (len(self.screen.bars) == 1 and one_of(self.screen.bars[0], GAME)):
                     break
                 if not ((yield from self._moves(button)) or button != "A" and (yield from self._moves(button))):
                     break
         self.why = '"Save" could not be marked'
         return False
+
+    def _on_save(self) -> bool:
+        return any(one_of(b, SAVE) for b in self.screen.bars)
 
     def _row(self, before: Screen) -> Line | None:
         """The marked save: the only bar that was not there before the list opened."""
@@ -391,7 +410,11 @@ class Saver:
         button = "DPAD_DOWN"
         for _ in range(MOST_PRESSES):
             if (yield from self._wait(0.5, mine)):
-                return True
+                if not self._loose:
+                    return True
+                yield from self._calm()
+                if (yield from self._wait(0.5, mine)):
+                    return True
             if self._late():
                 break
             if not ((yield from self._moves(button)) or (yield from self._moves(button))):
@@ -428,6 +451,7 @@ class Saver:
             asked[0] = self._question(listed)
             return asked[0] != ""
         for _ in range(2):  # a press can get lost
+            yield from self._calm()
             row = self._row(before)
             if row is None or not is_name(row, self.slot):
                 self.why = "the cursor has moved away from the chosen save"
@@ -456,6 +480,7 @@ class Saver:
             return self._question(listed) == "" and self._row(before) is not None and (
                 not new or any(fits(w, "saved") >= WORD for v in new for w in v.text.lower().split()))
         for _ in range(2):
+            yield from self._calm()
             if self._question(listed) != "ours" or not confirms(self._frame, self._added(listed)):
                 self.why = "it was not clear that Cross says yes to the question"
                 return False

@@ -216,7 +216,7 @@ def part(folder: Path, hours: float, seed: int, rows: int = 8, **kw) -> dict:
         nxt.t += step
         gc.collect()
         table.append({"hours": (t.clock.now - 1000) / 3600, "MB": memory_mb(), "objects": len(gc.get_objects()),
-                      "threads": threading.active_count(), "handles": open_handles(), "goals": tries.ok, "sizes": sizes(t.a)})
+                      "threads": threading.active_count(), "names": sorted(t.name for t in threading.enumerate()), "handles": open_handles(), "goals": tries.ok, "sizes": sizes(t.a)})
         if t.clock.now >= end - 1:
             t.a.stop()
     town, began = NightTown(folder, goals, np.random.default_rng(seed), each, **kw), time.perf_counter()
@@ -240,8 +240,10 @@ def grown(table: list[dict]) -> list[str]:
         return ["it ended too early"]
     a, b, out = table[len(table) // 4], table[-1], []
     for name, more in (("threads", 0), ("handles", 12), ("MB", 40.0), ("objects", 25_000)):
-        if b[name] > a[name] + more:
-            out.append(f"{name} {a[name]:.0f} -> {b[name]:.0f}")
+        # A thread may just be at work at the last look (a try to reach the controller): one that stays is there in every look.
+        end = min(t[name] for t in table[-max(1, len(table) // 4):]) if name == "threads" else b[name]
+        if end > a[name] + more:
+            out.append(f"{name} {a[name]:.0f} -> {end:.0f}" + (f" {b['names']}" if name == "threads" else ""))
     return out + [f"{k} {a['sizes'].get(k, 0)} -> {v}" for k, v in b["sizes"].items() if v > a["sizes"].get(k, 0) + 100]
 
 
