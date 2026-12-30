@@ -13,7 +13,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-import anthropic
+lazy import anthropic  # slow to load, and only needed with an AI
 
 from guide_sources import all_domains, source_for, source_name
 from ign_scraper import Guide, GuideError, fetch_guide

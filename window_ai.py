@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 import threading
 
-import anthropic
+lazy import anthropic  # slow to load, and only needed with an AI
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import QComboBox, QLineEdit, QMessageBox
 
@@ -125,6 +126,23 @@ class AiPart:
         self.key_status.setText(("✓ " if ok else "✗ ") + msg)
         self.key_status.setStyleSheet(f"color: {ui.SUCCESS if ok else ui.DANGER};")
         self._log(f"Vision check: {msg}" if ok else f"WARNING: vision check failed - {msg}")
+
+    def warm_up(self) -> None:
+        """Load the library of the chosen AI in the background, so the first question does not wait for it.
+
+        It takes seconds, so the start of the program does not wait either, and without a key it is not loaded at all."""
+        prov = self._prov()
+        if not (PROVIDERS[prov].local or secrets_store.load_key(prov) or secrets_store.env_key_present(prov)):
+            return
+        library = {"claude": "anthropic", "gemini": "google.genai"}.get(prov, "openai")
+
+        def work() -> None:
+            try:
+                importlib.import_module(library)
+            except Exception as exc:  # noqa: BLE001 - the first question tries again and tells the player
+                log.warning("Could not load %s: %s", library, exc)
+
+        threading.Thread(target=work, name="LoadAI", daemon=True).start()
 
     def _refresh_key_status(self) -> None:
         prov = self._prov()

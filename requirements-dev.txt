@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest>=9.2.0
+pytest-xdist>=3.8.0         # pytest -n auto: the tests share the processors
 pyinstaller>=6.22.3          # build.py: packaged Windows app

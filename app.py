@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 import time
 
-import anthropic
+lazy import anthropic  # slow to load, and only needed with an AI
 import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal, Slot
@@ -792,6 +792,7 @@ def main() -> int:
     win.show()
     if not testing:
         win.first_start()
+        QTimer.singleShot(1500, win.warm_up)
     watchdog = crashlog.FreezeWatchdog()  # writes every thread's stack to crash.log if the window hangs
     beat = QTimer()
     beat.timeout.connect(watchdog.beat)
