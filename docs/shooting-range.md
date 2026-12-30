@@ -57,3 +57,21 @@ None of this is in the app yet. Every number says where it comes from: **real** 
 **Learning the response while running.** Broyden updates (Jägersand; Hosoda) and recursive least squares (Piepmeier) learn how the picture answers a push, without calibration; Wang and others (JACIII 2016, 2021) add the delay. They expect a proportional answer. Ours has a dead zone and a steep curve, so its shape has to be learned as well.
 
 **Recommendation: one closed loop with a predictor that is corrected by every picture.** Measure how far the background moved and take that for the truth; use a learned model of the stick (dead zone, curve, delay, one speed each for normal, aiming and focus) only for the time that no picture shows yet; relearn it at the start of every round and after two misses. Everything is our own code; only the ideas are from these works.
+
+## Seeing the real targets and the score
+
+`range_targets.py` replaces `range_eyes.py`. It looks for the real figures with patterns drawn in the code, and `range_hud.py` reads points, multiplier, bar, clock and bullets.
+
+Tried on the private pictures (**real**; the limits were chosen on the same pictures, so new rounds can be worse):
+
+| | Result |
+|---|---|
+| Alien heads | 324 sure heads in 263 of the 420 pictures of four rounds; 193 more in a fifth recording |
+| Pictures with nothing found | about 1 in 5. In those looked at, most show no target; some show one in the bluish shadow by the UFO, in a cloud of dust, or half covered |
+| Wrong "sure" heads | none seen among the least certain ones; none in 408 pictures of other ranges |
+| Red spots of the hunting range | 289 sure spots in 408 pictures; the smallest animals stay "maybe" |
+| Wrong "sure" red spots | 19 in 874 pictures of **other** ranges (a red lamp, a blanket in a car, an orange cone), so this reader is only for the hunting range |
+| Display | read in about 9 of 10 pictures; the final scores agree with the written ones. 10 of 316 readings contradict the one before, and `plausible` refuses those. Bullets are often not read |
+| Time | 0.15 s for a whole picture on the laptop, less when only a part is searched |
+
+Zombies, cowboys and the other figures are not recognised yet.
