@@ -102,7 +102,7 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
     plans = others(rng, route.goal) if traffic else []
     if only:
         plans = [(s, only[i % len(only)]) for i, (s, _) in enumerate(plans)]
-    car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1)), wet=rain), Picture(rng)
+    car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1)), wet=rain), Picture(rng, dark)
     fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
     # the agent's methods are in several files: each of them gets the pretended clock
     clocks = {m: m.time for m in (vision_gps, *(sys.modules[c.__module__] for c in Agent.__mro__ if c is not object))}

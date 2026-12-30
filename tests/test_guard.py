@@ -228,6 +228,28 @@ def test_resume_begins_the_same_goal_again(street):
     assert [h.ok for h in g.history] == [False, True] and g.finished
 
 
+def test_resume_after_the_police_have_gone(street):
+    """The bar from before the pause is old: it must not stop the list again at once."""
+    g = GoalList([Step("Go to my marker")])
+    g.begin()
+    when = {}
+
+    def fault(t, s):
+        t.shown = "police" if s < 3 else "road"
+        if t.a.paused and "paused" not in when:
+            when["paused"] = s
+        if "resumed" not in when:
+            t.ended = None
+            if "paused" in when and s > when["paused"] + 20:
+                when["resumed"] = s
+                t.game.at = "game"
+                t.a.set_paused(False)
+    t = street(fault=fault, goals=g)
+    t.run()
+    assert [h.ok for h in g.history] == [False, True] and g.finished, t.logs[-6:]
+    assert sum(x.startswith("STOPPED") for x in t.logs) == 1
+
+
 # ------------------------------------------------------------------ the player's own controller
 def test_only_the_players_controller_is_watched():
     import time
