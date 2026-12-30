@@ -192,6 +192,42 @@ def _rimmed() -> dict[str, list[tuple[np.ndarray, np.ndarray]]]:
     return out
 
 
+@lru_cache(maxsize=3)  # the three sizes of distance()
+def _spectra(h: int, w: int) -> tuple[int, int, list]:
+    """The letters of _rimmed() as frequencies, for a picture of this size."""
+    high, wide = cv2.getOptimalDFTSize(h), cv2.getOptimalDFTSize(w)
+    out = []
+    for c, pics in _rimmed().items():
+        for p, mask in pics:
+            n = float(mask.sum())
+            level = mask * (p - float((p * mask).sum()) / n)
+            letter, where = np.zeros((2, high, wide), np.float32)
+            letter[:p.shape[0], :p.shape[1]], where[:p.shape[0], :p.shape[1]] = level, mask
+            out.append((c, p.shape, n, float((level * level).sum()), cv2.dft(letter), cv2.dft(where)))
+    return high, wide, out
+
+
+def _likeness(g: np.ndarray) -> dict[str, np.ndarray]:
+    """How like each letter is at every place: cv2.matchTemplate with TM_CCOEFF_NORMED and a mask, the best of all fonts.
+    In a quarter of its time, because the picture is turned into frequencies once and not for every letter."""
+    h, w = g.shape
+    high, wide, letters = _spectra(h, w)
+    page = np.zeros((high, wide), np.float32)
+    page[:h, :w] = (g - float(g.mean())) / 64  # small numbers, or the squares lose their last digits
+    plain, squares = cv2.dft(page), cv2.dft(page * page)
+    like: dict[str, np.ndarray] = {}
+    for c, (ph, pw), n, power, letter, where in letters:
+        def back(a: np.ndarray, b: np.ndarray, rows: int = h - ph + 1, columns: int = w - pw + 1) -> np.ndarray:
+            return cv2.dft(cv2.mulSpectrums(a, b, 0, conjB=True), flags=cv2.DFT_INVERSE | cv2.DFT_SCALE | cv2.DFT_REAL_OUTPUT,
+                           nonzeroRows=rows)[:rows, :columns]
+        light = back(plain, where)
+        spread = back(squares, where) - light * light / n
+        flat = spread < 1e-3  # nothing is written there
+        score = np.where(flat, 0.0, back(plain, letter) / np.sqrt(np.where(flat, 1.0, spread) * power))
+        like[c] = np.maximum(like[c], score) if c in like else score
+    return like
+
+
 def distance(frame: np.ndarray, digit: float) -> tuple[float, float, str] | None:
     """The line like "0.85 mi" or "55 ft" in this small colour picture -> metres at least, metres at most (the same when
     it is clear; endless when it is only faint), and the likeliest reading. Its letters are white with a dark rim, on
@@ -215,12 +251,9 @@ def distance(frame: np.ndarray, digit: float) -> tuple[float, float, str] | None
 def _readings(frame: np.ndarray, k: float) -> list[tuple[str, float]]:
     g = cv2.resize(frame.min(2), None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 0.8 else cv2.INTER_CUBIC).astype(np.float32)
     g = cv2.copyMakeBorder(g, 0, 0, 2 * _RIM, 60, cv2.BORDER_REPLICATE)
-    like: dict[str, np.ndarray] = {}
-    for c, pics in _rimmed().items():
-        if g.shape[0] <= pics[0][0].shape[0]:
-            return []
-        like[c] = np.max([np.nan_to_num(cv2.matchTemplate(g, p, cv2.TM_CCOEFF_NORMED, mask=mask), nan=0, posinf=0, neginf=0)
-                          for p, mask in pics], axis=0)
+    if g.shape[0] <= _CAP + 2 + 2 * _RIM:
+        return []
+    like = _likeness(g)
     middle = frame.shape[1] * k / 2 + _RIM
     size = min(like[c].shape[1] for c in "023456789")
     digits = np.max([like[c][:, :size] for c in "0123456789"], axis=0)
