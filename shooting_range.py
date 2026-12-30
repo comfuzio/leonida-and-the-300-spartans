@@ -83,14 +83,18 @@ class _Track:
     head: float = 0.0  # how far above its middle
     body: int = 0  # hits there so far (range_plan.py)
     note: object = None  # what range_plan.py remembers about it
+    calm: float = CALM
+    steady: int = 1  # its place is the average of so many pictures
+    sure: int = 0  # pictures in which it certainly was a target, one after another
+    unsure: int = 0  # and since then pictures in which it could not be told
 
     @property
     def last(self) -> float:
         return self.samples[-1][0]
 
     def where(self, gain: float, t: float) -> tuple[float, float]:
-        s = self.samples[-1]
-        return s[1] * gain + s[3] + (self.speed(gain) or 0.0) * (t - s[0]), s[2] * gain + s[4]
+        s, v = self.samples[-self.steady:], self.speed(gain) or 0.0
+        return (sum(a[1] * gain + a[3] + v * (t - a[0]) for a in s) / len(s), sum(a[2] * gain + a[4] for a in s) / len(s))
 
     def speed(self, gain: float) -> float | None:
         """Degrees per second to the right. Only from pictures between which the view hardly turned: in a quick
@@ -98,13 +102,16 @@ class _Track:
         way = time = 0.0
         for a, b in zip(self.samples, self.samples[1:]):
             dt = b[0] - a[0]
-            if dt > 0 and abs(b[1] - a[1]) * gain < CALM * dt:
+            if dt > 0 and abs(b[1] - a[1]) * gain < self.calm * dt:
                 way += (b[1] - a[1]) * gain + b[3] - a[3]
                 time += dt
         return way / time if time > 0.09 else None
 
 
 class Shooter:
+    ROOM = 0.3  # how exactly it has to be aimed, as a part of half the width
+    OLD = 0.05  # s: older than this, a target's last picture is not good enough to fire at it
+    TRACK_CALM, STEADY = CALM, 1
     FORGET = 0.25  # s without seeing it: the target is gone
     PAUSE = 0.28  # s between two shots
     HIDDEN = 3.0  # s: so long somebody who is no target and is not seen any more counts as still there
@@ -224,17 +231,20 @@ class Shooter:
         self._seen_at = now
         for i, s in enumerate(seen):
             if i not in found:
-                self._tracks.append(tr := _Track())
+                self._tracks.append(tr := _Track(calm=self.TRACK_CALM, steady=self.STEADY))
                 found[i] = tr
             tr = found[i]
             tr.samples.append((t, turned, tilted, s.x, s.y))
             del tr.samples[:-10]
-            tr.size, tr.foe, tr.head = s.size, s.foe, s.head
+            tr.size, tr.foe, tr.head = s.size, self._believe(tr, s.foe), s.head
         self._hidden = [h for h in self._hidden if now - h[0] < self.HIDDEN]
         for tr in self._tracks:
             if t - tr.last >= self.FORGET and not tr.foe:
                 self._hidden.append((now, *tr.where(self.gain, now), tr.size, tr.head, tr.speed(self.gain) or 0.0))
         self._tracks = [tr for tr in self._tracks if t - tr.last < self.FORGET]
+
+    def _believe(self, tr: _Track, foe: bool | None) -> bool | None:
+        return foe
 
     def _learn(self) -> None:
         """Turning speed and delay together: for which delay do the pushes of the stick explain best how the
@@ -268,12 +278,12 @@ class Shooter:
         return self._target
 
     def _may_fire(self, now: float, tr: _Track) -> bool:
-        if tr.speed(self.gain) is None or now - self.delay - tr.last > 0.05 or now - self._last_shot < self.PAUSE:
+        if tr.speed(self.gain) is None or now - self.delay - tr.last > self.OLD or now - self._last_shot < self.PAUSE:
             return False  # hardly seen yet, or not in the newest picture
         if abs(self._turned[-1] - self._at(now - self.delay)[0]) * self.gain > CALM * self.delay:
             return False  # still turning: the newest picture shows another place
         x, y = self._off(now, tr)
-        if math.hypot(x, y) > 0.3 * tr.size or abs(tr.speed(self.gain)) > 15.0:
+        if math.hypot(x, y) > self.ROOM * tr.size or abs(tr.speed(self.gain)) > 15.0:
             return False  # nobody runs that fast: two people were mixed up
         speeds = [v for q in self._tracks if (v := q.speed(self.gain)) is not None]
         if len(speeds) > 1 and (min(speeds) > TOGETHER or max(speeds) < -TOGETHER):
