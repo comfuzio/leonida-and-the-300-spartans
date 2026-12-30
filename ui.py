@@ -91,7 +91,7 @@ QPushButton#danger:hover {{ background: #ef4444; }}
 QPushButton#danger:pressed {{ background: #991b1b; }}
 
 QTabWidget::pane {{ border: none; top: -1px; }}
-QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 8px 14px; margin-right: 4px;
+QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 8px 8px; margin-right: 2px;
                 border-bottom: 2px solid transparent; font-weight: 600; }}
 QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
 QTabBar::tab:hover {{ color: {TEXT}; }}

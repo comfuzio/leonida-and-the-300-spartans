@@ -78,6 +78,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `agent_moves.py`, `agent_autodrive.py`, `agent_tasks.py` | Steering, traffic and walking; button sequences and the game's autodrive; trouble with people, wheelie, scan and other tasks |
 | `app.py` | PySide6 GUI: the window itself, Start, Pause and Stop, the preview, the self-test. Its other methods are in the parts below, which `MainWindow` inherits |
 | `window_build.py` | Builds all tabs, and connects the buttons |
+| `goal_list.py`, `window_goals.py` | The list of goals without AI: its steps, rounds and place in a file; the tab "Goals" |
 | `window_ai.py`, `window_guides.py`, `window_games.py` | The AI key and models; guides, plans and the queue; the game, the platform and your own games |
 | `window_pad.py`, `window_lab.py`, `window_updates.py` | The controller, its test and the co-pilot; the footage lab; About and updates |
 | `setup_check.py`, `setup_dialog.py` | "Check my setup": what is missing on this PC and how to fix it. Only looks |

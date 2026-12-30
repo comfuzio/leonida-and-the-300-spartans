@@ -8,8 +8,9 @@ import time
 
 import numpy as np
 
-from agent_base import TROUBLE_S
+from agent_base import TROUBLE_S, UNUSUAL_S, USUAL_S
 from cab import Cab, View
+from goal_list import LATE_S
 from goals import Rules, Seen, others, posture
 from homing import Hunt
 from mapindex import Finder, look as map_open
@@ -42,12 +43,19 @@ class GoalsPart:
         """What ``_maybe_plan`` is for the AI: decide what comes next, here by fixed rules and in every round."""
         now = time.monotonic()
         again, self._goal_t = now - self._goal_t > 1.0, now
+        if self._between is not None:
+            self._next_goal(now, again)
+            return
+        if self.goals is not None and (self._rules is None or self._rules.done) and not self._list_goes_on():
+            return
         if self._rules is None or self._rules.done:  # done: Resume tries it again
             self._rules, again = Rules(self.goal, now, self.pad.dry_run, self.cfg.cab_alone, self.cfg.save_after), False
             self._told.clear()
             self._ended, self._stopping = None, False
             self.cb.log(f"Goal without AI: {self.goal.text}.")
         rules = self._rules
+        if self.goals is not None and self.goals.time_is_up(late=LATE_S):
+            rules.end(f"it is {self.goals.until}", now)
         if (rules.goal.kind == "save" or rules.save_after) and now - self._over_t >= 0.5:
             self._over_t = now
             if over(frame):
@@ -172,4 +180,51 @@ class GoalsPart:
         if self.recorder is not None and not self.pad.dry_run:
             self.recorder.add("collected" if ok else "not_found", self.goal.text, why)
         self._told.clear()
+        if self.goals is not None:
+            self._cancel_macro()
+            self.pad.release_all()
+            self._between, self._between_t, self._usual_t = (ok, why), time.monotonic(), time.monotonic()
+            return
         self.set_paused(True)
+
+    # ------------------------------------------------------------- a list of them (goal_list.py)
+    def _list_goes_on(self) -> bool:
+        """The goal that is next in the list, after Start and after Resume."""
+        goals = self.goals
+        if goals.finished:
+            self.cb.log("The list of goals is finished. \"Start over\" begins it again.")
+            self.set_paused(True)
+            return False
+        if goals.stopped:  # Resume
+            goals.begin()
+        goal = self._understand(goals.step.text)
+        if goal is None:  # another game was chosen since
+            goals.halt(f'"{goals.step.text}" cannot be done without AI in this game')
+            self.cb.log(f"STOPPED: the list of goals: {goals.stopped}.")
+            self.set_paused(True)
+            return False
+        self.goal, self.cfg.objective = goal, goals.step.text
+        goals.step_begins()
+        self.cb.log(f"List of goals: {goals.at + 1} of {len(goals.steps)}, round {goals.round + 1} of {goals.rounds}.")
+        self.cb.queue_changed()
+        return True
+
+    def _next_goal(self, now: float, again: bool) -> None:
+        """After a goal: wait until the game is on the screen as usual, write down how it went, and begin the next."""
+        self.action, self._action_until, self.autodriving = "wait", 0.0, False
+        if again:
+            self._between_t = now  # a pause does not count
+        if again or not self.gps.shown or self.danger.held or self.danger.wanted:
+            self._usual_t = now
+        usual = now - self._usual_t >= USUAL_S
+        if not usual and now - self._between_t < UNUSUAL_S and not self.pad.dry_run:
+            return
+        (ok, why), self._between = self._between, None
+        lost = not usual and not self.pad.dry_run
+        goes_on = self.goals.result(ok, why, stop=lost)
+        if lost and not self.goals.stopped:
+            self.goals.halt("the minimap did not come back")
+        self.cb.queue_changed()
+        if lost or not goes_on:
+            self.cb.log(f"The list of goals ends here: {self.goals.stopped}.")
+            self.set_paused(True)

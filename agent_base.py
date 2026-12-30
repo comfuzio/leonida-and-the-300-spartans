@@ -93,6 +93,7 @@ class Callbacks:
     queue_changed: Callable[[], None] = lambda: None
 
 
+USUAL_S, UNUSUAL_S = 2.0, 60.0  # between two goals of a list: so long the game has to be there as usual; the wait for that
 TROUBLE_S = 120.0  # so long after police, a fight, "Wasted" or "Busted" nothing is saved
 OFFER_S = 1.5  # after L2 is let go, the picture may still show the partner's Square sign
 BLACK_S = 1.5  # black for longer than a cut or a door: nothing can be seen, so nothing is pressed
