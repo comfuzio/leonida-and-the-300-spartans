@@ -124,12 +124,15 @@ class RightSide(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.extras: list[QWidget] = []
+        self.log: QWidget | None = None
         self.setMinimumWidth(440)
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         for w in self.extras:
             w.setVisible(self.height() >= self.LOW)
+        if self.log is not None:  # a third of what there is to spare; the tabs scroll, so they can give some
+            self.log.setMinimumHeight(max(44, min(180, 44 + (self.height() - self.LOW) // 3)))
 
 
 class BuildPart:
@@ -842,7 +845,7 @@ class BuildPart:
         log_head.addStretch(1)
         log_card.body.addLayout(log_head)
         self.log_view = ui.LogView()
-        self.log_view.setMinimumHeight(44)
+        right.log = self.log_view
         log_card.body.addWidget(self.log_view, 1)
         self.logs_btn = _button("Open log folder", "", 32)
         self.logs_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_DIR))))
