@@ -35,7 +35,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `vision_gps.py` | Minimap route mask, top compass waypoint pin, PD steering + throttle, stuck detector, preview overlay |
 | `controller.py` | Thread-safe virtual pad (through VIIPER; uinput by default on Linux; ViGEmBus as an older option on Windows): non-blocking taps, `release_all()`, dry-run mode |
 | `viiper_pad.py` | Client for VIIPER's local API: plugs in a USB Xbox 360 / DualShock 4 / DualSense controller and streams its state |
-| `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake |
+| `traffic.py` | Sees cars and people in front with a small recognition model (YOLOX-Nano, on this PC): distance, how fast they come nearer, gas and brake. Slower and earlier when the road is hard to see. `tools/sim/drive.py --in dark` tries that |
 | `looming.py` | Notices anything the vehicle is about to run into, because it grows in the picture. Leonida's own code, no model |
 | `shooting_range.py`, `range_plan.py`, `tools/range_sim.py` | Groundwork, not used by the app yet: whom to shoot at a range and when; the fixed groups, learned by watching a round once; and a pretended range to try both |
 | `range_eyes.py`, `tools/range_light.py` | Groundwork as well: finds drawn targets in the picture from noon to night, and compares that with fixed colour limits |
