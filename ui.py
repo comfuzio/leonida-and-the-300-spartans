@@ -105,7 +105,7 @@ QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 8px 8px; margi
                 border-bottom: 2px solid transparent; font-weight: 600; }}
 QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
 QTabBar::tab:hover {{ color: {TEXT}; }}
-QTabBar:focus::tab:selected {{ background: {SURFACE_3}; }}
+QTabBar::tab:selected:focus {{ background: {SURFACE_3}; }}
 
 QPlainTextEdit#log {{ background: {SURFACE}; border: none; font-family: "{MONO}"; font-size: 9pt;
                      selection-background-color: {SURFACE_3}; }}

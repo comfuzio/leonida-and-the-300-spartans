@@ -161,7 +161,7 @@ class CalibrationDialog(QDialog):
         root = QHBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(14)
-        self.canvas = FrameCanvas(720, 405)
+        self.canvas = FrameCanvas(600, 338)
         root.addWidget(self.canvas, 1)
 
         side = QVBoxLayout()
