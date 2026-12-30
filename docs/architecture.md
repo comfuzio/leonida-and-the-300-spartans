@@ -42,6 +42,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `shooting_range.py`, `range_plan.py`, `range_losses.py`, `tools/range_sim.py` | Groundwork, not used by the app yet: whom to shoot at a range and when; the fixed groups, learned by watching a round once; and a pretended range to try both |
 | `criminal_profile.py`, `profile_dialog.py`, `profile_popups.py` | GTA VI's criminal profile: a calculator with unofficial numbers, its page, and counting the game's pop-ups (off at first) |
 | `range_place.py` | Groundwork as well: compares the view with a start picture and gives the steps and degrees back that the character has moved |
+| `range_aim.py`, `tools/range_hard.py` | Groundwork as well: one closed aiming loop that learns the stick in every round and checks every shot, and a pretended range about as hard as the real one to try it |
 | `range_targets.py`, `range_hud.py` | Groundwork as well: finds the real targets of the alien and the hunting range, and reads points, multiplier, clock and bullets from the display |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `goals.py` | Simple goals without any AI: which sentences count, and the fixed rules from step to step |

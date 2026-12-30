@@ -113,6 +113,7 @@ def _once(seen: list[Place]) -> list[Place]:
 class Marksman(Shooter):
     """A ``Shooter`` that knows the groups. ``watch``: only look on, press nothing but the stick, and fill the book."""
 
+    LAST_SHOT = LAST_SHOT_S
     LEAD = 0.25  # s: be there so much before the group
     HEAD_ROOM = 0.45  # as a part of the head's radius: how exactly it has to be aimed
 
@@ -235,6 +236,10 @@ class Marksman(Shooter):
         x, y = super()._off(now, tr)
         return x, y + (self._aim(tr)[0] if tr.foe else 0.0)
 
+    def _top(self) -> float:
+        """Degrees per second at full stick."""
+        return self.gain
+
     def _choose(self, now: float) -> _Track | None:
         """Whoever brings the most points per second, with the way there."""
         if self.watch:
@@ -248,7 +253,7 @@ class Marksman(Shooter):
             shots = 1 if head_only or not tr.head else BODY + 1 - tr.body
             points = (BULLSEYE + (shots - 1) * HIT) * self.score.factor
             points += 40 * shots * (self.score.factor < Score.MOST)  # every hit brings the next multiplier nearer
-            took = 0.15 + math.hypot(*self._off(now, tr)) / (0.6 * self.gain) + shots * self.PAUSE
+            took = 0.15 + math.hypot(*self._off(now, tr)) / (0.6 * self._top()) + shots * self.PAUSE
             return points / took * (0.2 if self._left(tr) < 0.1 else 1.0) * (1.2 if tr is self._target else 1.0)
         self._target = max(able, key=worth, default=None)
         return self._target
@@ -256,7 +261,7 @@ class Marksman(Shooter):
     def _may_fire(self, now: float, tr: _Track) -> bool:
         if self.watch or not super()._may_fire(now, tr):
             return False
-        if self._end(tr) is not None and self._left(tr) < LAST_SHOT_S:
+        if self._end(tr) is not None and self._left(tr) < self.LAST_SHOT:
             return False  # the shot would come too late, and a miss costs the multiplier
         if self._friend_comes(now):
             return False

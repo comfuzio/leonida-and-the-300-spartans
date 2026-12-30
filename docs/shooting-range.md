@@ -83,3 +83,35 @@ Zombies, cowboys and the other figures are not recognised yet.
 - **Real:** within one round, two independent ways of measuring how far the view turned agree within 0.1 degrees in 29 of 30 pairs of pictures; in one, after a quick turn, the simple one was 9 degrees wrong. Between rounds in other light it found **no** agreement (0 of 16 pairs), and said so. It therefore needs a start picture from the same visit, taken in the same view.
 - **Drawn:** tried with drawn walls that are turned, tilted, darker, partly covered or a step closer.
 - **Open:** how far one push of the stick walks in the game.
+
+## One aiming loop for all ranges
+
+`range_aim.Sharpshooter` does what the research recommends. It measures in every picture how far the view turned, learns dead zone, curve, delay and speeds with a few pushes to and fro in the first seconds, and fires only inside the target. After every shot it waits until the score says what happened. After a miss it aims at the body and more strictly; after two in a row it stops firing and measures the stick again.
+
+**Everything here is simulated.** `tools/range_hard.py` uses the measured stick, delay, counting, places, order and time. Guessed: how much they change from round to round, how a shot spreads, how often the reader fails. As a check, it also plays the way the real rounds were played: that brings 2,100 points in the median and 5,350 at best. The real scores had a median of 3,350 and a best of 7,525, so the pretended range is, if anything, harder for that way of playing.
+
+200 rounds that were not used for choosing any setting (`python tools/range_hard.py`, with `--slow-picture` and `--mixed`):
+
+| | Median | Worst 10 % (mean) | Gold (8,000) | Misses a round | Friends hit |
+|---|---:|---:|---:|---:|---:|
+| **"Alien Beginner"**, picture 0.23 s late | | | | | |
+| the way it was played | 2,100 | 622 | 0 % | 1.3 | 0 |
+| code before (with perfect eyes) | 75 | 32 | 0 % | 0.5 | 0 |
+| new loop | 9,150 | 4,859 | 74 % | 2.5 | 0 |
+| new loop, position held | **9,262** | **5,896** | **80 %** | 2.3 | 0 |
+| **The same, 0.5 s late** | | | | | |
+| the way it was played | 125 | 48 | 0 % | 2.8 | 0 |
+| new loop | 4,612 | 1,968 | 6 % | 4.3 | 0 |
+| new loop, position held | 5,688 | 2,290 | 12 % | 3.9 | 0 |
+| **Invented ranges with walking targets and friends** | | | | | |
+| the way it was played | 575 | 169 | 0 % | 1.2 | 12 |
+| new loop | 4,975 | 2,072 | 6 % | 2.9 | **1** |
+| new loop, position held | 4,875 | 1,876 | 6 % | 3.2 | 0 |
+
+- A miss is noticed after 0.33 s in the median (0.6 s with the later picture), always before the next shot.
+- **The delay matters most.** With 0.5 s the gold is out of reach most of the time, so a quick stream is worth more than any setting.
+- **Holding the position** helps in the worst rounds; in the median it makes little difference.
+- One friend was hit in 400 mixed rounds. With less room beside them it was 3 in 200.
+- Slow motion is not used in these rounds. The loop learns its own speed for it, but **when** it is worth using is open.
+
+**Not connected yet:** the readers and the loop have never run together on a real picture stream.
