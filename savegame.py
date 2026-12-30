@@ -1,7 +1,10 @@
 """Saves the game in the pause menu (GTA VI): Options, Game, Save, the slot that the user chose by its name.
 
 Square deletes a save in that list, so it is never pressed here, and agent_goals.py blocks it at the controller as long as the
-menu may be open. Nobody has measured this menu for Leonida yet. So nothing is looked for at a fixed place: the marked
+menu may be open. How the list and the question look was compared with real pictures from a PS5 (December 2026): rows are
+"Coffee Break (35%)" with the date beside them, and the question is "OVERWRITE SAVED GAME?", then '"Coffee Break (35%)"
+(12/29/26 10:20) will be permanently overwritten with your new save.', with YES and NO each left of its sign. The whole way
+was never walked by Leonida itself. Nothing is looked for at a fixed place: the marked
 row is a bright bar with dark letters, as in the map's Index, and everything else is a line of light letters. The marked
 row is read before every press, because the list goes round and the cursor can jump. Cross is only pressed on a row that
 was read, and on a question that asks about saving, names the chosen save, and says that Cross means yes. Anything else
@@ -20,19 +23,22 @@ import numpy as np
 import menutext
 import signs
 from capture import middle_16_9
+from couple import _line as words_beside
 from menutext import Line, fits
 from signs import Pads
 
 # ---- how sure ----
 NOT_THAT = 0.78  # what must not be asked: here a doubtful word counts
 WORD, NAME, LIKE = 0.8, 0.82, 0.7  # a word of the menu, the chosen save, and what may be it as well
-PERCENT_H, PERCENT_W = 0.75, 0.82  # the first ring of a percent sign is lower than a digit; one that is a single blot is wider
+AUTO = "autosave"
+BRACKET_H, BRACKET_W = 1.04, 0.35  # a bracket is higher than a digit, and narrow; real ones: 1.07 to 1.26, 0.21 to 0.29
+PERCENT_H, PERCENT_W = 0.75, 0.78  # the first ring of a percent sign is lower than a digit; one that is a single blot is wider
 # ---- what the menu says ----
 GAME, SAVE = ("GAME",), ("SAVE", "SAVE GAME")
 KNOWN = (*GAME, *SAVE, "LOAD", "LOAD GAME")  # one of them is on every screen of this menu
 YES, NO = ("YES", "OVERWRITE", "CONFIRM", "SAVE", "OK", "ACCEPT"), ("NO", "CANCEL", "BACK")
 ASKS = ("overwrite", "overwriting", "replace", "save", "saving")  # the question has one of these words ...
-NEVER = ("delete", "deleting", "erase", "remove", "load", "loading", "quit", "exit", "restart", "new")  # ... and none of these
+NEVER = ("delete", "deleting", "erase", "remove", "load", "loading", "quit", "exit", "restart")  # ... and none of these
 # ---- limits ----
 MAX_S = 120.0
 LOOK_S = 0.12  # the whole picture is searched for text so often
@@ -47,8 +53,20 @@ Steps = Generator[str, None, bool]
 
 
 # ------------------------------------------------------------------ is this the chosen save?
-def _number(marks: list[menutext.Mark], number: str, sure: bool) -> bool:
-    """Is this word this number ("35%", "35.2%")? "22%" is another save than "35%", so every digit counts."""
+def _digit(m: menutext.Mark, c: str, sure: bool, six: bool) -> bool:
+    """In real pictures an 8 or a 5 was never read as anything else as well, but a 6 on the bright bar was read as "85"."""
+    if six and c in "568" and m.digits[0] in "568":
+        return True
+    if sure:
+        return m.digits[0] == c and (len(m.digits) == 1 or c not in "58")
+    return c in m.digits or len(m.digits) > 1 and c in "568" and m.digits[0] in "568"
+
+
+def _number(marks: list[menutext.Mark], number: str, sure: bool, six: bool = False) -> bool:
+    """Is this word this number ("35%", "35.2%"), alone or in brackets as in the game? "22%" is another save than "35%",
+    so every digit counts."""
+    if marks and marks[0].high >= BRACKET_H and marks[0].wide < BRACKET_W:
+        marks = marks[1:]
     digits = number.rstrip("%")
     if len(marks) < len(digits):
         return False
@@ -56,32 +74,50 @@ def _number(marks: list[menutext.Mark], number: str, sure: bool) -> bool:
         if c == ".":
             if m.digits:
                 return False
-        elif not m.digits or m.high < PERCENT_H or (m.digits[0] != c if sure else c not in m.digits):
+        elif not m.digits or m.high < PERCENT_H or not _digit(m, c, sure, six):
             return False
     rest = marks[len(digits):]
+    while rest and rest[-1].wide < BRACKET_W:  # the other bracket, and a quotation mark
+        rest = rest[:-1]
     if not rest:
         return not (sure and number.endswith("%"))
-    return number.endswith("%") and bool(rest[0].digits) and (rest[0].high < PERCENT_H or len(rest) == 1 and rest[0].wide > PERCENT_W)
+    return number.endswith("%") and bool(rest[0].digits) and (
+        rest[0].high < PERCENT_H or len(rest) == 1 and rest[0].wide > PERCENT_W
+        or len(rest) == 2 and rest[1].high < PERCENT_H and rest[0].wide > PERCENT_W - 0.05)  # its right ring stands alone
 
 
-def is_name(line: Line, name: str, sure: bool = True) -> bool:
-    """Does the line hold this name? ``sure=False``: could it be?"""
-    asked = name.split()
-    numbers = [w for w in asked if re.fullmatch(r"\d+(\.\d+)?%?", w)]
-    letters = " ".join(w for w in asked if w not in numbers)
+def _split(name: str) -> tuple[str, list[str]]:
+    """"Coffee Break (35%)" -> "Coffee Break", ["35%"]: the numbers at its end. The brackets may be typed or not."""
+    words, numbers = name.split(), []
+    while words and re.fullmatch(r"\d+(\.\d+)?%?", n := words[-1].strip("()[]\"'\u201c\u201d")):
+        numbers.insert(0, n)
+        words.pop()
+    return " ".join(words), numbers
+
+
+def is_name(line: Line, name: str, sure: bool = True, six: bool = False) -> bool:
+    """Does the line hold this name? ``sure=False``: could it be? ``six``: a 5, a 6 and an 8 count as the same.
+    The number has to stand right behind the letters: the date and the time in the same line are numbers as well."""
+    letters, numbers = _split(name)
     read = line.text.split()
     starts = [i for i, m in enumerate(line.marks) if m.first] + [len(line.marks)]
     if len(starts) - 1 != len(read):
         return False
     words = [line.marks[a:b] for a, b in zip(starts, starts[1:])]
-    if any(not any(_number(m, n, sure) for m in words) for n in numbers):
-        return False
+
+    def numbers_at(i: int) -> bool:
+        return i + len(numbers) <= len(words) and all(_number(words[i + k], n, sure, six) for k, n in enumerate(numbers))
     if not letters:
-        return bool(numbers)
-    rest = [w for w, m in zip(read, words) if not any(_number(m, n, False) for n in numbers)]
+        return bool(numbers) and any(numbers_at(i) for i in range(len(words)))
     many = len(letters.split())
-    best = max((fits(" ".join(rest[i:i + n]), letters) for n in range(max(1, many - 1), many + 3) for i in range(len(rest))), default=0.0)
-    return best >= (NAME if sure else LIKE)
+    places = [(fits(" ".join(read[i:i + n]), letters), i, n) for n in range(max(1, many - 1), many + 3) for i in range(len(read) - n + 1)]
+    best = max(places, default=(0.0, 0, 0))
+    if best[0] < (NAME if sure else LIKE):
+        return False
+    if fits(letters, AUTO) < WORD and any(fits(w, AUTO) >= WORD for w in read[:best[1] + 1]):
+        return False  # "(Autosave) Coffee Break (35%)" belongs to the game
+    # Only where the letters fit best, or the "Road" of "The End of the Road" passes for a number.
+    return any(numbers_at(i + n) for like, i, n in places if like > best[0] - 0.02)
 
 
 # ------------------------------------------------------------------ what is on the screen?
@@ -180,13 +216,34 @@ def over(frame: np.ndarray) -> bool:
 
 
 def confirms(frame: np.ndarray, screen: Screen) -> bool:
-    """Would Cross say yes now? Either "Yes" is the marked answer, or the Cross sign stands right beside it."""
+    """Would Cross say yes now? Either "Yes" is the marked answer, or the Cross sign belongs to it."""
     if any(one_of(b, YES) for b in screen.bars):
         return True
     if any(one_of(b, NO) for b in screen.bars):
         return False
+    pairs = _answers(frame)
+    if pairs is not None:
+        return pairs
     there = beside(frame, screen, YES)
-    return "A" in there and "X" not in there
+    return "A" in there and not {"X", "B"} & there
+
+
+def _answers(frame: np.ndarray) -> bool | None:
+    """"YES" and "NO" in one line, each with its sign: is Cross the sign of "YES"? None: there is no such line.
+    A sign between them has a word on both sides, so all signs of the line have to have theirs on the same side."""
+    f = signs.fit(frame)
+    seen = [v for v in signs.look(f).buttons() if v[0] in ("A", "B")]
+    for _, xa, ya, _ in (v for v in seen if v[0] == "A"):
+        for _, xb, yb, _ in (v for v in seen if v[0] == "B" and abs(v[2] - ya) < 12):
+            told = {}
+            for side in ("left", "right"):
+                a, b = ([t for t, _ in words_beside(f, x, y, side)] for x, y in ((xa, ya), (xb, yb)))
+                told[side] = any(fits(t, w) >= WORD for t in a for w in YES) and any(fits(t, w) >= WORD for t in b for w in NO)
+                if any(fits(t, w) >= WORD for t in a + b for w in YES + NO):
+                    told["words"] = True
+            if told.get("words"):
+                return told["left"] != told["right"]
+    return None
 
 
 def beside(frame: np.ndarray, screen: Screen, words: tuple[str, ...]) -> set[str]:
@@ -293,6 +350,9 @@ class Saver:
         if not self.slot:
             self.why = "no save is chosen in the Controls tab"
             return False
+        if not _split(self.slot)[1]:
+            self.why = f'"{self.slot}" has no percent: write the save in the Controls tab as the list shows it, like "Coffee Break (35%)"'
+            return False
         yield "START"
         if not (yield from self._wait(OPEN_S, lambda: self.screen.has(GAME))):
             self.why = "the pause menu was not recognised"
@@ -347,7 +407,7 @@ class Saver:
 
     def _row(self, before: Screen) -> Line | None:
         """The marked save: the only bar that was not there before the list opened."""
-        new = [b for b in self.screen.bars if not any(_same(b, o) for o in before.bars)]
+        new = [b for b in self.screen.bars if b.x < W / 2 and not any(_same(b, o) for o in before.bars)]  # right: the save's picture
         return new[0] if len(new) == 1 else None
 
     def _twice(self, row: Line) -> bool:
@@ -375,7 +435,7 @@ class Saver:
             if new:
                 rows.append(row.text)
             if is_name(row, self.slot, sure=False):
-                if not is_name(row, self.slot):
+                if not is_name(row, self.slot, six=True):  # Cross on it only opens the question, which has to be sure
                     self.why = f'"{row.text}" may be the chosen save or not'
                     return False
                 if ours is not None and fits(ours, row.text) < 0.9 or self._twice(row):
@@ -406,7 +466,7 @@ class Saver:
         if ours is None:
             self.why = f'there is no save "{self.slot}" among {len(rows)}'
             return False
-        mine = lambda: (r := self._row(before)) is not None and is_name(r, self.slot)  # noqa: E731
+        mine = lambda: (r := self._row(before)) is not None and is_name(r, self.slot, six=True)  # noqa: E731
         button = "DPAD_DOWN"
         for _ in range(MOST_PRESSES):
             if (yield from self._wait(0.5, mine)):
@@ -437,6 +497,10 @@ class Saver:
         if any(fits(w, n) >= NOT_THAT for w in words for n in NEVER) or any(
                 fits(j[i:i + len(n)], n) >= WORD for j in joined for n in ("delete", "erase", "remove") for i in range(len(j) - len(n) + 1)):
             return f'the game asks something else ("{said[:80]}")'
+        # "... overwritten with your new save" is right, "Start a new game?" is not.
+        after = [b for a, b in zip(words, [*words[1:], ""]) if fits(a, "new") >= NOT_THAT]
+        if after and (not any(fits(w, "overwrite") >= 0.86 for w in words) or any(fits(b, "game") >= NOT_THAT for b in after)):
+            return f'the game asks something else ("{said[:80]}")'
         if not any(fits(w, a) >= 0.86 for w in words for a in ASKS):
             return ""
         if not any(is_name(v, self.slot) for v in new):
@@ -453,7 +517,7 @@ class Saver:
         for _ in range(2):  # a press can get lost
             yield from self._calm()
             row = self._row(before)
-            if row is None or not is_name(row, self.slot):
+            if row is None or not is_name(row, self.slot, six=True):
                 self.why = "the cursor has moved away from the chosen save"
                 return False
             if (yield from self._press("A", there, 3.0)):
@@ -468,6 +532,7 @@ class Saver:
         if self._question(listed) != "ours":
             self.why = self._question(listed) or "the question has gone away"
             return False
+        page = self._row(before) is None  # as in the real game: the question has the whole screen, and no list behind it
         for button in ("", "DPAD_LEFT", "DPAD_UP", "DPAD_RIGHT", "DPAD_DOWN"):
             if button and any(one_of(b, NO) for b in self._added(listed).bars):
                 yield from self._moves(button)
@@ -477,6 +542,9 @@ class Saver:
         def back() -> bool:
             """The list is there again, and nothing in front of it. A black or dim picture without the question is not enough."""
             new = self._added(listed).lines
+            if page and self._row(before) is not None and self._question(listed) != "ours":
+                kept = [v for v in listed.lines if any(_same(v, n) for n in self.screen.lines)]
+                return len(kept) >= max(3, len(listed.lines) / 2)  # the saved one may have moved, with the rows round it
             return self._question(listed) == "" and self._row(before) is not None and (
                 not new or any(fits(w, "saved") >= WORD for v in new for w in v.text.lower().split()))
         for _ in range(2):
@@ -505,6 +573,6 @@ class Saver:
         for _ in range(8):
             if (yield from self._wait(0.8, lambda: not self.screen.has(KNOWN + YES + NO) and not self.screen.bars)):
                 return True
-            if self.screen.has(KNOWN) or "B" in beside(self._frame, self.screen, NO):
+            if self.screen.has(KNOWN) or _answers(self._frame) or "B" in beside(self._frame, self.screen, NO):
                 yield from self._moves("B")
         return False

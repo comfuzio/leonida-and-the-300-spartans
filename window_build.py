@@ -440,9 +440,9 @@ class BuildPart:
         cf.addRow("Most a cab may cost", self.cab_limit)
         cf.addRow("", self.cab_alone)
         self.save_slot = QLineEdit(str(self.settings.value("save_slot", "")))
-        self.save_slot.setPlaceholderText("for example: Hamlet Nights 35%")
+        self.save_slot.setPlaceholderText("for example: Hamlet Nights (35%)")
         self.save_slot.setToolTip("GTA VI, goal \"Save my game\": the name of the save that Leonida may overwrite, exactly as the game's "
-                                  "list shows it, with the percent. Empty: it never saves. After saving, the game may give the save "
+                                  "list shows it, with the percent. When several saves have the same name and percent, it does not save. Empty: it never saves. After saving, the game may give the save "
                                   "another name: then write the new one here")
         self.save_after = QCheckBox("Save after arriving")
         self.save_after.setToolTip("GTA VI, goals without AI: when \"Go to ...\" or \"Take a cab ...\" has arrived and it is quiet, "
