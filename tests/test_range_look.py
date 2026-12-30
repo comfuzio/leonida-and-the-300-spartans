@@ -55,11 +55,11 @@ def test_an_officer_is_a_friend(worlds):
 
 def test_a_wrong_reading_is_not_believed_until_it_stays():
     look = Look("aliens")
-    assert look._points(Hud(500, 40.0, 2), 0.0) == 500
-    assert look._points(Hud(100, 39.9, 2), 0.1) is None
-    assert look._points(Hud(525, 39.8, 2), 0.2) == 525
-    got = [look._points(Hud(75, 39.0 - 0.1 * i, 1), 1.0 + 0.1 * i) for i in range(4)]
-    assert got[:3] == [None] * 3 and got[3] == 75
+    assert look._believed(Hud(500, 40.0, 2), 0.0).points == 500
+    assert look._believed(Hud(100, 39.9, 2), 0.1) is None
+    assert look._believed(Hud(525, 39.8, 2), 0.2).points == 525
+    got = [look._believed(Hud(75, 39.0 - 0.1 * i, 1), 1.0 + 0.1 * i) for i in range(4)]
+    assert got[:3] == [None] * 3 and got[3].points == 75
 
 
 def test_without_the_display_it_is_not_a_range():

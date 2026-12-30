@@ -19,6 +19,7 @@ SHIFTS = (0, -31)  # with a line of button signs below, everything stands higher
 RIGHT = 1004
 GLYPH = (12, 20)
 WHITE = (205, 180, 155)  # how bright the letters are at least; the first level that can be read counts
+BRIGHT = (230, 240)  # and for the bullets, which stand in front of the sky
 SURE, APART = 0.55, 0.03  # how alike a digit has to be, and how much more than the next one
 
 
@@ -60,11 +61,37 @@ def _digits() -> tuple[np.ndarray, list[str]]:
     return np.array(out), names
 
 
-def _digit(a: np.ndarray) -> str:
+# The bullets are written in another, blocky kind of digits: a full block, 8 wide and 11 high, with these parts cut out.
+_CUTS = {
+    "0": [(3.5, 2.5, 4.8, 8.7)],
+    "1": [(0, 2.8, 2.2, 9), (5.7, 0, 8, 8.8)],
+    "2": [(0, 3, 4.8, 4.5), (3.5, 7, 8, 8.5)],
+    "3": [(0, 3, 4.6, 4.5), (0, 7, 4.6, 8.5)],
+    "4": [(3.4, 0, 4.7, 4.2), (0, 7.2, 4.7, 11)],
+    "5": [(3.4, 3, 8, 4.5), (0, 7, 4.8, 8.5)],
+    "6": [(3.4, 3, 8, 4.5), (3.5, 7, 4.8, 8.7)],
+    "7": [(0, 2.8, 4.3, 5), (0, 5, 3.4, 7), (0, 7, 2.4, 9), (0, 9, 1.3, 11), (7.3, 4, 8, 11), (6.3, 6, 8, 11), (5.2, 8, 8, 11)],
+    "8": [(3.5, 2.5, 4.8, 4.2), (3.5, 7, 4.8, 8.7)],
+    "9": [(3.5, 2.5, 4.8, 4.2), (0, 7, 4.8, 8.5)],
+}
+
+
+@lru_cache(maxsize=1)
+def _blocks() -> tuple[np.ndarray, list[str]]:
+    out = []
+    for cuts in _CUTS.values():
+        a = np.full((110, 80), 255, np.uint8)
+        for x0, y0, x1, y1 in cuts:
+            a[round(10 * y0):round(10 * y1), round(10 * x0):round(10 * x1)] = 0
+        out.append(_norm(a))
+    return np.array(out), list(_CUTS)
+
+
+def _digit(a: np.ndarray, blocks: bool = False) -> str:
     h, w = a.shape
     if w < 0.36 * h:
         return "1"
-    drawn, names = _digits()
+    drawn, names = _blocks() if blocks else _digits()
     like = drawn @ _norm(a)
     best: dict[str, float] = {}
     for n, v in zip(names, like):
@@ -73,22 +100,22 @@ def _digit(a: np.ndarray) -> str:
     return a_ if best[a_] >= SURE and best[a_] - best[b_] >= APART else "?"
 
 
-def _line(g: np.ndarray, high: tuple[int, int], level: int) -> list[tuple[int, int, str]]:
+def _line(g: np.ndarray, high: tuple[int, int], level: int, blocks: bool = False) -> list[tuple[int, int, str]]:
     """The digits in a strip of the picture, from the left: from, to, which."""
     n, _, stats, _ = cv2.connectedComponentsWithStats((g > level).astype(np.uint8), connectivity=8)
     out = []
     for x, y, w, h, area in stats[1:]:
         if high[0] <= h <= high[1] and 0.1 * h < w < 0.8 * h and area > 0.2 * w * h:
             part = np.where(g[y:y + h, x:x + w] > level - 60, g[y:y + h, x:x + w], 0)
-            out.append((int(x), int(x + w), _digit(part)))
+            out.append((int(x), int(x + w), _digit(part, blocks)))
     return sorted(out)
 
 
-def _number(g: np.ndarray, high: tuple[int, int], most: int, end: int | None = None) -> str | None:
+def _number(g: np.ndarray, high: tuple[int, int], most: int, end: int | None = None, blocks: bool = False) -> str | None:
     """A number that ends at ``end``; the digits have to stand close together."""
-    for level in WHITE:
+    for level in (*WHITE, *BRIGHT) if blocks else WHITE:
         got: list[tuple[int, int, str]] = []
-        for d in reversed(_line(g, high, level)):
+        for d in reversed(_line(g, high, level, blocks)):
             if got and got[0][0] - d[1] > 0.45 * high[1]:
                 break
             if not got and end is not None and abs(d[1] - end) > 6:
@@ -130,7 +157,7 @@ def read(frame: np.ndarray) -> Hud | None:
             continue
         eyes = _number(g[412 + s:436 + s, 978:1000], (8, 14), 2)
         times = _number(g[443 + s:461 + s, 992:RIGHT], (9, 15), 1)
-        shots = _number(g[8:32, 955:988], (7, 13), 2)
+        shots = _number(g[8:32, 955:988], (7, 13), 2, end=28, blocks=True)  # a number without its last digit is none
         return Hud(int(points), clock, int(times) if times and 1 <= int(times) <= 5 else None, _bar(f, s),
                    int(eyes) if eyes else None, int(shots) if shots else None)
     return None

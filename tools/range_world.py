@@ -93,7 +93,7 @@ class World:
         return "body" if 0 <= row < 2 * a and 0 <= col < 2 * a and cover[row, col] > 0.5 else None
 
     def picture(self, yaw: float, pitch: float, there: list[tuple[Person, float, float]], score, left: float,
-                fast: tuple[float, float] = (0.0, 0.0)) -> np.ndarray:
+                fast: tuple[float, float] = (0.0, 0.0), bullets: int = 33) -> np.ndarray:
         u, v = np.meshgrid((np.arange(0, W + 16, 16) - W / 2) / F, (H / 2 - np.arange(0, H + 16, 16)) / F)
         c, s = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
         y, z = v * c + s, c - v * s
@@ -118,6 +118,7 @@ class World:
         g = cv2.add(f, self.grain, dtype=cv2.CV_8U)
         cv2.circle(g, (W // 2, H // 2), 2, (235, 235, 235), -1)
         self._display(g, score, left)
+        drawn.blocks(g, bullets, 983, 17)
         return cv2.imdecode(cv2.imencode(".jpg", g, (cv2.IMWRITE_JPEG_QUALITY, QUALITY))[1], cv2.IMREAD_COLOR)
 
     @staticmethod
@@ -139,8 +140,8 @@ class World:
         drawn.write(g, str(score.factor), 1002, 446, 12)
         g[464:468, 893:893 + 22 * (score.row % 5 if score.factor < 5 else 5)] = (170, 90, 240)
 
-    def glance(self, now: float, yaw: float, pitch: float, there: list[tuple[Person, float, float]], score, left: float, fast):
-        frame = self.picture(yaw, pitch, there, score, left, fast)
+    def glance(self, now: float, yaw: float, pitch: float, there: list[tuple[Person, float, float]], score, left: float, fast, bullets: int = 33):
+        frame = self.picture(yaw, pitch, there, score, left, fast, bullets)
         t = time.perf_counter()
         got = self.look.look(frame, now)
         self.took.append(time.perf_counter() - t)
@@ -165,15 +166,15 @@ def alone() -> None:
     cv2.setNumThreads(1)
 
 
-def one(job: tuple[str, int, bool, bool, float]) -> tuple:
-    kind, seed, mixed, eyes, clock = job
+def one(job: tuple) -> tuple:
+    kind, seed, mixed, eyes, clock, *more = job  # more: how many bullets fit in the weapon
     groups = ranges(kind, seed, mixed)
     if kind != "robbers":  # the friends of the other ranges are not known
         groups = [g for g in ([p for p in g if p.foe] for g in groups) if g]
     d, world = hard.day(seed), World(kind, seed) if eyes else None
     r = random.Random(seed + 7)
     s = Sharpshooter(hard.known(groups, seed), stands=(d.turned + r.gauss(0, 0.2), r.gauss(0, 0.2)))
-    p = hard.play(s, groups, d, seed, mixed=mixed and kind == "robbers", world=world, clock=clock)
+    p = hard.play(s, groups, d, seed, mixed=mixed and kind == "robbers", world=world, clock=clock, magazine=more[0] if more else 33)
     return p, world and (world.took, world.wrong), s.delay - d.delay
 
 

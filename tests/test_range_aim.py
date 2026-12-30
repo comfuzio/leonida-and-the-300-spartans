@@ -161,3 +161,60 @@ def test_the_same_round_for_everybody():
     g = hard.alien()
     a, b = (hard.play(Sharpshooter(hard.known(g, 1)), g, hard.day(1), 1) for _ in range(2))
     assert a.diary == b.diary and a.score.points == b.score.points and best(sum(len(x) for x in g)) == 11125
+
+
+def counting(readings, fired=()):
+    """A loop that sees nobody, and what it believes is left after each picture (every 0.1 s, true 0.25 s before)."""
+    s, out = Sharpshooter(delay=0.25), []
+    s.start()
+    for i, n in enumerate(readings):
+        t = i * 0.1
+        s._shot_at += [f for f in fired if t - 0.1 < f <= t]
+        s._look_at_bullets(t, n)
+        out.append((s.shots, s.magazine))
+    return s, out
+
+
+def test_the_magazine_is_learned_from_the_display():
+    _, out = counting([6, 6, 6])
+    assert out == [(33, 33), (6, 6), (6, 6)]
+    _, out = counting([5, 5, 6, 6, 4, 4])  # it was not full at first
+    assert out[1] == (5, 5) and out[3] == (6, 6) and out[5] == (4, 6)
+
+
+def test_one_wrong_or_missing_number_changes_nothing():
+    _, out = counting([6, 6, 1, 6, None, 6, 33, 6, 6])
+    assert set(out[1:]) == {(6, 6)}
+
+
+def test_a_shot_the_late_picture_does_not_show_yet_is_not_forgotten():
+    _, out = counting([6] * 8, fired=[0.42])
+    assert out[5][0] == 6 - 1  # the picture is from before the shot
+    _, out = counting([6] * 8 + [5] * 3, fired=[0.42])
+    assert out[-1] == (5, 6)
+
+
+@pytest.mark.parametrize("holds", [3, 6, 20])
+def test_a_small_magazine_is_reloaded_in_time(holds):
+    groups = hard.alien()
+    book = hard.known(groups, 1)
+    p = hard.play(Sharpshooter(book), groups, hard.day(1), 1, magazine=holds)
+    assert len(p.diary.reloads) >= p.score.hits // holds - 1 and p.score.hits > 25
+
+
+def test_without_the_number_everything_is_as_before():
+    s = Sharpshooter()
+    s.start()
+    for i in range(20):
+        s.update(i * 0.1, [], new=True)
+    assert (s.shots, s.magazine) == (33, 33)
+
+
+def test_heads_only_when_asked_and_only_from_that_multiplier():
+    def aims(heads_from, row, missed=0):
+        s = Sharpshooter(heads_from=heads_from)
+        s.start()
+        s.score.row, s.row = row, missed
+        s._time_for_more = lambda tr: True
+        return s._aim(type("T", (), {"head": 1.5, "body": 0})())[1]
+    assert not aims(None, 20) and not aims(5, 19) and aims(5, 20) and not aims(5, 20, missed=1)

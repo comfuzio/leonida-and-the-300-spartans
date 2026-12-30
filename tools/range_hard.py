@@ -235,9 +235,10 @@ class Script:
 
 
 def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "", placed: bool = False, mixed: bool = False, world=None,
-         clock: float = CLOCK) -> Played:
+         clock: float = CLOCK, magazine: int = 33) -> Played:
     """One round. The same ``d`` and ``seed`` are the same round for everybody. ``placed``: compares with the start picture meanwhile.
-    ``world`` (tools/range_world.py): the shooter only knows what is read in drawn pictures, and a shot counts where the drawn figure is."""
+    ``world`` (tools/range_world.py): the shooter only knows what is read in drawn pictures, and a shot counts where the drawn figure is.
+    ``magazine``: how many bullets fit in; the display tells what is left, and the new number after the reloading."""
 
     def touched(p: Figure, dx: float, dy: float) -> str | None:
         if world is not None:
@@ -255,7 +256,8 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
     commands: deque = deque()
     pictures: deque = deque()
     arrived = turn = tilt = can_shoot = 0.0
-    friends, bullets = 0, 33
+    friends, bullets, before = 0, magazine, magazine
+    counted = random.Random(seed + 2)
     group, begins, bare = -1, 3.0 + d.late, 0.0
     shooter.start()
     for i in range(int((clock + 0.5) / LOOK)):
@@ -283,7 +285,7 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
                 c = commands.popleft()[1]
                 turn, tilt = c.turn, c.tilt
                 if c.reload:
-                    can_shoot, bullets = t + 1.6, 33
+                    can_shoot, bullets, before = t + 1.6, magazine, bullets
                     diary.reloads.append((round(t, 2), round(can_shoot, 2)))
                 if not c.fire or t < can_shoot or bullets <= 0 or t > clock:
                     continue
@@ -336,17 +338,19 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
             late = d.delay - BUTTON + 0.02 * math.sin(wave + t) + abs(noise.gauss(0, 0.015))
             arrived = max(arrived, t + late)
             points = score.points if noise.random() < 0.94 else None  # so often it is read
+            shown = bullets if t >= can_shoot else before
+            left = shown if counted.random() < 0.94 else None
             if world is not None:
-                got = world.glance(t, view.yaw, view.pitch, [(p, *p.at(t)) for _, p in there], score, max(0.0, clock - t), tuple(view.fast))
-                seen, moved, sight, points = got.seen, got.moved, None, got.points
-            pictures.append((arrived, seen, moved, sight, points))
+                got = world.glance(t, view.yaw, view.pitch, [(p, *p.at(t)) for _, p in there], score, max(0.0, clock - t), tuple(view.fast), shown)
+                seen, moved, sight, points, left = got.seen, got.moved, None, got.points, got.bullets
+            pictures.append((arrived, seen, moved, sight, points, left))
         newest, extra = None, {}
         way, lost = [0.0, 0.0], False
         while pictures and pictures[0][0] <= t + 1e-9:
-            _, newest, moved, sight, points = pictures.popleft()
+            _, newest, moved, sight, points, left = pictures.popleft()
             lost |= moved is None
             way = [a + b for a, b in zip(way, moved or (0.0, 0.0))]
-            extra = {"new": True, "moved": None if lost else tuple(way), "points": points, "view": sight}
+            extra = {"new": True, "moved": None if lost else tuple(way), "points": points, "view": sight, "bullets": left}
         extra = {k: v for k, v in extra.items() if k in takes}
         commands.append((t + BUTTON + noise.uniform(0, 0.01), shooter.update(t, newest or [], **extra)))
     shooter.stop()
