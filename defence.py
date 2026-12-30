@@ -91,6 +91,10 @@ class Danger:
         self._held_since = float("-inf")
         self._bars, self._bars_since = 0, 0.0
 
+    def after_them(self, now: float) -> bool:
+        """The police, as far as it is known now: what was seen before a pause is old."""
+        return self.wanted and now - self._bar_t < CALM_S
+
     def update(self, now: float, frame: np.ndarray, watch_prompt: bool = True, offer: bool = False) -> str | None:
         """-> "held", "free", "police", "calm" when that has just begun, else None. ``watch_prompt``: in quiet
         moments on foot a Square prompt is an offer (sleep, sit down), not a struggle. ``offer``: it certainly is one
