@@ -11,7 +11,10 @@ import pytest
 sys.path[:0] = [str(p) for p in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parent.parent / "tools")]
 
 from range_drawings import EDGE, H, K, W, alien, pen, police, robber, robot, zombie, with_sky as scene, paste  # noqa: E402
-from range_figures import Follower, _covers, cops_and_robbers, officers, robbers, robots, zombies  # noqa: E402
+from range_figures import (  # noqa: E402
+    LOOK, TALL, Follower, _covers, _drawn_officer, _drawn_shirt, _grey, _halved, _tops, cops_and_robbers, officer, officers,
+    robbers, robots, shirt, zombies,
+)
 
 def near(found, x, y, size):
     return [o for o in found if o.sure and np.hypot(o.x - x, o.y - y) <= max(2.5, 0.75 * size)]
@@ -200,3 +203,67 @@ def test_a_small_part_gives_the_same_place_as_the_whole_picture(read, draw, size
 def test_an_unknown_kind_is_refused():
     with pytest.raises(KeyError):
         Follower("ducks")
+
+
+def _slow(drawn, small):
+    """The same numbers from OpenCV itself."""
+    if drawn.whole:
+        m = cv2.matchTemplate(small, shirt(LOOK), cv2.TM_CCOEFF_NORMED)
+    else:
+        pattern, mask = officer(TALL)
+        m = cv2.matchTemplate(small, pattern, cv2.TM_CCOEFF_NORMED, mask=mask)
+    return np.nan_to_num(m, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+@pytest.mark.parametrize("draw, pair", [(robber, _drawn_shirt), (police, _drawn_officer)])
+def test_the_quick_sums_are_those_of_opencv(draw, pair):
+    drawn, _ = pair()
+    small = cv2.resize(_grey(draw(scene(4), 500, 300, 9)), None, fx=0.35, fy=0.35, interpolation=cv2.INTER_AREA)
+    quick, slow = drawn.everywhere(small), _slow(drawn, small)
+    assert np.abs(quick - slow)[quick != 0].max() < 0.002
+    assert quick.max() == pytest.approx(slow.max(), abs=0.002)
+    v, u = np.unravel_index(quick.argmax(), quick.shape)
+    for away in (-3, 0, 3):  # a first look may be a little off
+        (fit, left, top), = drawn.around(small, np.array([v + away]), np.array([u - away]), 0.45)
+        assert (left, top) == (u, v) and fit == pytest.approx(quick[v, u], abs=0.002)
+
+
+@pytest.mark.parametrize("draw, pair, least, margin", [(robber, _drawn_shirt, 0.45, 0.09), (police, _drawn_officer, 0.58, 0.04)])
+@pytest.mark.parametrize("size", [6, 9, 14])
+def test_the_first_look_misses_nothing(draw, pair, least, margin, size):
+    drawn, less = pair()
+    grey = _grey(draw(scene(4), 500, 300, size))
+    seen = 0
+    for k in (0.9, 0.7, 0.55, 0.42, 0.33, 0.25):
+        small = cv2.resize(grey, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        full = drawn.everywhere(small)
+        found = _tops(_halved(grey), k, drawn, less, least, margin)
+        if full.max() >= least + 0.01:
+            seen += 1
+            v, u = np.unravel_index(full.argmax(), full.shape)
+            assert any(abs(a - u) <= 1 and abs(b - v) <= 1 for _, a, b in found), k
+    assert seen
+
+
+def test_a_dark_uniform_counts_but_a_flat_area_does_not():
+    drawn, _ = _drawn_officer()
+    pattern, mask = officer(TALL)
+    small = np.full((60, 60), 40, np.float32)
+    small[20:20 + pattern.shape[0], 20:20 + pattern.shape[1]] += (pattern - 60) * mask * 0.02
+    at = np.array([20]), np.array([20])
+    assert not drawn.around(small, *at, 0.58)
+    small[20:20 + pattern.shape[0], 20:20 + pattern.shape[1]][mask == 0] = 90  # something light beside them: no longer flat
+    assert drawn.around(small, *at, 0.58)
+
+
+def test_at_the_edge_of_the_picture_no_place_reaches_beyond_it():
+    drawn, _ = _drawn_shirt()
+    small = np.zeros((drawn.size[0] + 2, drawn.size[1] + 1), np.float32)
+    small[2:, 1:] = shirt(LOOK)
+    places = drawn.around(small, np.array([0, 2, 50]), np.array([0, 1, 50]), 0.45)
+    assert [(u, v) for _, u, v in places] == [(1, 2)]
+
+
+def test_a_grey_picture_gives_the_same_as_the_coloured_one():
+    f = robber(scene(4), 500, 300, 9)
+    assert cops_and_robbers(f) == cops_and_robbers(_grey(f)) != []
