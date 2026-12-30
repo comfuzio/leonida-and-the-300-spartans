@@ -8,57 +8,10 @@ import cv2
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path[:0] = [str(p) for p in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parent.parent / "tools")]
 
+from range_drawings import alien, animal, ground as scene  # noqa: E402
 from range_targets import H, W, aliens, animals  # noqa: E402
-
-K = 8  # drawn so much larger, then made small
-
-
-def scene(seed=0, back=(70, 110, 140)) -> np.ndarray:
-    """Straw, boards and sand: large soft patches with some grain."""
-    r = np.random.default_rng(seed)
-    f = np.full((H, W, 3), back, np.float32)
-    f += cv2.resize(r.normal(0, 22, (18, 32)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)[..., None]
-    return np.clip(f + r.normal(0, 4, (H, W, 1)), 0, 255).astype(np.uint8)
-
-
-def paste(f, draw, x, y, size):
-    a = int(5 * size)
-    page = cv2.resize(f[y - a:y + a, x - a:x + a], None, fx=K, fy=K, interpolation=cv2.INTER_NEAREST)
-    draw(page, np.array([a * K, a * K]), size * K)
-    f[y - a:y + a, x - a:x + a] = cv2.resize(page, (2 * a, 2 * a), interpolation=cv2.INTER_AREA)
-    return f
-
-
-def alien(f, x, y, size, eyes=True, skin=(65, 175, 120)):
-    """``size``: half the width of the whole head."""
-    def draw(p, c, s):
-        def pt(dx, dy):
-            return tuple(int(v) for v in np.round(c + np.array([dx, dy]) * s))
-        cv2.ellipse(p, pt(0, 3.1), (int(1.3 * s), int(1.7 * s)), 0, 0, 360, (225, 225, 220), -1)
-        cv2.ellipse(p, pt(0, 3.1), (int(1.15 * s), int(1.55 * s)), 0, 0, 360, (190, 160, 110), -1)
-        for grow, colour in ((1.0, (230, 235, 230)), (0.86, tuple(int(0.45 * v) for v in skin)), (0.78, skin)):
-            a = np.linspace(0, 2 * np.pi, 80)
-            px, py = np.sin(a), -np.cos(a)
-            px = px * (1 - 0.40 * np.maximum(py, 0) ** 1.3)
-            py = np.where(py > 0, py * 1.25, py)
-            cv2.fillPoly(p, [np.round(c + np.stack([px, py], 1) * grow * s * 0.95 + (0, -0.05 * s)).astype(np.int32)], colour)
-        for side in (-1, 1) if eyes else ():
-            cv2.ellipse(p, pt(side * 0.33, 0.32), (int(0.37 * s), int(0.16 * s)), -side * 60, 0, 360, (12, 14, 12), -1)
-    return paste(f, draw, x, y, size)
-
-
-def animal(f, x, y, size, spot=(30, 28, 125), fur=(38, 36, 36)):
-    """``size``: half the width of the red spot."""
-    def draw(p, c, s):
-        s = int(s)
-        cv2.ellipse(p, tuple(int(v) for v in c - (0, s)), (int(2.7 * s), int(3.6 * s)), 0, 0, 360, (190, 190, 185), -1)
-        cv2.ellipse(p, tuple(int(v) for v in c - (0, s)), (int(2.4 * s), int(3.3 * s)), 0, 0, 360, fur, -1)
-        if spot:
-            cv2.circle(p, tuple(int(v) for v in c), s, spot, -1)
-    return paste(f, draw, x, y, size)
-
 
 @pytest.mark.parametrize("light", [1.0, 0.7, 0.45])
 @pytest.mark.parametrize("size", [16, 22, 32])

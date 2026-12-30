@@ -225,6 +225,7 @@ def robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470),
 
 TALL = 23.0  # the height of the drawn police officer (cap to belt) in the shrunk picture
 FRIEND = 0.58  # lower than for robbers: a wrong friend costs one shot, a missed one costs points
+CHEST = 3.3  # so many halves of a head's width below the middle of the head
 HALF = 0.70  # for the visible half of an officer behind or beside a robber
 OFFICERS = tuple(round(22 * 1.13 ** i, 1) for i in range(12))  # 22 to 84
 _BODY = [(525, 58), (570, 58), (604, 70), (626, 110), (640, 160), (612, 200), (606, 238), (490, 238), (486, 200), (458, 160), (470, 110), (494, 70)]
@@ -346,7 +347,7 @@ def _half_hidden(whole: np.ndarray, robber: Figure) -> list[Figure]:
         return best
 
     for found in pool().map(one, [t for t in OFFICERS if 0.6 < 0.13 * t / s < 1.8]):
-        if found and _covers(found, robber.x, robber.y):
+        if found and _beside(found, robber):
             out.append(found)
     return sorted(out, key=lambda o: -o.fit)[:1]
 
@@ -357,8 +358,13 @@ def _covers(friend: Figure, x: float, y: float) -> bool:
     return dx < 2.4 * s and -2.4 * s < dy < 2 * s or dx < 3.9 * s and 0.5 * s <= dy < 14 * s
 
 
+def _beside(friend: Figure, robber: Figure) -> bool:
+    """Is any place one shoots at, from the head to the middle of the chest, on the officer or close to them?"""
+    return any(_covers(friend, robber.x, robber.y + part * robber.size) for part in (0.0, 1.1, 2.2, CHEST))
+
+
 def cops_and_robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)) -> list[Figure]:
-    """Robbers to shoot at, and the officers near them. A robber whose head is on or beside an officer is never sure."""
+    """Robbers to shoot at, and the officers near them. A robber whose head or chest is on or beside an officer is never sure."""
     found = robbers(frame, box)
     if not found:
         return []
@@ -371,11 +377,11 @@ def cops_and_robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60,
 
 def _held_back(f: np.ndarray, found: list[Figure], friends: list[Figure]) -> list[Figure]:
     """Robbers right beside a friend lose their "sure"; the free ones are asked once more whether half an officer looks out behind them."""
-    free = [o for o in found if o.sure and not any(_covers(p, o.x, o.y) for p in friends)]
+    free = [o for o in found if o.sure and not any(_beside(p, o) for p in friends)]
     if free:
         whole = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32)
         friends = friends + [p for o in free for p in _half_hidden(whole, o)]
-    return [replace(o, sure=o.sure and not any(_covers(p, o.x, o.y) for p in friends)) for o in found] + friends
+    return [replace(o, sure=o.sure and not any(_beside(p, o) for p in friends)) for o in found] + friends
 
 
 def robots(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 400)) -> list[Figure]:

@@ -234,8 +234,16 @@ class Script:
         return Command()
 
 
-def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "", placed: bool = False, mixed: bool = False) -> Played:
-    """One round. The same ``d`` and ``seed`` are the same round for everybody. ``placed``: compares with the start picture meanwhile."""
+def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "", placed: bool = False, mixed: bool = False, world=None,
+         clock: float = CLOCK) -> Played:
+    """One round. The same ``d`` and ``seed`` are the same round for everybody. ``placed``: compares with the start picture meanwhile.
+    ``world`` (tools/range_world.py): the shooter only knows what is read in drawn pictures, and a shot counts where the drawn figure is."""
+
+    def touched(p: Figure, dx: float, dy: float) -> str | None:
+        if world is not None:
+            return world.on(p, dx, dy)
+        return "head" if math.hypot(dx, dy - HEAD_UP * p.size) < HEAD_R * p.size else "body" if math.hypot(dx, dy) < p.size else None
+
     rng, noise = random.Random(seed), random.Random(seed + 1)
     people, off = figures(groups, d, rng, mixed)
     stood: dict[int, Stood] = {}
@@ -250,7 +258,7 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
     friends, bullets = 0, 33
     group, begins, bare = -1, 3.0 + d.late, 0.0
     shooter.start()
-    for i in range(int((CLOCK + 0.5) / LOOK)):
+    for i in range(int((clock + 0.5) / LOOK)):
         for k in range(FINE):
             t = (i + k / FINE) * LOOK
             # the next group comes when nobody of this one stands any more
@@ -277,16 +285,17 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
                 if c.reload:
                     can_shoot, bullets = t + 1.6, 33
                     diary.reloads.append((round(t, 2), round(can_shoot, 2)))
-                if not c.fire or t < can_shoot or bullets <= 0 or t > CLOCK:
+                if not c.fire or t < can_shoot or bullets <= 0 or t > clock:
                     continue
                 bullets -= 1
                 ax, ay = (v + b + noise.gauss(0, 0.08) for v, b in zip((view.yaw, view.pitch), d.beside))
                 near = min(there, key=lambda o: math.hypot(o[1].at(t)[0] - ax, o[1].at(t)[1] - ay), default=None)
-                for n, p in there:
+                for n, p in sorted(there, key=lambda o: not o[1].foe) if world is not None else there:  # drawn friends stand behind
                     x, y = p.at(t)
-                    head = math.hypot(x - ax, y + HEAD_UP * p.size - ay) < HEAD_R * p.size
-                    if not head and math.hypot(x - ax, y - ay) >= p.size:
+                    where = touched(p, ax - x, ay - y)
+                    if where is None:
                         continue
+                    head = where == "head"
                     if p.foe:
                         diary.shots.append(Shot(round(t, 2), n, head, score.hit(head)))
                         p.hits += 1
@@ -300,8 +309,7 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
                 else:
                     score.miss()
                     diary.shots.append(Shot(round(t, 2), near[0] if near and near[1].foe else None, False, 0))
-            on = any(math.hypot(p.at(t)[0] - view.yaw, p.at(t)[1] + HEAD_UP * p.size * f - view.pitch) < p.size * (HEAD_R if f else 1)
-                     for _, p in there for f in (0, 1))
+            on = any(touched(p, view.yaw - p.at(t)[0], view.pitch - p.at(t)[1]) for _, p in there)
             view.move(LOOK / FINE, turn, tilt, on)
             for n, p in there:
                 if p.foe and stood[n].aimed is None and math.hypot(p.at(t)[0] - view.yaw, p.at(t)[1] - view.pitch) < p.size:
@@ -327,7 +335,11 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
                 sight = view.yaw + d.turned + noise.gauss(0, 0.2), view.pitch + noise.gauss(0, 0.2)
             late = d.delay - BUTTON + 0.02 * math.sin(wave + t) + abs(noise.gauss(0, 0.015))
             arrived = max(arrived, t + late)
-            pictures.append((arrived, seen, moved, sight, score.points if noise.random() < 0.94 else None))  # so often it is read
+            points = score.points if noise.random() < 0.94 else None  # so often it is read
+            if world is not None:
+                got = world.glance(t, view.yaw, view.pitch, [(p, *p.at(t)) for _, p in there], score, max(0.0, clock - t), tuple(view.fast))
+                seen, moved, sight, points = got.seen, got.moved, None, got.points
+            pictures.append((arrived, seen, moved, sight, points))
         newest, extra = None, {}
         way, lost = [0.0, 0.0], False
         while pictures and pictures[0][0] <= t + 1e-9:
@@ -341,7 +353,7 @@ def play(shooter, groups: list[list[Person]], d: Day, seed: int, name: str = "",
     diary.targets, diary.score = list(stood.values()), score.points
     for n, g in enumerate(people):  # who never came, because the time was over
         if g.foe and n not in stood:
-            diary.targets.append(Stood(n, CLOCK, CLOCK, 0.0))
+            diary.targets.append(Stood(n, clock, clock, 0.0))
     return Played(score, friends, diary, [b - a for a, b in getattr(shooter, "noticed", [])])
 
 

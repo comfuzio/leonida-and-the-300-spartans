@@ -4,6 +4,7 @@ All notable changes to Leonida. Versions are tagged `v<version>` on GitHub; the 
 
 ## Unreleased
 
+- **Shooting ranges: readers and aiming loop work together in a simulation (not in the app yet).** The loop now plays whole rounds knowing only what it reads in drawn camera pictures. That showed two faults, both corrected: head shots fired too early, and an officer beside a robber's chest who did not hold back the shot ([docs/shooting-range.md](docs/shooting-range.md)).
 - **Shooting ranges: aliens, zombies and saloon robots are found faster too, and followed (not in the app yet).** Zombies take 10 instead of 49 milliseconds a picture, aliens 22 instead of 39, and 3 to 9 around a known figure, with the same results as before ([docs/shooting-range.md](docs/shooting-range.md)).
 - **Shooting ranges: robbers are found several times faster, and followed (not in the app yet).** The whole picture takes 0.03 instead of 0.11 seconds, a known robber about 0.015, so sliding robbers become possible. Officers half hidden behind a robber now hold back the shot too ([docs/shooting-range.md](docs/shooting-range.md)).
 - **Shooting ranges: zombies, robbers and saloon robots are recognised (not in the app yet).** Zombies by their green skin, robbers by their striped shirt, robots by scarf and jacket. Police officers between the robbers are friends, and a robber right beside one is never a sure target. Tried on private pictures of six real rounds; the saloon at night does not work ([docs/shooting-range.md](docs/shooting-range.md)).

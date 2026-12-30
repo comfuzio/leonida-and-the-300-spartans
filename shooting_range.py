@@ -62,6 +62,7 @@ class Seen:
     size: float  # half its width
     foe: bool | None  # None: cannot tell
     head: float = 0.0  # how far above (x, y) the head is; 0 = not known
+    round: float = 0.0  # half as wide as the head; 0 = not known
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class _Track:
     foe: bool | None = None
     waits_until: float = 0.0  # shot at: wait and see what happened
     head: float = 0.0  # how far above its middle
+    round: float = 0.0  # half as wide as the head, if that is known
     body: int = 0  # hits there so far (range_plan.py)
     note: object = None  # what range_plan.py remembers about it
     calm: float = CALM
@@ -236,7 +238,7 @@ class Shooter:
             tr = found[i]
             tr.samples.append((t, turned, tilted, s.x, s.y))
             del tr.samples[:-10]
-            tr.size, tr.foe, tr.head = s.size, self._believe(tr, s.foe), s.head
+            tr.size, tr.foe, tr.head, tr.round = s.size, self._believe(tr, s.foe), s.head, s.round
         self._hidden = [h for h in self._hidden if now - h[0] < self.HIDDEN]
         for tr in self._tracks:
             if t - tr.last >= self.FORGET and not tr.foe:

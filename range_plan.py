@@ -266,7 +266,7 @@ class Marksman(Shooter):
         if self._friend_comes(now):
             return False
         head = self._aim(tr)[1]
-        if head and math.hypot(*self._off(now, tr)) > self.HEAD_ROOM * HEAD_R * tr.size:
+        if head and math.hypot(*self._off(now, tr)) > self.HEAD_ROOM * (tr.round or HEAD_R * tr.size):
             return False
         self._aimed_at_head = head
         return True
