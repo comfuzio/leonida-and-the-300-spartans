@@ -151,7 +151,7 @@ Tests (no game, capture card or API calls needed):
 .venv\Scripts\python -m pip install -U -r requirements-dev.txt
 ```
 ```powershell
-.venv\Scripts\python -m pytest -q
+.venv\Scripts\python -m pytest -q -n auto
 ```
 
 ## Video source (Capture tab)

@@ -21,7 +21,7 @@ cd leonida-and-the-300-spartans
 python -m venv .venv
 $env:VGAMEPAD_SKIP_VIGEMBUS_INSTALL = "true"
 .venv\Scripts\python -m pip install -U -r requirements-dev.txt
-.venv\Scripts\python -m pytest -q
+.venv\Scripts\python -m pytest -q -n auto
 ```
 
 The tests need no console, controller, driver or API key, and cost nothing.

@@ -52,7 +52,7 @@ jobs:
       - name: Tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q
+        run: python -m pytest -q -n auto --dist worksteal --durations 15
 
       - name: X11 capture check
         if: runner.os == 'Linux'

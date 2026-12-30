@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Literal
 
-import anthropic
+lazy import anthropic  # slow to load, and only needed with an AI
 from pydantic import BaseModel, Field, ValidationError
 
 from hazards import HazardKind
