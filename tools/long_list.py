@@ -143,6 +143,8 @@ class NightTown(MapTown):
         elif self.trouble is not None and t >= self.until:
             self.change(False)
             self.trouble, self.next = None, t + self.rng.uniform(20, 90)
+        if self.trouble == "police" and (self.menu.at != "game" or self.game.map):
+            self.began = t  # nobody sees the bar behind a menu, and the game stands still there
         if self.trouble in STOPS and t > self.began + 25 or a.paused:
             held = self.driver.held()
             if held and self.trouble not in ("player", "controller"):  # nobody can let go of what the driver does not take
