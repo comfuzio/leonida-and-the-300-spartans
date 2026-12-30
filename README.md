@@ -367,6 +367,7 @@ Everything here is optional and off until you tick it, and Leonida does not assu
 - **Items you already have are skipped.** Before each target, Leonida checks your records. At the spot, if the game shows the item was taken before (no item where the guide puts it, a ticked map icon, a counter that already includes it), Claude reports `already_collected` and the agent moves on. If it sees nothing and no sign of collection twice in a row, the target is marked *not found* and skipped.
 - **Picked up by chance**: every pickup or trophy notification Claude reads on screen is recorded, even when it is not the current target. If that item is queued, it is ticked off and skipped later.
 - **Reports**: each time the agent stops, a session report is written to `%LOCALAPPDATA%\Leonida\reports\<time>\report.html`. It lists everything collected, already owned, picked up on the way and unlocked, with screenshots, guides used and Claude cost. **Progress report** opens the all-time list.
+- **Trophy list** reads the PS5's trophy list from the picture, without AI: open the list on the console and scroll slowly, Leonida reads along and presses nothing. Correct a name with a double click, tick what is right and save. Hidden trophies are left out.
 
 ## Footage lab (Lab tab): test and compare models without the console
 
