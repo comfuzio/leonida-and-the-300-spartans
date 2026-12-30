@@ -74,7 +74,27 @@ Tried on the private pictures (**real**; the limits were chosen on the same pict
 | Display | read in about 9 of 10 pictures; the final scores agree with the written ones. 10 of 316 readings contradict the one before, and `plausible` refuses those. Bullets are often not read |
 | Time | 0.15 s for a whole picture on the laptop, less when only a part is searched |
 
-Zombies, cowboys and the other figures are not recognised yet.
+### Zombies, robbers and robots
+
+`range_figures.py` finds the heads of the other figures. Every reader is meant for its own range only; nothing uses them yet.
+
+| Range | Sign | Real pictures (every sure hit was looked at) |
+|---|---|---|
+| Zombies | yellow-green skin with a light line around the head and more skin below | 74 sure heads in 46 of 78 pictures of one round by day, all right |
+| Cops and robbers | the striped shirt; the head sits above it | 180 sure heads in 168 of 455 pictures of four rounds (dusk, night, day), all right |
+| The officers there | dark uniform with a light line, hands at the belt | friends (`foe=False`): 12 marked, one of them a dark window. That only holds back a shot |
+| Saloon | red scarf between the two halves of a blue jacket, grey face above | 78 sure heads in 52 of 94 pictures of one round by day, all right |
+
+The limits were chosen on the same pictures, so new rounds can be worse. A robber whose head is on or right beside an officer is never sure, even when the officer is doubtful.
+
+**Not possible yet:**
+
+- The saloon at night: lanterns turn the blue jackets yellow, and nothing is found.
+- Zombies in weak light are never sure, because there are no such pictures.
+- Robbers are found through the scope. Without it the stripes are too fine. Robbers with folded arms are missed.
+- An officer almost completely hidden behind a robber is not seen.
+- Friends in the higher zombie rounds, which have penalties, are unknown: pictures are missing. Those rounds must not be shot with this reader.
+- Robbers with officers take about 0.4 s a picture on the laptop, zombies 0.15 s, robots 0.05 s. That is too slow for moving robbers until only a part of the picture is searched.
 
 ## Standing in the right place
 
