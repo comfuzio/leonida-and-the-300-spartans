@@ -7,36 +7,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path[:0] = [str(p) for p in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parent.parent / "tools")]
 
+from range_drawings import write  # noqa: E402
 from range_hud import SHIFTS, H, Hud, W, change, plausible, read  # noqa: E402
-
-FONT = ImageFont.load_default(80)
-
-
-def glyph(d: str, h: int) -> np.ndarray:
-    img = Image.new("L", (160, 160))
-    ImageDraw.Draw(img).text((40, 30), d, fill=255, font=FONT, stroke_width=4)
-    a = np.array(img)
-    ys, xs = np.nonzero(a > 127)
-    w = max(2, round(h * (0.26 if d == "1" else 0.56)))
-    return cv2.resize(a[ys.min():ys.max() + 1, xs.min():xs.max() + 1], (w, h), interpolation=cv2.INTER_AREA)
-
-
-def write(f: np.ndarray, text: str, right: int, top: int, h: int) -> None:
-    x = right
-    for c in reversed(text):
-        if c in ":.":
-            x -= 3
-            f[top + h - 2:top + h, x:x + 2] = 250
-        else:
-            a = glyph(c, h)
-            x -= a.shape[1]
-            f[top:top + h, x:x + a.shape[1]] = np.maximum(f[top:top + h, x:x + a.shape[1]], a[..., None])
-        x -= 2
-
 
 def display(points=2350, clock="00:41.270", factor=3, bar=0.4, eyes=7, bullets=28, shift=0, back=40) -> np.ndarray:
     f = np.random.default_rng(1).integers(back - 15, back + 15, (H, W, 3), np.uint8)

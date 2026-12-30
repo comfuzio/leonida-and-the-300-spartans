@@ -48,6 +48,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `range_aim.py`, `tools/range_hard.py` | Groundwork as well: one closed aiming loop that learns the stick in every round and checks every shot, and a pretended range about as hard as the real one to try it |
 | `range_targets.py`, `range_hud.py` | Groundwork as well: finds the real targets of the alien and the hunting range, and reads points, multiplier, clock and bullets from the display |
 | `range_figures.py` | Groundwork as well: finds the zombies, the robbers (and the officers, who are friends) and the saloon robots |
+| `range_look.py`, `tools/range_world.py`, `tools/range_drawings.py` | Groundwork as well: joins the readers for the aiming loop (a picture in, places in degrees, turning and points out), and the pretended range as drawn camera pictures to try the whole chain without the game |
 | `defence.py` | Sees in the picture that somebody grabs the character (Square prompt) or that the police are after them (red and blue compass bar) |
 | `goals.py` | Simple goals without any AI: which sentences count, and the fixed rules from step to step |
 | `mapindex.py` | Sets a destination with the map's Index: goes through the lists with the D-pad, checks every press on the screen, compares the distances |
