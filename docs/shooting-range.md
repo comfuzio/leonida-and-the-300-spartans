@@ -81,8 +81,8 @@ Tried on the private pictures (**real**; the limits were chosen on the same pict
 | Range | Sign | Real pictures (every sure hit was looked at) |
 |---|---|---|
 | Zombies | yellow-green skin with a light line around the head and more skin below | 74 sure heads in 46 of 78 pictures of one round by day, all right |
-| Cops and robbers | the striped shirt; the head sits above it | 180 sure heads in 455 pictures of four rounds (dusk, night, day), all right |
-| The officers there | dark uniform with a light line, hands at the belt | friends (`foe=False`): 12 marked, one of them a dark window. That only holds back a shot |
+| Cops and robbers | the striped shirt; the head sits above it | 190 sure heads in 455 pictures of four rounds (dusk, night, day), all right |
+| The officers there | dark uniform with a light line, hands at the belt | friends (`foe=False`): 14 marked, all right |
 | Saloon | red scarf between the two halves of a blue jacket, grey face above | 78 sure heads in 52 of 94 pictures of one round by day, all right |
 
 The limits were chosen on the same pictures, so new rounds can be worse. A robber whose head is on or right beside an officer is never sure, even when the officer is doubtful.
@@ -92,9 +92,21 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 - The saloon at night: lanterns turn the blue jackets yellow, and nothing is found.
 - Zombies in weak light are never sure, because there are no such pictures.
 - Robbers are found through the scope. Without it the stripes are too fine. Robbers with folded arms are missed.
-- An officer almost completely hidden behind a robber is not seen.
+- An officer is seen when at least one half of the body looks out behind a robber (drawn pictures); one hidden further is not.
 - Friends in the higher zombie rounds, which have penalties, are unknown: pictures are missing. Those rounds must not be shot with this reader.
-- Robbers with officers take about 0.4 s a picture on the laptop, zombies 0.15 s, robots 0.05 s. That is too slow for moving robbers until only a part of the picture is searched.
+- Robots and zombies are still searched in the whole picture every time (0.05 and 0.15 s).
+
+`Follower` is for a live picture. It looks around the robbers it knows, always with a look for officers beside them, and at everything twice a second or as soon as one is lost.
+
+| Time for one picture, on the laptop | |
+|---|---|
+| Whole picture, before | 0.11 s |
+| Whole picture, now | 0.03 s |
+| Around a known robber | about 0.015 s |
+
+- **Real:** around a known robber the follower finds the same heads as the whole search; in 7 of 143 cases the height of the head differed, by at most 4 points of 1024, still within the head.
+- **Drawn:** a robber sliding at up to 900 points a second, 20 pictures a second, was found in 91 of 92 pictures, always at the right place. How fast real robbers slide has only been noted roughly (about 170 points).
+- **Limit:** between two whole looks, a new robber or officer elsewhere in the picture is seen up to half a second late.
 
 ## Standing in the right place
 
