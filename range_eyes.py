@@ -150,7 +150,7 @@ def _complete(seen: np.ndarray, grey: np.ndarray, mask: np.ndarray, at: tuple[in
     darks = [middle((abs(r - 0.32) < 0.08)), middle(inside & (head > 0.30) & (head < 0.42))]
     if board is None or len(ring) < 6:
         return False
-    step = float(np.median(ring)) - board
+    step = float(np.percentile(ring, 80)) - board  # some of it may be covered
     part = seen[dark & (r > 0.75) & (y > -0.8)]
     spread = float(np.percentile(part, 84) - np.percentile(part, 16)) / 2
     return (step >= STEP and spread < EVEN * step and min(ring) > board + 0.6 * step
