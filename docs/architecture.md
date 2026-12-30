@@ -81,6 +81,7 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `reflexes.py`, `agent_reflexes.py` | Quick reactions without the AI: thrown off the bike, the "get up" prompt, "Wasted" and "Busted" (the last two off by default) |
 | `guard.py`, `agent_guard.py` | Goals without AI: when to stop at once (arrest, death, police, no picture, no controller, nothing moves, the player), and pausing the game |
 | `night.py` | The morning report of a list: one page, a small log, pictures up to a size limit |
+| `tools/long_list.py` | Hours of the list of goals in a drawn town with troubles on purpose; checks buttons, saves, memory, files and threads |
 | `goal_list.py`, `window_goals.py` | The list of goals without AI: its steps, rounds and place in a file; the tab "Goals" |
 | `window_ai.py`, `window_guides.py`, `window_games.py` | The AI key and models; guides, plans and the queue; the game, the platform and your own games |
 | `window_pad.py`, `window_lab.py`, `window_updates.py` | The controller, its test and the co-pilot; the footage lab; About and updates |
