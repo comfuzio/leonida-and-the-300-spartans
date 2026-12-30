@@ -18,7 +18,7 @@ class GuardPart:
             return
         if self.pad.dry_run:
             return
-        why = self.guard.update(frame, now, self.danger.wanted, blind, self._no_pad)
+        why = self.guard.update(frame, now, self.danger.after_them(now), blind, self._no_pad)
         if why:
             self._stop_safely(why, lost=frame is None or blind is not None or self._no_pad)
 
