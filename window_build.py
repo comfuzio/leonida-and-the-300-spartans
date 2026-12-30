@@ -324,10 +324,10 @@ class BuildPart:
         cf.addRow("", self.keep_distance)
         self.reflex_thrown = QCheckBox("Let go at once when thrown off the bike")
         self.reflex_thrown.setToolTip("On foot, gas and steering mean something else. Needs \"Keep distance\", which looks at the road")
-        self.reflex_get_up = QCheckBox("Press the button to get up at once (not checked with real pictures yet)")
-        self.reflex_get_up.setToolTip("When the picture shows a button with \"GET UP\" beside it: once, and never Square, which is a punch")
-        self.reflex_over = QCheckBox("Let go at \"Wasted\" and \"Busted\" (not checked with real pictures yet)")
-        self.reflex_over.setToolTip("Leonida lets go of everything, forgets the route, waits for the game and looks again. It never loads a save")
+        self.reflex_get_up = QCheckBox("Get up at once (not checked yet)")
+        self.reflex_get_up.setToolTip("Not checked with real pictures yet. When the picture shows a button with \"GET UP\" beside it: once, and never Square, which is a punch")
+        self.reflex_over = QCheckBox("\"Wasted\": let go (not checked yet)")
+        self.reflex_over.setToolTip("Not checked with real pictures yet. At \"Wasted\" or \"Busted\" Leonida lets go of everything, forgets the route, waits for the game and looks again. It never loads a save")
         for box, key, on in ((self.reflex_thrown, "reflex_thrown", True), (self.reflex_get_up, "reflex_get_up", False),
                              (self.reflex_over, "reflex_over", False)):
             box.setChecked(self.settings.value(key, on, type=bool))

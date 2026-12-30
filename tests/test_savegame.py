@@ -160,7 +160,7 @@ def play(m, slot=OURS, late=0.15, rate=20, seconds=300, cover=None, frozen=0.0):
         p = s.update(shown, t, fresh)
         assert p.lx == p.ly == p.lt == p.rt == 0 and p.keep == ""
         if p.press:
-            later.append((t + late, p.press))
+            later.append((max([t + (late() if callable(late) else late), *(x for x, _ in later)]), p.press))
         t += 1 / rate
     assert s.done and "X" not in m.pressed and not m.deleted, (s.why, m.pressed, m.deleted)
     assert set(m.saved) <= {slot}, "the wrong save was overwritten"
@@ -213,6 +213,15 @@ def test_many_lost_presses_never_overwrite_the_wrong_one(seed):
     rng = np.random.default_rng(seed)
     m = Menu(deaf=set((np.flatnonzero(rng.random(90) < 0.3) + 1).tolist()) - {1}, wrap=bool(seed % 2), jump=int(rng.integers(0, 9)))
     s = play(m, late=float(rng.uniform(0.05, 0.6)))
+    assert m.saved in ([], [OURS]) and (not s.ok or m.saved)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_presses_that_arrive_late_never_choose_the_wrong_entry(seed):
+    """Up to 2.5 s late: then a press that seemed lost moves the mark just before Cross (found by tools/long_list.py)."""
+    rng = np.random.default_rng(seed)
+    m = Menu(wrap=bool(seed % 2))
+    s = play(m, late=lambda: float(rng.uniform(0.8, 2.5)))  # play() checks what was chosen
     assert m.saved in ([], [OURS]) and (not s.ok or m.saved)
 
 

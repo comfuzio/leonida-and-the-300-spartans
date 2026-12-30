@@ -42,6 +42,13 @@ def test_it_stops_behind_a_car_that_brakes(monkeypatch):
     assert r["crashes"] == []
 
 
+@pytest.mark.parametrize("seed", (12, 45))
+def test_at_night_in_the_rain_with_a_bad_stream_it_drives_slowly_and_hits_nobody(seed):
+    """Both drives ended in a crash before Leonida knew how badly it sees."""
+    r = sim.drive(seed, condition="all")
+    assert r["goal"] and r["crashes"] == []
+
+
 @pytest.mark.parametrize("turn", (-90, 90))
 def test_the_real_readers_understand_the_drawn_picture(turn):
     route = Route(bend([(60, 0), (14, turn), (100, 0), (130, 0)]))
