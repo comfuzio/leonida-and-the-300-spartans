@@ -102,14 +102,19 @@ def zombie(f, x, y, size, skin=(110, 215, 210), edge=EDGE, hat=(45, 75, 70)):
     return paste(f, draw, x, y, size, 8.5)
 
 
-def robber(f, x, y, size, light=(200, 205, 205), dark=(30, 28, 28), edge=EDGE):
-    """The striped shirt starts 1.3 heads below the middle of the head."""
+def robber(f, x, y, size, light=(200, 205, 205), dark=(30, 28, 28), edge=EDGE, hands=False):
+    """The striped shirt starts 1.3 heads below the middle of the head. ``hands``: raised beside the chest, as all real ones have them."""
     body = [(-1.45, 1.9), (1.45, 1.9), (1.45, 7.4), (-1.45, 7.4)]
 
     def draw(p, c, s):
         shape, disc = pen(p, c, s)
         shape(body, edge, 0.25)
         disc(0, 0, 1.15, 1.35, edge)
+        for side in (-1, 1) if hands else ():
+            arm = [(side * u, v) for u, v in ((1.2, 2.2), (1.9, 0.9), (2.5, 0.9), (3.1, 2.4), (3.2, 3.6), (2.2, 4.7), (1.2, 4.9))]
+            shape(arm, edge, 0.2)
+            shape(arm, dark)
+            disc(side * 2.3, 3.0, 0.6, 0.8, (90, 130, 180))
         shape(body, dark)
         shape([(-1.7, 0.9), (1.7, 0.9), (1.7, 2.2), (-1.7, 2.2)], dark)  # shoulders and arms, without a line across
         disc(0, 0, 0.9, 1.1, dark)

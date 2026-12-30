@@ -33,6 +33,7 @@ class Figure:
     fit: float  # 0 to 1
     sure: bool
     foe: bool = True  # False: a friend, never to be shot
+    hidden: bool = False  # a friend of whom only a part looks out behind a robber
 
 
 def _picture(frame: np.ndarray) -> np.ndarray:
@@ -468,7 +469,7 @@ def _half_hidden(whole: np.ndarray, robber: Figure) -> list[Figure]:
                     break
                 x, y = x0 + (u + w * 97 / 200) / k, y0 + (v + h * 38 / 252) / k
                 if max(_outlined(whole, x + a, y, tall, side) for a in (-1.5, 0, 1.5)) >= 0.66:
-                    best = Figure(x, y, r, float(fit), False, foe=False)
+                    best = Figure(x, y, r, float(fit), False, foe=False, hidden=True)
                     break
                 m[max(0, v - 2):v + 3, max(0, u - 2):u + 3] = 0.0
         return best
@@ -477,6 +478,86 @@ def _half_hidden(whole: np.ndarray, robber: Figure) -> list[Figure]:
         if found and _beside(found, robber):
             out.append(found)
     return sorted(out, key=lambda o: -o.fit)[:1]
+
+
+# Half of the outline (right side) of the two cardboard figures, in halves of a head's width from the middle of the head: middle of many real pictures.
+_ROBBER = [(0, -1.35), (0.6, -1.2), (1, -0.6), (1, 0.3), (0.85, 1), (0.8, 1.6), (1.1, 1.9), (1.6, 1.95), (1.75, 1.6), (1.8, 1), (2.2, 0.7), (2.7, 0.9),
+           (2.8, 1.7), (3.15, 2.2), (3.4, 3.5), (3.1, 4.2), (2.2, 4.9), (2, 5.2), (2.05, 7), (2.35, 8.2), (2.1, 9.2), (2.1, 12)]  # fmt: skip
+_POLICE = [(0, -1.25), (0.6, -1.05), (0.9, -0.4), (0.9, 0.6), (1, 1), (1.8, 1.5), (2.3, 2.3), (2.6, 3.1), (2.82, 3.9), (2.6, 4.5), (1.9, 5.3), (1.65, 6), (1.6, 7.5), (1.6, 10)]
+_FINE = 6  # points of the small picture to one half of a head's width
+_LEFT, _UP, _WIDE, _HIGH = 8, 4, 16 * _FINE + 1, 14 * _FINE + 1  # the small picture around the robber's head
+_WAYS = 16  # directions in which the outside of a line can lie
+BEHIND = 17.0  # so many points of an officer's line more than chance; 11 of 199 sure robbers in real pictures reach it
+CHANCE = 0.3  # so much of any outline is found somewhere in an ordinary background
+
+
+def _outline(half: list[tuple[float, float]], step: float) -> np.ndarray:
+    """Points at equal distances along the whole outline."""
+    p = np.array([(-x, y) for x, y in half[::-1]] + half[1:], np.float32)
+    way = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+    at = np.arange(0, way[-1], step)
+    return np.stack([np.interp(at, way, p[:, i]) for i in (0, 1)], 1)
+
+
+@cache
+def _behind() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Every place and size of an officer behind a robber: (x, y, size), where its points lie in the maps of the lines, and which are not hidden."""
+    line = _outline(_POLICE, 0.17)
+    along = np.gradient(line, axis=0)
+    way = np.rint(np.arctan2(-along[:, 0], along[:, 1]) / (2 * math.pi) * _WAYS).astype(int) % _WAYS
+    mask = np.ones((20 * 20, 16 * 20), np.uint8)
+    cv2.fillPoly(mask, [np.rint((_outline(_ROBBER, 0.1) + (_LEFT, _UP)) * 20).astype(np.int32)], 0)
+    clear = cv2.distanceTransform(mask, cv2.DIST_L2, 5) / 20  # how far from the robber
+    places = np.array([(x, y, k) for k in (0.8, 0.87, 0.94, 1.0, 1.08, 1.17, 1.27) for y in np.arange(-1.5, 1.51, 0.3) for x in np.arange(-3.6, 3.61, 0.2)])
+    at = line[None] * places[:, 2, None, None] + places[:, None, :2] + (_LEFT, _UP)
+    u, v = np.rint(at[..., 0] * _FINE).astype(int), np.rint(at[..., 1] * _FINE).astype(int)
+    seen = (u >= 0) & (u < _WIDE) & (v >= 0) & (v < _HIGH) & (at[..., 1] < _UP + 8.5)
+    seen &= clear[np.clip((at[..., 1] * 20).astype(int), 0, 399), np.clip((at[..., 0] * 20).astype(int), 0, 319)] > 0.45
+    keep = seen.sum(1) >= 6
+    index = way[None] * _WIDE * _HIGH + np.clip(v, 0, _HIGH - 1) * _WIDE + np.clip(u, 0, _WIDE - 1)
+    return places[keep], index[keep], seen[keep].astype(np.float32), seen[keep].sum(1)
+
+
+def _lines(small: np.ndarray) -> np.ndarray:
+    """For each direction: is here a line like the robber's own, with something as dark as his shirt on the inner side? 0 to 1.
+
+    Both figures stand in the same light, so his own line and his dark stripes say how an officer's line and uniform must look.
+    """
+    own = _outline(_ROBBER, 0.2)
+    own = np.rint((own[own[:, 1] < 8] + (_LEFT, _UP)) * _FINE).astype(int)
+    three = np.ones((3, 3), np.uint8)
+    light = float(np.median(cv2.dilate(small, three)[own[:, 1], own[:, 0]]))
+    dark = float(np.percentile(small[round(6.2 * _FINE):12 * _FINE, 7 * _FINE:9 * _FINE + 1], 12))
+    c = max(light - dark, 6.0)
+    right = np.clip((small - dark - 0.2 * c) / (0.3 * c), 0, 1) * np.clip((dark + 2.4 * c - small) / (0.5 * c), 0, 1)
+    room = _FINE
+    wide = cv2.copyMakeBorder(small, room, room, room, room, cv2.BORDER_REPLICATE)
+    out = []
+    for i in range(_WAYS):
+        dx, dy = _FINE * math.cos(2 * math.pi * i / _WAYS), _FINE * math.sin(2 * math.pi * i / _WAYS)
+
+        def at(d: float) -> np.ndarray:
+            return cv2.warpAffine(wide, np.float32([[1, 0, room + d * dx], [0, 1, room + d * dy]]), (_WIDE, _HIGH), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+
+        near, cloth, deep = at(-0.45), at(-0.65), at(-0.9)
+        inside, beyond = np.minimum(np.minimum(near, cloth), deep), np.minimum(np.minimum(at(0.4), at(0.55)), at(0.7))
+        here = right * np.clip((small - inside - 0.05 * c) / (0.25 * c), 0, 1) * np.clip((small - beyond) / (0.1 * c), 0, 1)
+        out.append(cv2.dilate(here * np.clip((dark + 0.75 * c - (cloth + deep) / 2) / (0.3 * c), 0, 1), three[:2, :2]))
+    return np.stack(out)
+
+
+def _looks_out(whole: np.ndarray, robber: Figure) -> list[Figure]:
+    """Does the line of an officer look out anywhere around this robber? Of that the hidden rest follows. Never "sure"."""
+    k = _FINE / robber.size
+    to = np.float32([[k, 0, _LEFT * _FINE - k * robber.x], [0, k, _UP * _FINE - k * robber.y]])
+    small = cv2.warpAffine(cv2.GaussianBlur(whole, (0, 0), 0.5), to, (_WIDE, _HIGH), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    places, index, seen, n = _behind()
+    more = (_lines(small).ravel()[index] * seen).sum(1) - CHANCE * n
+    i = int(more.argmax())
+    if more[i] < BEHIND:
+        return []
+    x, y, size = places[i]
+    return [Figure(robber.x + x * robber.size, robber.y + y * robber.size, size * robber.size, min(1.0, float(more[i] / n[i] + CHANCE)), False, foe=False, hidden=True)]
 
 
 def _covers(friend: Figure, x: float, y: float) -> bool:
@@ -507,7 +588,7 @@ def _held_back(grey: np.ndarray, found: list[Figure], friends: list[Figure]) -> 
     """Robbers right beside a friend lose their "sure"; the free ones are asked once more whether half an officer looks out behind them."""
     free = [o for o in found if o.sure and not any(_beside(p, o) for p in friends)]
     if free:
-        friends = friends + [p for o in free for p in _half_hidden(grey, o)]
+        friends = friends + [p for o in free for p in _half_hidden(grey, o) or _looks_out(grey, o)]
     return [replace(o, sure=o.sure and not any(_beside(p, o) for p in friends)) for o in found] + friends
 
 
@@ -560,16 +641,19 @@ class Follower:
     """
 
     WHOLE = 0.5  # s between two looks at everything: in between a new robber or officer elsewhere is not seen
+    DOUBT = 0.5  # s that an officer seen behind a robber counts, even when the next picture does not show them: when in doubt, no shot
     REACH = 45.0  # how far a head can have moved since the last picture, in points of 1024
 
     def __init__(self, kind: str = "robbers") -> None:
         self.kind, self.read = kind, READERS[kind]
         self.known: list[Figure | Head] = []
+        self.behind: list[tuple[Figure, float]] = []  # hidden officers, and when they were seen
         self.whole_at = -math.inf
 
     def look(self, frame: np.ndarray, now: float, turned: tuple[float, float] = (0.0, 0.0)) -> list[Figure | Head]:
         """``turned``: how far everything has moved in the picture since the last one, when the caller knows it."""
         f = _grey(frame) if self.kind == "robbers" else _picture(frame)
+        self.behind = [(replace(o, x=o.x + turned[0], y=o.y + turned[1]), t) for o, t in self.behind if 0 <= now - t < self.DOUBT]
         if self.known and 0 <= now - self.whole_at < self.WHOLE:
             out: list[Figure | Head] = []
             for old in self.known:
@@ -580,6 +664,7 @@ class Follower:
             else:
                 if self.kind == "robbers":
                     out = _held_back(f, self._still_sure([o for o in out if o.foe], turned), [o for o in out if not o.foe])
+                    out = self._in_doubt(out, now)
                 self.known = [o for o in out if _foe(o) and o.sure]
                 if self.known:
                     return out
@@ -588,8 +673,16 @@ class Follower:
             again = self._still_sure([o for o in out if o.foe], turned)
             if again != [o for o in out if o.foe]:
                 out = _held_back(f, again, [o for o in out if not o.foe])
+        if self.kind == "robbers":
+            out = self._in_doubt(out, now)
         self.known, self.whole_at = [o for o in out if _foe(o) and o.sure], now
         return out
+
+    def _in_doubt(self, out: list[Figure], now: float) -> list[Figure]:
+        """Robbers in front of whom an officer was seen just now are not sure either."""
+        before = [o for o, _ in self.behind if not any(p.hidden and math.hypot(p.x - o.x, p.y - o.y) < 2 * o.size for p in out)]
+        self.behind = [(o, t) for o, t in self.behind if o in before] + [(o, now) for o in out if o.hidden]
+        return [replace(o, sure=False) if o.foe and o.sure and any(_beside(p, o) for p in before) else o for o in out] + before
 
     def _still_sure(self, found: list[Figure], turned: tuple[float, float]) -> list[Figure]:
         """Far robbers lie right at the limit and would change with every small shift of the picture. Who was sure stays it for a little less."""
