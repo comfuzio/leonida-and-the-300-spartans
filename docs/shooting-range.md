@@ -1,0 +1,59 @@
+# The shooting ranges: what costs the points, and what helps
+
+None of this is in the app yet. Every number says where it comes from: **real** (rounds on a PS5, recorded with the owner's test scripts), **simulated** (`tools/range_hard.py`) or **guess**. The pictures of those rounds are private and are not in this repository.
+
+## Where the points go
+
+**Real.** 13 rounds of "Alien Beginner" (gold: 8,000) have both a log and a final score. Which log belongs to which score was worked out from order and time, so single rows can be swapped; the sums cannot. Each target is worth two hits on the body and then the head; 18 targets bring 11,125 points at most. With only one body hit wherever two targets stand together it is 9,525, with heads only 4,200.
+
+| Score | Heads hit of 18 | Lost: target not shot | Lost: fewer body hits | Lost: thought it was a hit |
+|---:|---:|---:|---:|---:|
+| 7,525 | 17 | 750 | 2,650 | 200 |
+| 7,400 | 17 | 750 | 2,775 | 200 |
+| 5,400 | 17 | 750 | 3,125 | 1,850 |
+| 5,075 | 13 | 3,750 | 2,375 | 0 |
+| 4,675 | 15 | 2,250 | 2,275 | 1,925 |
+| 4,275 | 16 | 1,500 | 3,000 | 2,350 |
+| 3,350 | 17 | 750 | 3,050 | 3,975 |
+| 2,800 | 13 | 3,750 | 2,625 | 1,950 |
+| 1,650 | 12 | 4,500 | 2,050 | 2,925 |
+| 750 | 6 | 8,950 | 900 | 525 |
+| 475 | 4 | 10,000 | 350 | 300 |
+| 300 | 4 | 10,000 | 150 | 675 |
+| 125 | 0 | 11,125 | 0 | 50 |
+| **Share** | | **58 %** | **25 %** | **17 %** |
+
+- **Targets that are not shot** cost most, nearly all of it in the four rounds that collapsed. In all 41 logged rounds 155 targets were given up (79 were never seen), and 134 more never came up because the time ran out: the next group only comes when the last one is cleared.
+- **In good rounds** the body hits are missing, and misses that nobody noticed. The script noticed 17 misses in 41 rounds.
+- Reloading costs next to nothing. "Wrong position" cannot be told apart from "never seen" in these logs.
+
+**The counting, read from the game's display (real):** 25 for a hit, 100 for a bullseye, times the multiplier. Five hits in a row raise it by one, up to x5. A miss takes **one step** away and empties the bar (x5 becomes x4, x3 becomes x2). It does not go back to x1, as was thought.
+
+`range_losses.py` makes such a table, with seven reasons, from the diary that the new aiming loop writes.
+
+## Why the code so far would fail (review, worst first)
+
+| | What | Costs |
+|---|---|---|
+| 1 | `range_eyes.py` looks for a guessed kind of target. In 1,941 real pictures it found **none** and called only medals and button signs "cannot tell". It never shoots at something wrong, and never at all. | everything (real) |
+| 2 | `shooting_range.py` and `range_plan.py` take the view to turn in proportion to the stick. Really 0.6 of the way gives about 11 % of the speed and 0.8 about 40 %, so small corrections do nothing. | nearly everything, even with perfect eyes: 75 points in the median (simulated) |
+| 3 | Groups are expected by the clock. In the game they come when the last one is cleared, so after one slow target the plan is wrong for the rest of the round. | part of the 58 % |
+| 4 | Nobody looks whether a shot was a hit. The plan goes on to the head, or to the next target. | 17 % (real, the test script had the same gap) |
+| 5 | A picture is expected 0.17 s after the push. Measured: 0.22 s, in another setup 0.5 s. | turns too far, then to and fro |
+| 6 | A miss was counted as "back to x1", so the order of the targets was chosen with wrong values. | small; corrected |
+| 7 | No idea of the place: the character moves forward every few rounds and is not put back. | real, but not measured |
+| 8 | `tools/range_sim.py` has none of this: its stick is proportional, its groups follow the clock. The 7,143 points in the change log come from there and **say nothing about the game**. | misleading |
+
+## How others aim with late pictures (research)
+
+**The game's own settings.** Public pages say that GTA VI has aim sensitivity, acceleration, a response curve, dead zones and aim assist: [games.gg](https://games.gg/grand-theft-auto-vi/guides/gta-6-best-controller-settings/) names ranges (sensitivity 0 to 14, assist 0 to 5, which slows the reticle on a target), [Beebom](https://beebom.com/gta-6-best-aim-settings/) suggests a linear curve with a small dead zone. **None says how many degrees per second a setting means, or anything about slow motion.** So it has to be measured in the round. A linear curve would make the stick easier to learn; that is a guess until it is tried.
+
+**Steering by what the camera sees (visual servoing).** The aim is corrected from the error in the picture instead of being calculated once. That forgives wrong numbers, but with a late picture it swings to and fro unless the turning is slow.
+
+**Smith predictor.** Keeps a small model of the thing it steers, and takes what was already ordered but is not visible yet into account. It allows quick turning in spite of the delay, but only as well as its model fits; the modified forms in robotics correct the model with every measurement ([Robotica 2002](https://www.cambridge.org/core/journals/robotica/article/modified-smith-predictor-with-dementhonhoraud-pose-estimation-algorithm-for-3d-dynamic-visual-servoing/822D5318473ECFB5A25852C1C8E07800); Sensors 2024, [PMC11398195](https://pmc.ncbi.nlm.nih.gov/articles/PMC11398195/)).
+
+**Kalman and alpha-beta filters.** Smooth a noisy place and guess the speed of something that walks. With time stamps they cope with late and missing pictures (Lund 2002). For targets that mostly stand still, the average of the last pictures does the same with one number to choose instead of five.
+
+**Learning the response while running.** Broyden updates (Jägersand; Hosoda) and recursive least squares (Piepmeier) learn how the picture answers a push, without calibration; Wang and others (JACIII 2016, 2021) add the delay. They expect a proportional answer. Ours has a dead zone and a steep curve, so its shape has to be learned as well.
+
+**Recommendation: one closed loop with a predictor that is corrected by every picture.** Measure how far the background moved and take that for the truth; use a learned model of the stick (dead zone, curve, delay, one speed each for normal, aiming and focus) only for the time that no picture shows yet; relearn it at the start of every round and after two misses. Everything is our own code; only the ideas are from these works.

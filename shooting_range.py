@@ -28,7 +28,8 @@ CALM = 15.0  # degrees per second: slower than this, the picture tells the truth
 
 
 class Score:
-    """The game's counting: every 5 hits in a row raise the multiplier, up to x5; a miss starts again."""
+    """The game's counting, as its own display showed it in 14 real rounds: every 5 hits in a row raise the multiplier, up to x5.
+    A miss empties the bar below it and takes one step away: x4 becomes x3, not x1."""
 
     MOST = 5
 
@@ -44,12 +45,12 @@ class Score:
         self.points += won
         self.hits += 1
         self.bullseyes += bullseye
-        self.row += 1
+        self.row = min(5 * self.MOST, self.row + 1)
         return won
 
     def miss(self) -> None:
         self.misses += 1
-        self.row = 0
+        self.row = max(0, 5 * (self.factor - 2))
 
 
 @dataclass(frozen=True)

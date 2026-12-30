@@ -29,7 +29,9 @@ def test_counting_like_the_game():
         s.hit(True)
     assert s.hit(True) == 300  # x3 after 10
     s.miss()
-    assert s.hit(True) == 100 and (s.hits, s.misses, s.bullseyes) == (12, 1, 11)
+    assert s.hit(True) == 200 and (s.hits, s.misses, s.bullseyes) == (12, 1, 11)  # one step down, not back to the start
+    s.miss(), s.miss(), s.miss()
+    assert s.hit(True) == 100
 
 
 def test_does_nothing_before_start_and_after_stop():
