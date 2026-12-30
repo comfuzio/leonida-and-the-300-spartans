@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from range_figures import _covers, cops_and_robbers, officers, robbers, robots, zombies  # noqa: E402
+from range_figures import Follower, _covers, cops_and_robbers, officers, robbers, robots, zombies  # noqa: E402
 from test_range_targets import H, K, W  # noqa: E402
 from test_range_targets import scene as ground  # noqa: E402
 
@@ -201,3 +201,68 @@ def test_a_red_thing_without_a_blue_jacket_is_no_robot():
 def test_figures_under_the_display_do_not_count():
     f = zombie(scene(1), 935, 440, 10)
     assert not zombies(f)
+
+
+# --------------------------------------------------------------------------- following in a live picture
+def looks(follower, monkeypatch):
+    """Counts the looks at the whole picture."""
+    import range_figures
+    whole = []
+    real = range_figures.cops_and_robbers
+    monkeypatch.setattr(range_figures, "cops_and_robbers", lambda f, *a: whole.append(1) or real(f, *a))
+    return whole
+
+
+def targets(found):
+    return [o for o in found if o.foe and o.sure]
+
+
+def test_a_sliding_robber_is_followed_without_looking_everywhere(monkeypatch):
+    follower, back = Follower(), scene(1)
+    whole = looks(follower, monkeypatch)
+    for i in range(9):  # 600 points a second at 20 pictures a second
+        x = 300 + 30 * i
+        found = targets(follower.look(robber(back.copy(), x, 230, 8), i * 0.05))
+        assert len(found) == 1 and near(found, x, 230, 8)
+    assert len(whole) == 1
+
+
+def test_everything_is_looked_at_again_twice_a_second(monkeypatch):
+    follower, f = Follower(), robber(scene(1), 300, 230, 8)
+    whole = looks(follower, monkeypatch)
+    follower.look(f, 0.0)
+    g = robber(f.copy(), 700, 230, 8)
+    assert len(targets(follower.look(g, 0.1))) == 1  # the new one is not known yet
+    assert len(targets(follower.look(g, 0.6))) == 2 and len(whole) == 2
+
+
+def test_a_robber_who_is_gone_or_jumped_away_is_searched_everywhere_at_once():
+    follower, back = Follower(), scene(1)
+    follower.look(robber(back.copy(), 300, 230, 8), 0.0)
+    assert near(follower.look(robber(back.copy(), 700, 230, 8), 0.05), 700, 230, 8)
+    assert not targets(follower.look(back, 0.1))
+
+
+def test_a_known_turn_of_the_view_helps_to_find_him(monkeypatch):
+    follower, back = Follower(), scene(1)
+    whole = looks(follower, monkeypatch)
+    follower.look(robber(back.copy(), 300, 230, 8), 0.0)
+    assert near(follower.look(robber(back.copy(), 450, 230, 8), 0.05, turned=(150.0, 0.0)), 450, 230, 8)
+    assert len(whole) == 1
+
+
+@pytest.mark.parametrize("dx", (14, 18, 22, 26, -14, -18, -22, -26))
+@pytest.mark.parametrize("x", (420, 423, 425))  # the part that is searched is cut in another place
+def test_an_officer_who_steps_beside_a_followed_robber_holds_the_shot_back(dx, x):
+    follower, back = Follower(), scene(1)
+    assert targets(follower.look(robber(back.copy(), x, 230, 8), 0.0))
+    found = follower.look(robber(police(back.copy(), x + dx, 222, 7), x, 230, 8), 0.05)
+    assert not targets(found) and [o for o in found if not o.foe]
+
+
+def test_a_clock_that_goes_back_looks_at_everything(monkeypatch):
+    follower, f = Follower(), robber(scene(1), 300, 230, 8)
+    whole = looks(follower, monkeypatch)
+    follower.look(f, 5.0)
+    follower.look(f, 1.0)
+    assert len(whole) == 2

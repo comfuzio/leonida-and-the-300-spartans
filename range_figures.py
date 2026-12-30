@@ -1,12 +1,18 @@
 """Shooting ranges: the figures of the other ranges of Rodgers Ranch, besides the aliens and animals of range_targets.py.
 
 * ``zombies``: five different characters with yellow-green skin, a thin light line round the whole figure, and any hat or hair.
+* ``cops_and_robbers``: robbers by their striped shirt, and the police officers beside them, who are friends. ``Follower`` does the same
+  for a live picture: fast, because it looks only around the robbers it knows, and at everything twice a second.
+* ``robots``: the saloon, by day.
 """
 
 from __future__ import annotations
 
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import cache
 
 import cv2
 import numpy as np
@@ -27,6 +33,14 @@ class Figure:
     fit: float  # 0 to 1
     sure: bool
     foe: bool = True  # False: a friend, never to be shot
+
+
+WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))  # threads: the game's stream needs the computer too
+
+
+@cache
+def _pool() -> ThreadPoolExecutor:
+    return ThreadPoolExecutor(WORKERS, thread_name_prefix="range-figures")
 
 
 def _picture(frame: np.ndarray) -> np.ndarray:
@@ -90,9 +104,10 @@ def zombies(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470))
 
 BANDS = 5  # light and dark stripes of a robber's shirt that are always free
 LOOK = 16.0  # the height of the drawn shirt in the shrunk picture
-SHIRTS = [round(16 * 1.12 ** i, 1) for i in range(16)]  # heights to look for: 16 to 88
+SHIRTS = tuple(round(16 * 1.12 ** i, 1) for i in range(16))  # heights to look for: 16 to 88
 
 
+@cache
 def shirt(height: float) -> np.ndarray:
     """The striped shirt from the front, drawn by us: stripes that bend a little down at both sides."""
     k = 8
@@ -104,11 +119,24 @@ def shirt(height: float) -> np.ndarray:
 
 
 def _closer(grey: np.ndarray, x: float, y: float, height: float) -> tuple[float, float, float, float]:
-    """Measures one place again in full detail: in the shrunk picture a stripe is only three points wide."""
+    """Measures one place again in full detail: in the shrunk picture a stripe is only three points wide.
+
+    It goes on from the best size until none is better, so that the head sits at the same height whatever size the search began with.
+    """
     best = (0.0, x, y, height)
-    for h in (0.92 * height, 0.96 * height, height, 1.04 * height, 1.09 * height):
+    for _ in range(4):
+        new = _closer_once(grey, *best[1:])
+        if new[0] <= best[0] + 0.002:
+            break
+        best = new
+    return best
+
+
+def _closer_once(grey: np.ndarray, x: float, y: float, height: float) -> tuple[float, float, float, float]:
+    best = (0.0, x, y, height)
+    for h in [height * 1.03 ** i for i in range(-4, 5)]:
         k = max(1.0, 36.0 / h)
-        pattern = shirt(h * k)
+        pattern = shirt(round(h * k, 1))
         a, b = 1.0 * h, 0.5 * h
         x0, y0 = max(0, int(x - b)), max(0, int(y - a))
         part = grey[y0:int(y + a) + 1, x0:int(x + b) + 1]
@@ -122,24 +150,26 @@ def _closer(grey: np.ndarray, x: float, y: float, height: float) -> tuple[float,
     return best
 
 
-def stripes(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470), least: float = 0.45) -> list[tuple[float, float, float, float]]:
+def stripes(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470), least: float = 0.45,
+            heights: tuple[float, ...] = SHIRTS) -> list[tuple[float, float, float, float]]:
     """Places that look like the shirt: (fit, x, y of the middle, height)."""
     x0, y0, x1, y1 = box
     grey = cv2.cvtColor(_picture(frame), cv2.COLOR_BGR2GRAY)[y0:y1, x0:x1].astype(np.float32)
     pattern = shirt(LOOK)
-    found = []
-    for height in SHIRTS:
+
+    def one(height: float) -> list[tuple[float, float, float, float]]:
         k = LOOK / height
         small = cv2.resize(grey, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
         if small.shape[0] <= pattern.shape[0] or small.shape[1] <= pattern.shape[1]:
-            continue
+            return []
         spread = cv2.blur(small * small, pattern.shape[::-1]) - cv2.blur(small, pattern.shape[::-1]) ** 2
         a, b = pattern.shape[0] // 2, pattern.shape[1] // 2
         m = np.nan_to_num(cv2.matchTemplate(small, pattern, cv2.TM_CCOEFF_NORMED), nan=0.0, posinf=0.0, neginf=0.0)
         m[spread[a:a + m.shape[0], b:b + m.shape[1]] < 9] = 0.0  # a flat black area fits anything
         top = (m >= least) & (m == cv2.dilate(m, np.ones((5, 7), np.uint8)))
-        for v, u in zip(*np.nonzero(top)):
-            found.append((float(m[v, u]), x0 + (u + pattern.shape[1] / 2) / k, y0 + (v + pattern.shape[0] / 2) / k, height))
+        return [(float(m[v, u]), x0 + (u + pattern.shape[1] / 2) / k, y0 + (v + pattern.shape[0] / 2) / k, height) for v, u in zip(*np.nonzero(top))]
+
+    found = [c for part in _pool().map(one, heights) for c in part]
     found.sort(reverse=True)
 
     def apart(places: list) -> list:
@@ -150,7 +180,7 @@ def stripes(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470),
         return out
 
     whole = cv2.copyMakeBorder(grey, y0, 0, x0, 0, cv2.BORDER_REPLICATE)
-    return apart(sorted((_closer(whole, *c[1:]) for c in apart(found[:60])[:12]), reverse=True))
+    return apart(sorted(_pool().map(lambda c: _closer(whole, *c[1:]), apart(found[:60])[:12]), reverse=True))
 
 
 def _striped(grey: np.ndarray, x: float, y: float, h: float) -> bool:
@@ -172,19 +202,25 @@ def _striped(grey: np.ndarray, x: float, y: float, h: float) -> bool:
     return True
 
 
-def robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)) -> list[Figure]:
+def robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470), heights: tuple[float, ...] = SHIRTS) -> list[Figure]:
     f = _picture(frame)
     grey = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    return [Figure(x, y - 0.95 * h, 0.2 * h, fit, fit >= 0.65) for fit, x, y, h in stripes(f, box) if not _hidden(x, y) and _striped(grey, x, y, h)]
+    return [Figure(x, y - 0.95 * h, 0.2 * h, fit, fit >= 0.65) for fit, x, y, h in stripes(f, box, heights=heights) if not _hidden(x, y) and _striped(grey, x, y, h)]
 
 
 TALL = 23.0  # the height of the drawn police officer (cap to belt) in the shrunk picture
 FRIEND = 0.58  # lower than for robbers: a wrong friend costs one shot, a missed one costs points
-OFFICERS = [round(22 * 1.13 ** i, 1) for i in range(12)]  # 22 to 84
+HALF = 0.70  # for the visible half of an officer behind or beside a robber
+OFFICERS = tuple(round(22 * 1.13 ** i, 1) for i in range(12))  # 22 to 84
 _BODY = [(525, 58), (570, 58), (604, 70), (626, 110), (640, 160), (612, 200), (606, 238), (490, 238), (486, 200), (458, 160), (470, 110), (494, 70)]
 _EDGES = ((26, 517, 577), (80, 488, 611), (100, 475, 621), (120, 467, 630), (145, 460, 637), (180, 471, 627))  # height, line left, line right
 
+_EDGE = np.array(_EDGES, np.float32)
+_WAY = np.array([-1, 1], np.float32)[None, :, None]
+_STEP = np.arange(-34, 35, 4, dtype=np.float32)
 
+
+@cache
 def officer(height: float) -> tuple[np.ndarray, np.ndarray]:
     """A police officer from cap to belt, hands at the belt, drawn by us; and the mask of what counts."""
     k = 4
@@ -207,19 +243,19 @@ def officer(height: float) -> tuple[np.ndarray, np.ndarray]:
     return tuple(cv2.resize(p, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32) for p in (pic, mask / 255.0))
 
 
-def _outlined(grey: np.ndarray, x: float, y: float, tall: float) -> float:
-    """How much of the light line round head and body is there, with dark cloth inside: 0 to 1."""
+def _outlined(grey: np.ndarray, x: float, y: float, tall: float, side: slice = slice(None)) -> float:
+    """How much of the light line round head and body is there, with dark cloth inside: 0 to 1. ``side``: only left or only right."""
     k = tall / 252
-    hits = 0
-    for v, left, right in _EDGES:
-        row = grey[min(H - 1, max(0, round(y + (v - 26) * k)))]
-        inside = float(np.median(row[max(0, int(x - 30 * k)):int(x + 30 * k) + 1]))
-        for edge, way in ((left, -1), (right, 1)):
-            at = [int(np.clip(round(x + (edge - 547 + way * d) * k), 0, W - 1)) for d in range(-34, 35, 4)]
-            p = row[at]
-            top = int(p[4:14].argmax()) + 4
-            hits += bool(p[top] > 1.2 * inside + 5 and p[top] > 1.12 * p[:top].min() + 3 and p[top] > 1.04 * p[top + 1:].min() + 2)
-    return hits / (2 * len(_EDGES))
+    rows = np.clip(np.rint(y + (_EDGE[:, 0] - 26) * k).astype(int), 0, H - 1)
+    inside = np.median(grey[rows, max(0, int(x - 30 * k)):max(1, int(x + 30 * k) + 1)], axis=1)[:, None]
+    at = np.clip(np.rint(x + (_EDGE[:, 1:, None] - 547 + _WAY * _STEP) * k).astype(int), 0, W - 1)
+    p = grey[rows[:, None, None], at]  # six heights, left and right, from the inside to the outside
+    top = p[..., 4:14].argmax(2) + 4
+    light = np.take_along_axis(p, top[..., None], 2)[..., 0]
+    step = np.arange(p.shape[2])
+    within = np.where(step < top[..., None], p, np.inf).min(2)
+    beyond = np.where(step > top[..., None], p, np.inf).min(2)
+    return float(((light > 1.2 * inside + 5) & (light > 1.12 * within + 3) & (light > 1.04 * beyond + 2))[:, side].mean())
 
 
 def officers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470), least: float = FRIEND) -> list[Figure]:
@@ -230,21 +266,25 @@ def officers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)
     grey = whole[y0:y1, x0:x1]
     pattern, mask = officer(TALL)
     h, w = pattern.shape
-    found = []
-    for tall in OFFICERS:
+
+    def one(tall: float) -> list[tuple[float, float, float, float]]:
         k = TALL / tall
         small = cv2.resize(grey, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
         if small.shape[0] <= h or small.shape[1] <= w:
-            continue
+            return []
         m = np.nan_to_num(cv2.matchTemplate(small, pattern, cv2.TM_CCOEFF_NORMED, mask=mask), nan=0.0, posinf=0.0, neginf=0.0)
         spread = cv2.blur(small * small, (w, h)) - cv2.blur(small, (w, h)) ** 2
         m[spread[h // 2:h // 2 + m.shape[0], w // 2:w // 2 + m.shape[1]] < 9] = 0.0
-        for v, u in zip(*np.nonzero((m >= least) & (m == cv2.dilate(m, np.ones((7, 7), np.uint8))))):
-            found.append((float(m[v, u]), x0 + (u + w * 97 / 200) / k, y0 + (v + h * 38 / 252) / k, tall))
+        top = (m >= least) & (m == cv2.dilate(m, np.ones((7, 7), np.uint8)))
+        return [(float(m[v, u]), x0 + (u + w * 97 / 200) / k, y0 + (v + h * 38 / 252) / k, tall) for v, u in zip(*np.nonzero(top))]
+
+    found = [c for part in _pool().map(one, OFFICERS) for c in part]
     found.sort(reverse=True)
     out: list[Figure] = []
-    for fit, x, y, tall in found[:60]:
+    for fit, x, y, tall in found[:80]:
         if _hidden(x, y) or any(math.hypot(o.x - x, o.y - y) < 3 * o.size for o in out):
+            continue
+        if _outlined(whole, x, y, tall) < 0.25:  # most places are nothing like it: no need to look closer
             continue
         line = max(_outlined(whole, x + a, y, tall * b) for a in (-1.5, 0, 1.5) for b in (0.94, 1.0, 1.06))
         if line >= 0.5:
@@ -252,10 +292,54 @@ def officers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)
     return out
 
 
+@cache
+def _halves() -> tuple[tuple[np.ndarray, slice], ...]:
+    left, right = officer(TALL)[1].copy(), officer(TALL)[1].copy()
+    w = left.shape[1]
+    left[:, round(0.56 * w):] = 0
+    right[:, :round(0.42 * w)] = 0
+    return (left, slice(0, 1)), (right, slice(1, 2))
+
+
+def _half_hidden(whole: np.ndarray, robber: Figure) -> list[Figure]:
+    """Officers partly hidden by this robber: one half that fits well is enough to hold back the shot. They are never "sure"."""
+    pattern, _ = officer(TALL)
+    h, w = pattern.shape
+    s = robber.size
+    out = []
+
+    def one(tall: float) -> Figure | None:
+        k, r = TALL / tall, 0.13 * tall
+        x0, y0 = max(0, int(robber.x - 4 * r - 0.5 * w / k)), max(0, int(robber.y - 9 * r - 0.15 * h / k))
+        part = whole[y0:min(H, int(robber.y + 2.4 * r + 0.88 * h / k)), x0:min(W, int(robber.x + 4 * r + 0.55 * w / k))]
+        small = cv2.resize(part, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR) if part.size else part
+        if small.shape[0] <= h or small.shape[1] <= w:
+            return None
+        best = None
+        for mask, side in _halves():
+            m = np.nan_to_num(cv2.matchTemplate(small, pattern, cv2.TM_CCOEFF_NORMED, mask=mask), nan=0.0, posinf=0.0, neginf=0.0)
+            m[m > 1.01] = 0.0
+            for _ in range(3):  # the best three places
+                _, fit, _, (u, v) = cv2.minMaxLoc(m)
+                if fit < HALF or best and fit <= best.fit:
+                    break
+                x, y = x0 + (u + w * 97 / 200) / k, y0 + (v + h * 38 / 252) / k
+                if max(_outlined(whole, x + a, y, tall, side) for a in (-1.5, 0, 1.5)) >= 0.66:
+                    best = Figure(x, y, r, float(fit), False, foe=False)
+                    break
+                m[max(0, v - 2):v + 3, max(0, u - 2):u + 3] = 0.0
+        return best
+
+    for found in _pool().map(one, [t for t in OFFICERS if 0.6 < 0.13 * t / s < 1.8]):
+        if found and _covers(found, robber.x, robber.y):
+            out.append(found)
+    return sorted(out, key=lambda o: -o.fit)[:1]
+
+
 def _covers(friend: Figure, x: float, y: float) -> bool:
     """Is this point on the officer, or closer than about one head to them?"""
     s, dx, dy = friend.size, abs(x - friend.x), y - friend.y
-    return dx < 2.4 * s and -2.4 * s < dy < 2 * s or dx < 3.9 * s and 1.0 * s <= dy < 14 * s
+    return dx < 2.4 * s and -2.4 * s < dy < 2 * s or dx < 3.9 * s and 0.5 * s <= dy < 14 * s
 
 
 def cops_and_robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 470)) -> list[Figure]:
@@ -267,7 +351,58 @@ def cops_and_robbers(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60,
     near = (max(box[0], int(min(o.x for o in found)) - far), max(box[1], int(min(o.y for o in found)) - far),
             min(box[2], int(max(o.x for o in found)) + far), min(box[3], int(max(o.y for o in found)) + far))  # fmt: skip
     friends = officers(frame, near)  # the doubtful ones hold back a shot too
+    return _held_back(_picture(frame), found, friends)
+
+
+def _held_back(f: np.ndarray, found: list[Figure], friends: list[Figure]) -> list[Figure]:
+    """Robbers right beside a friend lose their "sure"; the free ones are asked once more whether half an officer looks out behind them."""
+    free = [o for o in found if o.sure and not any(_covers(p, o.x, o.y) for p in friends)]
+    if free:
+        whole = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        friends = friends + [p for o in free for p in _half_hidden(whole, o)]
     return [replace(o, sure=o.sure and not any(_covers(p, o.x, o.y) for p in friends)) for o in found] + friends
+
+
+class Follower:
+    """The robbers in a live picture. It looks around the ones it knows, and at the whole picture twice a second or when one is lost."""
+
+    WHOLE = 0.5  # s between two looks at everything: in between a new robber or officer elsewhere is not seen
+    REACH = 45.0  # how far a head can have moved since the last picture, in points of 1024
+
+    def __init__(self) -> None:
+        self.known: list[Figure] = []
+        self.whole_at = -math.inf
+
+    def look(self, frame: np.ndarray, now: float, turned: tuple[float, float] = (0.0, 0.0)) -> list[Figure]:
+        """``turned``: how far everything has moved in the picture since the last one, when the caller knows it."""
+        f = _picture(frame)
+        if self.known and 0 <= now - self.whole_at < self.WHOLE:
+            out: list[Figure] = []
+            for old in self.known:
+                part = self._near(f, old, old.x + turned[0], old.y + turned[1])
+                if part is None:
+                    break
+                out += [p for p in part if not any(p.foe == o.foe and math.hypot(p.x - o.x, p.y - o.y) < 2 * p.size for o in out)]
+            else:
+                out = _held_back(f, [o for o in out if o.foe], [o for o in out if not o.foe])
+                self.known = [o for o in out if o.foe and o.sure]
+                if self.known:
+                    return out
+        out = cops_and_robbers(f)
+        self.known, self.whole_at = [o for o in out if o.foe and o.sure], now
+        return out
+
+    def _near(self, f: np.ndarray, old: Figure, x: float, y: float) -> list[Figure] | None:
+        def box(left: float, up: float, down: float) -> tuple[int, int, int, int]:
+            return (max(0, int(x - left - self.REACH)), max(60, int(y - up - self.REACH)),
+                    min(W, int(x + left + self.REACH)), min(470, int(y + down + self.REACH)))  # fmt: skip
+
+        s = old.size
+        heights = tuple(h for h in SHIRTS if 0.8 < h / (5 * s) < 1.25)
+        found = [o for o in robbers(f, box(3 * s, s, 8 * s), heights) if math.hypot(o.x - x, o.y - y) <= self.REACH + s]
+        if not found:
+            return None
+        return [min(found, key=lambda o: (not o.sure, math.hypot(o.x - x, o.y - y)))] + officers(f, box(12 * s, 14 * s, 12 * s))
 
 
 def robots(frame: np.ndarray, box: tuple[int, int, int, int] = (0, 60, W, 400)) -> list[Figure]:
