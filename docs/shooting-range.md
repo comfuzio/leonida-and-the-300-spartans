@@ -129,21 +129,42 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 | **"Alien Beginner"**, picture 0.23 s late | | | | | |
 | the way it was played | 2,100 | 622 | 0 % | 1.3 | 0 |
 | code before (with perfect eyes) | 75 | 32 | 0 % | 0.5 | 0 |
-| new loop | 9,150 | 4,859 | 74 % | 2.5 | 0 |
-| new loop, position held | **9,262** | **5,896** | **80 %** | 2.3 | 0 |
+| new loop | 10,100 | 7,051 | 90 % | 1.5 | 0 |
+| new loop, position held | **10,225** | **7,200** | **92 %** | 1.4 | 0 |
 | **The same, 0.5 s late** | | | | | |
 | the way it was played | 125 | 48 | 0 % | 2.8 | 0 |
-| new loop | 4,612 | 1,968 | 6 % | 4.3 | 0 |
-| new loop, position held | 5,688 | 2,290 | 12 % | 3.9 | 0 |
+| new loop | 5,538 | 2,396 | 2 % | 2.8 | 0 |
+| new loop, position held | 6,125 | 2,670 | 7 % | 2.9 | 0 |
 | **Invented ranges with walking targets and friends** | | | | | |
 | the way it was played | 575 | 169 | 0 % | 1.2 | 12 |
-| new loop | 4,975 | 2,072 | 6 % | 2.9 | **1** |
-| new loop, position held | 4,875 | 1,876 | 6 % | 3.2 | 0 |
+| new loop | 4,400 | 1,871 | 2 % | 2.0 | **2** |
+| new loop, position held | 4,462 | 1,760 | 4 % | 2.0 | 0 |
 
 - A miss is noticed after 0.33 s in the median (0.6 s with the later picture), always before the next shot.
 - **The delay matters most.** With 0.5 s the gold is out of reach most of the time, so a quick stream is worth more than any setting.
 - **Holding the position** helps in the worst rounds; in the median it makes little difference.
-- One friend was hit in 400 mixed rounds. With less room beside them it was 3 in 200.
+- Two friends were hit in 400 mixed rounds. With less room beside them it was 3 in 200.
+- A head shot now waits until the pictures show most of the way from the chest to the head, because the game slows the view on a target. That brings about 1,000 points in the median and fewer misses; where targets walk it costs about 400.
 - Slow motion is not used in these rounds. The loop learns its own speed for it, but **when** it is worth using is open.
 
-**Not connected yet:** the readers and the loop have never run together on a real picture stream.
+## Readers and loop together
+
+`range_look.Look` joins the readers for the loop: a picture goes in; places in degrees, the turning of the view and the points come out. Where the chest is below the head was measured by eye on real pictures of each range.
+
+**Everything here is simulated.** `tools/range_world.py` takes camera pictures of a drawn range, with smear while turning and compression, and the loop knows only what is read in them. A shot counts where the drawn figure is. The figures are as large as in the real pictures. New round numbers, 70 s each; "told" means that the loop gets the places without a picture, with a guessed error:
+
+| Range | Rounds | Median, told | Median, pictures | Worst, pictures | Targets read | Friends hit |
+|---|---:|---:|---:|---:|---:|---:|
+| Aliens | 5 | 10,375 | 10,875 | 2,875 | 95 % | 0 |
+| Zombies | 5 | 9,100 | 10,275 | 5,750 | 83 % | 0 |
+| Robbers | 5 | 8,125 | 9,200 | 7,600 | 96 % | 0 |
+| Robots | 5 | 4,925 | 8,125 | 5,625 | 74 % | 0 |
+| Robbers and officers, invented, walking | 20 | 2,300 | 2,900 | 1,075 | 99 % | 0 |
+
+- **What this shows:** the parts fit together, and reading pictures costs nothing compared with the guessed errors used before. **What it does not show:** points in the game. The figures are drawn, clean and in good light, and five rounds are few.
+- **Found this way:** head shots were fired too low (see above), and an officer standing beside a robber's *chest* did not hold back the shot, only one beside the head. In an earlier run one officer was hit because of that. Both are corrected; in a third of the real pictures of robbers no sure target was lost (66 before and after).
+- **Limit:** an officer almost completely behind a robber (less than half a degree to the side) is not seen.
+- **Time counts:** the rounds assume that a picture is ready 0.2 to 0.26 s after it was taken, reading included. When the laptop was hot, with one thread, a robber picture took 0.3 s, ten times the time in the table further up. That would be too slow for a live round.
+- Not in the drawn pictures: muzzle flash, dust, texts such as "+75 HIT", slow motion, weak light.
+
+**Not connected yet:** neither app nor controller uses any of this, and the chain has never run on a real picture stream.
