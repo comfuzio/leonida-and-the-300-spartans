@@ -99,13 +99,14 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 
 | One picture, on the laptop | Whole, before | Whole, now | Around a known figure |
 |---|---|---|---|
-| Robbers and officers | 106 ms | 30 ms | about 13 ms |
+| Robbers and officers | 106 ms | 22 ms | about 12 ms |
 | Aliens | 39 ms | 22 ms | 9 ms |
 | Zombies | 49 ms | 10 ms | 5 ms |
 | Robots | 13 ms | 11 ms | 3 ms |
 
 - **Real:** the faster readers for aliens, zombies and robots give exactly the results of the slower ones (361 pictures compared). Following them never showed a figure that the whole search does not see. Around a known robber the follower finds the same heads as the whole search; in 7 of 143 cases the height of the head differed, by at most 4 points of 1024, still within the head.
 - **Drawn:** a robber sliding at up to 900 points a second, 20 pictures a second, was found in 91 of 92 pictures, always at the right place. How fast real robbers slide has only been noted roughly (about 170 points).
+- **On a hot laptop:** at about 60 % of its clock and with one thread, robbers take 43 ms instead of 108 for the whole picture and 15 instead of 34 around a known one (median; at worst 73 and 33 ms). With four such processes at once it was about 60 instead of 137. A small, rough picture now says where it is worth looking in full. In all 455 real pictures of that range the 517 officers are the same as before, and no robber gained or lost "sure"; two doubtful robbers differ. This was measured with recorded pictures, not beside a running stream.
 - **Limit:** between two whole looks, a new figure or officer elsewhere in the picture is seen up to half a second late.
 
 ## Standing in the right place
@@ -164,7 +165,7 @@ The limits were chosen on the same pictures, so new rounds can be worse. A robbe
 - **What this shows:** the parts fit together, and reading pictures costs nothing compared with the guessed errors used before. **What it does not show:** points in the game. The figures are drawn, clean and in good light, and five rounds are few.
 - **Found this way:** head shots were fired too low (see above), and an officer standing beside a robber's *chest* did not hold back the shot, only one beside the head. In an earlier run one officer was hit because of that. Both are corrected; in a third of the real pictures of robbers no sure target was lost (66 before and after).
 - **Limit:** an officer almost completely behind a robber (less than half a degree to the side) is not seen.
-- **Time counts:** the rounds assume that a picture is ready 0.2 to 0.26 s after it was taken, reading included. When the laptop was hot, with one thread, a robber picture took 0.3 s, ten times the time in the table further up. That would be too slow for a live round.
+- **Time counts:** the rounds assume that a picture is ready 0.2 to 0.26 s after it was taken, reading included. When the laptop was hot, with one thread, a robber picture took 0.3 s in these runs, too slow for a live round. The reader has been made about two and a half times faster since (see the table further up).
 - Not in the drawn pictures: muzzle flash, dust, texts such as "+75 HIT", slow motion, weak light.
 
 **Not connected yet:** neither app nor controller uses any of this, and the chain has never run on a real picture stream.
