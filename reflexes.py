@@ -36,12 +36,13 @@ BIKES = ("motorcycle", "bicycle")
 class Sure:
     """Turns "seen in this picture" into "that is certain", once each time."""
 
-    def __init__(self) -> None:
+    def __init__(self, again_s: float = AGAIN_S) -> None:
+        self.again_s = again_s
         self._seen: deque[float] = deque(maxlen=20)
         self._last, self._told = float("-inf"), False
 
     def add(self, seen: bool, now: float) -> bool:
-        if now - self._last > AGAIN_S:
+        if now - self._last > self.again_s:
             self._told = False
         if not seen:
             self._seen.clear()  # every picture in between has to show it
