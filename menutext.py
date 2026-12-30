@@ -8,7 +8,7 @@ Distances are the exception: ``distance`` says how far at least and at most.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
 
@@ -18,7 +18,17 @@ from PIL import Image, ImageDraw, ImageFont
 
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789&"
 _GLYPH = (16, 22)
+DOUBT = 0.05  # a digit that is so nearly as likely may be the right one as well
 _ALIKE = str.maketrans({"0": "o", "1": "l", "i": "l", "j": "l", "5": "s", "8": "b", "2": "z", "|": "l", "q": "o"})
+
+
+@dataclass
+class Mark:
+    """One letter of a line, looked at as if it had to be a digit."""
+    digits: str  # the likeliest digit, and all others that it may be as well; "" for a dot
+    first: bool  # a new word begins here
+    high: float  # in heights of a capital letter
+    wide: float
 
 
 @dataclass
@@ -29,6 +39,7 @@ class Line:
     w: int
     h: int
     sure: float  # mean likeness of its letters
+    marks: list[Mark] = field(default_factory=list)
 
 
 def _norm(a: np.ndarray) -> np.ndarray:
@@ -98,25 +109,37 @@ def read(gray: np.ndarray, dark: bool = False, chars: str = CHARS) -> Line | Non
         return None
     pics, wide, top, high_, names = _letters()
     ok = np.array([n in chars for n in names])
-    text, sure, last = "", [], None
+    numbers = np.array([n.isdigit() for n in names])
+    text, sure, last, marks = "", [], None, []
     for x, y, w, h in b:
         if h < 0.35 * cap:
             if y > base - 0.35 * cap and w < 0.4 * cap and text:
                 text += "."
+                marks.append(Mark("", False, h / cap, w / cap))
                 last = x + w
             continue
         n = _norm(g[y:y + h, x:x + w])
         like = pics @ n - 0.25 * np.abs(wide - np.log(w / h)) - 0.6 * np.abs(top - (y - y0) / cap) - 0.6 * np.abs(high_ - h / cap)
+        first = last is None or x - last > 0.28 * cap
+        marks.append(Mark(_digits(like, numbers, names), first, h / cap, w / cap))
         like[~ok] = -9
         i = int(like.argmax())
-        if last is not None and x - last > 0.28 * cap:
+        if first and last is not None:
             text += " "
         text += names[i]
         sure.append(float(like[i]))
         last = x + w
     if not sure:
         return None
-    return Line(text, round(b[0][0] / k), round(b[0][1] / k), round((b[-1][0] + b[-1][2] - b[0][0]) / k), round(cap / k), float(np.mean(sure)))
+    return Line(text, round(b[0][0] / k), round(b[0][1] / k), round((b[-1][0] + b[-1][2] - b[0][0]) / k), round(cap / k), float(np.mean(sure)), marks)
+
+
+def _digits(like: np.ndarray, numbers: np.ndarray, names: list[str]) -> str:
+    best: dict[str, float] = {}
+    for i in np.flatnonzero(numbers):
+        best[names[i]] = max(best.get(names[i], -9.0), float(like[i]))
+    ranked = sorted(best, key=best.__getitem__, reverse=True)
+    return "".join(d for d in ranked if best[d] > best[ranked[0]] - DOUBT)
 
 
 def plain(text: str) -> str:
@@ -245,3 +268,77 @@ def _along(like: dict[str, np.ndarray], middle: float) -> list[tuple[float, str]
                             done.append(((total + 2 * s) / (len(text) + 2) - 0.12 * beside - more_there, f"{text} {u}"))
             beam = sorted(more, reverse=True)[:12]
     return done
+
+# ------------------------------------------------------------------ "$190" on the phone
+_TALL = 32  # height of a digit in the enlarged picture
+
+
+@lru_cache(maxsize=1)
+def _money() -> dict[str, list[tuple[np.ndarray, int]]]:
+    """Digits, "$" and the bracket in the shapes of the phone: pictures with some room round them, and how far it is to
+    the next character."""
+    out: dict[str, list] = {}
+    for thick in (1, 4):
+        font = ImageFont.load_default(100)
+        box = font.getbbox("0", stroke_width=thick)
+        for size in (0.94, 1.0, 1.06):
+            k = _TALL * size / (box[3] - box[1])
+            for c in "($0123456789)":
+                page = Image.new("L", (260, 200), 0)
+                ImageDraw.Draw(page).text((60, 30), c, fill=255, font=font, stroke_width=thick)
+                top = 30 + box[1]
+                a = np.array(page)[top - 22:top + box[3] - box[1] + 22, 52:round(68 + font.getlength(c))]
+                pic = cv2.GaussianBlur(cv2.resize(a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), (0, 0), 1.6).astype(np.float32)
+                out.setdefault(c, []).append((pic, round(font.getlength(c) * k)))
+    return out
+
+
+def dollars(gray: np.ndarray, digit: float, bracket: bool) -> dict[int, float]:
+    """An amount like "$190" in this strip -> what it may be, and how like it is. ``digit``: how high a digit is there,
+    more or less. ``bracket``: it stands in brackets, else alone. Empty when nothing looks like it."""
+    k = _TALL / digit
+    g = cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    g = cv2.copyMakeBorder(g, 6, 6, 12, 60, cv2.BORDER_REPLICATE)
+    out: dict[int, float] = {}
+    low, high = np.percentile(g, 30), np.percentile(g, 99.5)
+    if high - low < 25:
+        return {}
+    for i in range(len(_money()["$"])):
+        if g.shape[0] <= _money()["$"][i][0].shape[0]:
+            return {}
+        like = {c: np.nan_to_num(cv2.matchTemplate(g, v[i][0], cv2.TM_CCOEFF_NORMED)) for c, v in _money().items()}
+        step = {c: v[i][1] for c, v in _money().items()}
+        starts = sorted(np.argwhere(like["$"] > 0.5).tolist(), key=lambda p: -like["$"][p[0], p[1]])[:3]
+        for y0, x0 in starts:
+            def at(c: str, x: int, like=like, y0=y0) -> tuple[float, int]:
+                m = like[c][max(0, y0 - 2):y0 + 3, max(0, x - 3):x + 4]
+                if not m.size:
+                    return 0.0, x
+                return float(m.max()), max(0, x - 3) + int(m.max(0).argmax())
+            # Nothing may be missing at the front: "$385" must not pass for "$85".
+            if bracket:
+                front = at("(", x0 - step["("])[0]
+            else:
+                before = g[8:-8, max(0, x0 + 1 - _TALL // 2):x0 + 1]
+                front = 1.0 if before.size and before.max() < low + 0.35 * (high - low) else 0.0
+            if front < 0.4:
+                continue
+            beam = [(like["$"][y0, x0], "", x0 + step["$"])]
+            for _ in range(5):
+                more = []
+                for total, text, x in beam:
+                    if text:
+                        if bracket:
+                            end = at(")", x)[0]
+                        else:
+                            rest = g[8:-8, x + 12:x + 12 + _TALL // 2]
+                            end = 1.0 if rest.size and rest.max() < low + 0.35 * (high - low) else 0.0
+                        if end > 0.5:
+                            score = (total + end) / (len(text) + 2)
+                            out[int(text)] = max(score, out.get(int(text), 0.0))
+                    for c in "0123456789":
+                        s, x1 = at(c, x)
+                        if s > 0.45 and (text or c != "0") and len(text) < 4:
+                            more.append((total + s, text + c, x1 + step[c]))
+                beam = sorted(more, reverse=True)[:12]
+    return out

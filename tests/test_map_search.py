@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from agent import MAP_LIMIT, MAP_LIMIT_KNOWN, MAP_WARN
+from agent_base import MAP_LIMIT, MAP_LIMIT_KNOWN, MAP_WARN
 from missions import Target
 from test_agent_targets import decision, feed, make_agent, targets
 from test_fewer_calls import NOTHING, Game

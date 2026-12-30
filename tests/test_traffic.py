@@ -6,10 +6,10 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 from agent import Agent, AgentConfig, Callbacks
 from test_agent_targets import FakePad, decision
-from traffic import (ASK_S, FOCAL, METRES, OWN_FRONT_M, OWN_M, WAIT_S, Box, Detector, Traffic, distance, in_the_way,
+from traffic import (ASK_S, FOCAL, LOOK_S, LOOK_STANDING_S, METRES, OWN_FRONT_M, OWN_M, WAIT_S, Box, Detector, Traffic, distance, in_the_way,
                      own_vehicle)
 from vision_gps import GpsReading
 
@@ -136,7 +136,7 @@ class Pad(FakePad):
 
 def make(monkeypatch, boxes, growth=0.0, **cfg):
     clock, logs = NS(now=100.0), []
-    monkeypatch.setattr(agent_mod, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
+    agent_parts.replace(monkeypatch, "time", NS(monotonic=lambda: clock.now, time=lambda: clock.now))
     monkeypatch.setattr("vision_gps.time", NS(monotonic=lambda: clock.now))
     a = Agent(AgentConfig(objective="go", **{"keep_distance": True, **cfg}), Pad(),
               NS(usage=NS(calls=0, cost_usd=0.0), model="m"), None, Callbacks(log=logs.append))
@@ -251,6 +251,78 @@ def test_stays_behind_a_queue_or_while_somebody_passes(monkeypatch, others):
     a, run, _ = make(monkeypatch, [OWN, *others])
     run(5)
     assert a.pad.state.rt == 0.0 and a.traffic.dodge(100.0) == 0.0
+
+
+def test_the_brake_is_let_go_once_it_stands():
+    """A brake that is held turns into reverse gear."""
+    t, now = Traffic(), 0.0
+    t._speed = 6.0
+    for i in range(40):
+        now += 0.05
+        t.see([OWN, seen(max(3.0, 8 - 6 * now))], 0.0, now)
+        gas, brake = t.limit(0.6, 0.0, now)
+        assert brake > 0 or now < 0.2 or now > 1.0
+    assert gas == 0.0 and brake == 0.0
+    for _ in range(25):  # and not longer than any stop takes when nothing is recognised any more
+        now += 0.05
+        assert t.limit(0.6, 0.0, now)[1] == 0.0
+
+
+@pytest.mark.parametrize("kind", ("person", "car"))
+@pytest.mark.parametrize("gap", (30.0, 45.0))
+@pytest.mark.parametrize("speed", (10.0, 15.0, 20.0, 22.0))
+def test_it_stops_also_when_it_was_faster_than_it_thinks(speed, gap, kind):
+    """The player or the game drove before, so its own guess of the speed is 0."""
+    t, now, looked = Traffic(), 0.0, -9.0
+    while now < 20 and speed > 0.05:
+        if now - looked >= (LOOK_STANDING_S if t.standing else LOOK_S):
+            looked = now
+            t.see([OWN, seen(gap, kind=kind)], 0.0, now, 0.0)
+        gas, brake = t.limit(0.6, 0.0, now)
+        speed = max(0.0, speed + (5 * gas - 8 * brake - 0.2 * speed) / 60)
+        gap -= speed / 60
+        now += 1 / 60
+        assert gap > 0.3
+
+
+@pytest.mark.parametrize("gap, beside, steer", ((3.0, -0.5, 1.0), (3.5, -0.5, -0.4), (2.5, 0.0, 0.7), (3.0, 0.0, 0.0)))
+def test_a_person_in_the_way_is_waited_for_and_never_pushed(gap, beside, steer):
+    t, now, events, gases = Traffic(), 0.0, [], []
+    while now < 2 * WAIT_S:
+        now += 0.05
+        t.see([OWN, seen(gap, beside, kind="person")], steer, now, 0.0)
+        gases.append(t.limit(0.6, 0.0, now)[0])
+        events.append(t.event(now))
+    creeps = max(gases[20:]) > 0  # past somebody who is only near the way
+    assert creeps or events.count("ask") >= 1 and "go" in events
+    assert not creeps or (gap, beside, steer) == (3.0, -0.5, 1.0)
+
+
+def test_a_person_right_before_the_bumper_is_not_forgotten():
+    t, now, gap = Traffic(), 0.0, 2.0
+    while now < 6:
+        now += 0.05
+        gap = max(0.3, gap - 0.03)
+        t.see([OWN, seen(gap, kind="person")], 0.0, now, 0.0)
+        gas, _ = t.limit(0.6, 0.0, now)
+        assert gas == 0.0 or now < 0.3
+
+
+def test_rocking_behind_the_same_car_is_one_wait():
+    t, now, events = Traffic(), 0.0, []
+    while now < WAIT_S + 5 and "go" not in events:
+        now += 0.12
+        t.see([OWN, seen(3.0 if now % 3 < 2 else 5.5)], 0.0, now)
+        t.limit(0.6, 0.0, now)
+        events.append(t.event(now))
+    assert events.count("ask") == 1 and events[-1] == "go"
+
+
+def test_when_slow_the_bend_is_as_tight_as_the_wheels():
+    ahead = seen(6.0, 0.6)
+    assert in_the_way([OWN, ahead], OWN, -0.5) is not None
+    assert in_the_way([OWN, ahead], OWN, -0.5, slow=True) is None
+    assert in_the_way([OWN, ahead], OWN, 0.0, slow=True) is not None
 
 
 def test_one_look_alone_does_not_brake():

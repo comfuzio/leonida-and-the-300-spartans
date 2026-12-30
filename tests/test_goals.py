@@ -17,6 +17,9 @@ import goals  # noqa: E402
 import places  # noqa: E402
 import test_cab  # noqa: E402
 import test_mapindex  # noqa: E402
+import test_meditate  # noqa: E402
+import test_refuel  # noqa: E402
+import test_savegame  # noqa: E402
 import test_scan  # noqa: E402
 import test_workout  # noqa: E402
 from capture import resize_max_width  # noqa: E402
@@ -25,7 +28,9 @@ from long_run import Sim  # noqa: E402
 from mapindex import Find  # noqa: E402
 from picture import OWN, Picture  # noqa: E402
 from profiles import GAME_PROFILES  # noqa: E402
+from test_agent_targets import make_agent  # noqa: E402
 from test_autodrive import picture as cinema  # noqa: E402
+from test_couple import DryPad  # noqa: E402
 from traffic import Box  # noqa: E402
 from vision_gps import CompassReading  # noqa: E402
 from world import OwnCar, Route, bend  # noqa: E402
@@ -42,6 +47,8 @@ PERSON = Box("person", 0.8, 0.46, 0.45, 0.54, 0.80)
     ("go to the nearest gym by cab", Goal("place", find=Find("gym"), cab=True)),
     ("Work out", Goal("workout")), ("workout", Goal("workout")), ("Do a bench press", Goal("workout", "bench_press")),
     ("kettlebell", Goal("workout", "kettlebell")), ("lift weights here", Goal("workout")),
+    ("Refuel my car", Goal("refuel")), ("fill it up", Goal("refuel")), ("go to the nearest gas station and refuel", Goal("place", find=Find("gas"), fuel=True)),
+    ("Save my game", Goal("save")), ("save the game now", Goal("save")), ("Meditate", Goal("meditate")), ("start a meditation here", Goal("meditate")),
     ("Scan this place", Goal("scan")), ("scan the nearest WAiNK place", Goal("scan")), ("Do a scan", Goal("scan")),
     ("Go to the nearest gym", Goal("place", find=Find("gym"))), ("drive to the closest gas station.", Goal("place", find=Find("gas"))),
     ("Go to a food place", Goal("place", find=Find("food"))), ("take me to Muscle Sands", Goal("place", find=Find("gym", "Muscle Sands"))),
@@ -57,7 +64,7 @@ def test_what_needs_no_ai(text, goal):
     "go to Pizza", "Go to my marker and rob the store", "go to my marker, then work out", "work out until level 5",
     "scan all places", "scan the place near the pier", "find Letter Scrap #12", "go to my house", "don't work out", "marker",
     "go to the gym and work out", "steal a car and go to my marker", "steal a cab", "take a cab and rob the driver",
-    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out"))
+    "take a cab to my marker and rob the store", "take a cab to my house", "take a cab to work out", "meditate, then work out", "don't meditate", "save the girl", "go to the nearest gym and refuel", "take a cab to the nearest gas station and refuel", "refuel and rob it", "save my game and quit", "save money", "go to a meditation spot"))
 def test_everything_else_is_for_the_ai(text):
     assert understand(text, GTA) is None
 
@@ -65,7 +72,7 @@ def test_everything_else_is_for_the_ai(text):
 def test_other_games_leave_it_to_the_ai():
     for key, game in GAME_PROFILES.items():
         if key != "gta_vi":
-            assert not any(understand(t, game) for t in ("go to my marker", "work out", "scan this place", "go to the nearest gym", "take a cab to my marker",
+            assert not any(understand(t, game) for t in ("go to my marker", "work out", "meditate", "save my game", "refuel", "go to the nearest gas station and refuel", "scan this place", "go to the nearest gym", "take a cab to my marker",
                                                            "go to Muscle Sands")), key
 
 
@@ -243,22 +250,26 @@ def test_random_rounds_always_end_and_never_press_without_a_reason():
     rng = np.random.default_rng(1)
     wants = set()
     for n in range(1000):
-        r = Rules(Goal(kind := ("marker", "workout", "scan", "place")[n % 4], find=Find("gym") if kind == "place" else None), 0.0)
-        t, own = 0.0, ("foot", "vehicle")[n // 4 % 2]
+        r = Rules(Goal(kind := ("marker", "workout", "scan", "place", "meditate", "save", "refuel")[n % 7], find=Find("gas") if kind == "place" else None,
+                       fuel=kind == "place" and n % 3 > 0), 0.0,
+                  cab_alone=n % 5 > 1, save_after=n % 4 > 0)
+        t, own = 0.0, ("foot", "vehicle")[n // 7 % 2]
+        busy = kind != "save"
         yes = lambda p: bool(rng.random() < p)  # noqa: E731
         while not r.done:
             t += rng.uniform(0.02, 0.2) if yes(0.98) else rng.uniform(0, 60)
-            s = Seen(looked=(own, "vehicle", "", None)[rng.choice(4, p=(0.93, 0.01, 0.03, 0.03))], minimap=yes(0.9), route=yes(0.8),
-                     pin=yes(0.8), on_map=n % 5 > 0 and yes(0.5), near=n % 5 > 0 and yes(0.1), beside=yes(0.002), arrived=yes(0.002), lost_way=yes(0.002),
-                     busy=yes(0.1), braking=yes(0.5), stuck=yes(0.005), held=yes(0.002), passenger=yes(0.05), phone=yes(0.05), police=yes(0.002), again=yes(0.01),
+            s = Seen(looked=(own, "vehicle", "", None)[rng.choice(4, p=(0.93, 0.01, 0.03, 0.03))], minimap=not busy or yes(0.9), route=yes(0.8),
+                     pin=yes(0.8), on_map=n % 4 > 0 and yes(0.5), near=n % 4 > 0 and yes(0.1), beside=yes(0.002), arrived=yes(0.002), lost_way=yes(0.002),
+                     busy=busy and yes(0.1), braking=busy and yes(0.5), stuck=yes(0.005), held=yes(0.002), passenger=yes(0.05), phone=yes(0.05), police=yes(0.002), again=yes(0.01),
                      ended=(yes(0.5), "x") if yes(0.05) else None)
             want = r.update(s, t)
             wants.add(want)
             assert want != "drive" or r.vehicle and (s.route or s.pin) and not s.police and not s.held
             assert want != "walk" or not r.vehicle and (s.route or s.pin) and not s.police and not s.held
+            assert want != "cab" or r.may_ride or s.passenger or s.phone
             assert t < goals.TOTAL_S + 200
         assert r.why
-    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "scan", "wait", "brake"}
+    assert wants == {"", "look", "map", "cab", "drive", "walk", "work", "calm", "fuel", "save", "scan", "wait", "brake"}
 
 
 # ------------------------------------------------------------------ from start to finish, through the real loop
@@ -363,7 +374,7 @@ def town(tmp_path):
         made.append(Town(tmp_path, *args, **kw))
         return made[-1]
     yield make
-    for t in made:
+    for t in reversed(made):  # each puts back the clock that it found
         t.close_all()
 
 
@@ -577,6 +588,217 @@ def test_danger_ends_a_workout(tmp_path, monkeypatch, danger, why):
     assert not r.ok and why in r.why and g.count == 3 and g.pad.state.lt == g.pad.state.rt == 0
 
 
+def meditating(tmp_path, monkeypatch, mat, danger=None):
+    """The agent's own step for a task, with a pretended pad, picture and clock."""
+    a, logs, *_ = make_agent(tmp_path)
+    a.pad = DryPad()
+    a.pad.dry_run = False  # else it does not even start; there is still no real pad to send to
+    monkeypatch.setattr(test_workout.agent_mod.time, "monotonic", lambda: 100.0 + mat.t)
+    a.goal = understand("meditate", GTA)
+    if danger is not None:
+        a.danger, a.cfg.struggle_button = danger(a, mat), "X"
+    nothing, shown, sent = NS(found=False, error=0.0), [None], []
+
+    def move():
+        shown[0] = mat.picture()
+        if a.task is not None:
+            n = len(a.pad.sent)
+            a._task_on(shown[0], True, nothing, nothing)
+            a.pad.tick()
+            sent.extend(b for s in a.pad.sent[n:] for b in s.buttons)
+        elif a.danger.held:
+            a._watch_danger(shown[0])
+        s, sits = a.pad.state, "Y" in sent and mat.began is None
+        mat.send(test_workout.workout.Pads(lt=s.lt, rt=s.rt, lx=s.lx, ly=s.ly, rx=s.rx, ry=s.ry, press="Y" if sits else "", hold=0.4))
+        mat.go(1 / 24)
+    move()
+    r = by_the_rules(a, lambda: shown[0], move, lambda: 100.0 + mat.t)
+    s = a.pad.state
+    assert s.lt == s.rt == s.lx == s.ly == s.rx == s.ry == 0.0 and set(sent) <= {"Y"} | ({"X"} if danger else set())
+    return r
+
+
+def test_a_meditation_from_the_prompt_to_the_end(tmp_path, monkeypatch):
+    g = test_meditate.Mat(1, length=66.0)
+    r = meditating(tmp_path, monkeypatch, g)
+    assert r.ok and "breaths" in r.why and g.breaths >= 5 and not g.wrong
+
+
+@pytest.mark.parametrize("wanted, why", ((True, "police"), (False, "grabbed")))
+def test_danger_ends_a_meditation(tmp_path, monkeypatch, wanted, why):
+    def danger(a, mat):
+        d = NS(wanted=False, held=False)
+        since = []
+
+        def update(*_a, **_k):
+            if since and mat.t > since[0] + 2:
+                d.held = False  # shaken off
+            if mat.breaths < 1 or since:
+                return None
+            since.append(mat.t)
+            d.wanted, d.held = wanted, not wanted
+            return "police" if wanted else "held"
+        d.update = update
+        return d
+    g = test_meditate.Mat(1)
+    r = meditating(tmp_path, monkeypatch, g, danger)
+    assert not r.ok and why in r.why and g.t < 40
+
+
+class SaveTown(Town):
+    """The same town with a pause menu (test_savegame.py)."""
+
+    def __init__(self, folder, goal, slot=test_savegame.OURS, after=False, **kw):
+        super().__init__(folder, goal, save_slot=slot, save_after=after, struggle_button="X", **kw)
+        self.game, self.down, self.squares = test_savegame.Menu(), set(), 0
+        self.key = self.drawn = None
+
+    def grab(self):
+        g, now = self.game, set(self.pad.state.buttons)
+        for b in now - self.down:
+            if g.at != "game" or b == "START":
+                g.tap(b)
+        self.down = now
+        if g.at == "game":
+            return super().grab()
+        self.moved = self.clock.now  # the world stands still meanwhile
+        self.n += 1
+        self.each(self)
+        self.pad.tap("X", 0.05)  # another part of Leonida goes mad
+        self.squares += "X" in self.pad.state.buttons
+        self.frame_t = self.clock.now
+        key = (g.at, g.t, g.e, g.i, g.answer, tuple(g.slots))
+        if key != self.key:
+            self.key, self.drawn = key, resize_max_width(g.picture())
+        self.frame = self.drawn
+        return self.frame
+
+
+@pytest.fixture
+def save_town(tmp_path):
+    made = []
+
+    def make(*args, **kw):
+        made.append(SaveTown(tmp_path, *args, **kw))
+        return made[-1]
+    yield make
+    for t in reversed(made):  # each puts back the clock that it found
+        t.close_all()
+
+
+def test_saving_from_start_to_finish(save_town):
+    t = save_town(understand("save my game", GTA), foot=True)
+    said, g = t.play(), t.game
+    assert said.startswith("DONE") and g.saved == [test_savegame.OURS] and g.at == "game", t.logs[-8:]
+    assert not t.squares and "X" not in g.pressed and not g.deleted
+
+
+def test_square_is_free_again_after_saving(save_town):
+    over = []
+
+    def each(town):  # a moment longer than play() waits
+        if town.a._rules is not None and town.a._rules.done and not over:
+            over.append((town.clock.now, town.pad.blocked))
+            town.a.stop = lambda: None
+        if over and town.clock.now > over[0][0] + 3:
+            del town.a.stop
+            town.a.stop()
+    t = save_town(understand("save my game", GTA), foot=True, each=each)
+    t.play()
+    assert over[0][1] and not t.pad.blocked
+
+
+def test_saving_after_it_has_arrived(save_town):
+    t = save_town(MARKER, after=True)
+    said, g = t.play(), t.game
+    assert said.startswith("DONE") and "saved over" in said and "NOT" not in said and g.saved == [test_savegame.OURS] and t.left < 40, t.logs[-8:]
+    assert not t.squares and "X" not in g.pressed
+
+
+def test_it_has_arrived_but_cannot_save(save_town):
+    t = save_town(MARKER, after=True, slot="Another One 90%")
+    said, g = t.play(), t.game
+    assert said.startswith("DONE") and "NOT saved: there is no save" in said and not g.saved and g.at == "game" and not t.squares
+
+
+def test_refuelling_from_low_to_full(tmp_path, monkeypatch):
+    a, logs, *_ = make_agent(tmp_path)
+    g, shown, held = test_refuel.Pump(early=1), [None], {}
+    a.pad = DryPad()
+    a.pad.dry_run = False  # else it does not even start; there is still no real pad to send to
+    monkeypatch.setattr(test_scan.agent_mod.time, "monotonic", lambda: 100.0 + g.t)
+    a.goal, a._eyes = understand("refuel", GTA), lambda *_: [OWN]
+    nothing = NS(found=False, error=0.0)
+
+    def move():
+        shown[0] = g.picture()
+        if a.task is not None:
+            a._task_on(shown[0], True, nothing, nothing)
+        s = a.pad.state
+        assert not s.rt or g.at == "fill" or g.speed < 1.5
+        for b in set(held) - s.buttons:
+            g.press(b, g.t - held.pop(b) + 0.04)
+        for b in s.buttons:
+            held.setdefault(b, g.t)
+        g.go(0.04, s.rt)
+        a.pad.tick()
+    move()
+    r = by_the_rules(a, lambda: shown[0], move, lambda: 100.0 + g.t)
+    s = a.pad.state
+    assert r.ok and "is full" in r.why and g.tank == 1.0 and set(g.paid) == {"REFUEL"} and not s.rt and not s.buttons, (r.why, logs[-6:])
+
+
+def test_first_the_way_then_the_fuel_then_the_save():
+    way = dict(looked="vehicle", minimap=True)
+    r = Rules(Goal("place", find=Find("gas"), fuel=True), 0.0, save_after=True)
+    assert any(play(r, 0.1, **way) == "map" for _ in range(50))
+    play(r, 0.1, ended=(True, ""))
+    assert any(play(r, 0.1, route=True, **way) == "drive" for _ in range(50))
+    play(r, 0.1, beside=True, **way)
+    assert any(play(r, 0.1, **way) == "fuel" for _ in range(20))
+    play(r, 0.1, ended=(False, "no pump"), **way)
+    assert any(play(r, 0.1, **way) == "save" for _ in range(100))
+    play(r, 0.1, ended=(True, "saved"), **way)
+    play(r, 1, **way)
+    assert r.done and r.ok and r.why == "the marker is right beside the vehicle; NOT refuelled: no pump; saved"
+
+
+@pytest.mark.parametrize("goal", (Goal("refuel"), Goal("place", find=Find("gas"), fuel=True)))
+def test_on_foot_there_is_nothing_to_refuel(goal):
+    r = Rules(goal, 0.0)
+    assert play(r, 10, looked="foot", minimap=True) not in ("fuel", "map") and r.done and "does not sit in a vehicle" in r.why
+
+
+@pytest.mark.parametrize("seen, why", ((dict(looked="vehicle"), "sits in a vehicle"), (dict(looked="foot", trouble=True), "trouble"),
+                                       (dict(looked="foot", police=True), "police")))
+def test_it_is_no_moment_to_save(seen, why):
+    r = Rules(Goal("save"), 0.0)
+    assert play(r, 60, minimap=True, **seen) != "save" and r.done and not r.ok and why in r.why
+
+
+def test_an_interrupted_save_does_not_begin_again():
+    r = Rules(Goal("save"), 0.0)
+    assert any(play(r, 0.1, looked="foot", minimap=True) == "save" for _ in range(100)) and not r.done
+    play(r, 1, minimap=True)
+    assert r.done and "interrupted" in r.why
+
+
+def test_square_comes_back_with_the_minimap(tmp_path, monkeypatch):
+    a, *_ = make_agent(tmp_path)
+    now = [100.0]
+    monkeypatch.setattr(test_scan.agent_mod.time, "monotonic", lambda: now[0])
+    a.pad = DryPad()
+    a.pad.block("X")
+    for shown, allowed in ((True, False), (False, False), (True, False), (True, True)):
+        a.gps = NS(shown=shown)
+        a._menu_gone()
+        now[0] += 1.0
+        a._menu_gone()
+        now[0] += 0.4 if not allowed else 1.0
+        a._menu_gone()
+        assert (a.pad.blocked == frozenset()) == allowed
+
+
 @pytest.mark.parametrize("visible", (True, False))
 def test_a_scan(tmp_path, monkeypatch, visible):
     a, logs = test_scan.scanning_agent(tmp_path)
@@ -602,6 +824,7 @@ def test_start_works_without_a_key(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     import app
+    from missions import Target
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(app.MainWindow, "_start_preview", lambda self: None)
     monkeypatch.setattr(app, "QSettings", lambda *a: QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
@@ -635,7 +858,7 @@ def test_start_works_without_a_key(tmp_path, monkeypatch):
         assert isinstance(brain, NoAI) and goal == Goal("marker") and dry
         with pytest.raises(RuntimeError):
             brain.decide()
-        w.queue = app.MissionQueue([app.Target("x", "Letter Scrap #1")])
+        w.queue = app.MissionQueue([Target("x", "Letter Scrap #1")])
         w._refresh_queue()
         assert w.no_ai.isHidden()  # a queue is for the AI
     finally:
@@ -682,7 +905,7 @@ def map_town(tmp_path):
         made.append(MapTown(tmp_path, *args, **kw))
         return made[-1]
     yield make
-    for t in made:
+    for t in reversed(made):  # each puts back the clock that it found
         t.close_all()
 
 
@@ -725,11 +948,12 @@ def test_an_interruption_with_the_map_open(map_town, what):
 class CabTown(MapTown):
     """The same town, on foot and far from the marker, with a drawn phone and a cab (test_cab.py)."""
 
-    def __init__(self, folder, goal, spoil="", street=None, **kw):
+    def __init__(self, folder, goal, spoil="", street=None, alone=True, **kw):
         super().__init__(folder, goal, foot=True, **{"road": ((400, 0), (130, 0)), **kw})
         self.street = street or test_cab.Street(spoil)
         self.game.destination = None if goal.kind == "place" else "marker"
         self.a._eyes = lambda _frame, _hide: self.street.boxes() if self.foot else [OWN]
+        self.a.cfg.cab_alone = alone
         self.held, self.cab_t, self.end_at = set(), self.clock.now, 25.0
 
     def world(self):
@@ -770,7 +994,7 @@ def cab_town(tmp_path):
         made.append(CabTown(tmp_path, *args, **kw))
         return made[-1]
     yield make
-    for t in made:
+    for t in reversed(made):  # each puts back the clock that it found
         t.close_all()
 
 
@@ -789,6 +1013,15 @@ def test_it_stops_when_no_cab_can_be_taken(cab_town, spoil, why):
     said = t.play()
     assert said.startswith("STOPPED") and "too far to walk" in said and why in said, t.logs[-8:]
     assert not t.street.phone and not t.street.wrong and "Y" not in t.pressed
+
+
+def test_without_leave_it_takes_no_cab_by_itself(cab_town):
+    t = cab_town(MARKER, alone=False)
+    said = t.play()
+    assert said.startswith("STOPPED") and "get into your vehicle" in said and not t.pressed and not t.street.taps
+    t = cab_town(understand("take a cab to my marker", GTA), alone=False, spoil="expensive")  # asked for, but too dear
+    said = t.play()
+    assert "it would cost $190" in said and t.street.booking == 0 and not t.street.phone
 
 
 def test_let_out_too_early_it_takes_no_second_cab(cab_town):
@@ -838,11 +1071,14 @@ def test_a_ring_shows_the_way_on_foot(town, where, on_map, near):
 def test_the_rules_for_a_cab():
     far = dict(minimap=True, pin=True)
     r = Rules(Goal("marker"), 0.0)
+    play(r, 2, looked="foot", **far)
+    assert r.done and not r.ok and "too far to walk" in r.why and not r.may_ride  # not by itself
+    r = Rules(Goal("marker"), 0.0, cab_alone=True)
     assert play(r, 1.2, looked="foot", **far) == "cab" and not r.late(1200.0) and r.late(1500.0)
     assert play(r, 0.1, ended=(True, "the ride is over")) == "look"
     play(r, 12, looked="foot", minimap=True)  # the game has taken the marker away
     assert r.done and r.ok
-    r = Rules(Goal("marker"), 0.0)
+    r = Rules(Goal("marker"), 0.0, cab_alone=True)
     play(r, 1.2, looked="foot", **far)
     play(r, 0.1, ended=(True, ""))
     play(r, 2, looked="vehicle", **far)
@@ -857,6 +1093,6 @@ def test_the_rules_for_a_cab():
     r = Rules(Goal("place", find=Find("gym")), 0.0)
     play(r, 2, looked="vehicle", passenger=True, minimap=True)
     assert r.done and "sits in a cab" in r.why
-    r = Rules(Goal("marker"), 0.0, dry_run=True)
+    r = Rules(Goal("marker"), 0.0, dry_run=True, cab_alone=True)
     play(r, 2, looked="foot", **far)
     assert r.done and "take a cab" in r.why

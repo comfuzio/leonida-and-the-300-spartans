@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-import agent as agent_mod
+import agent_parts
 import capture
 from newest import Newest
 from claude_brain import Usage
@@ -80,7 +80,7 @@ def test_both_captures_say_when_the_picture_arrived(tmp_path, monkeypatch, sourc
         assert cap.grab() is not None and cap.frame_t == 100.0
         a, *_ = make_agent(tmp_path)
         a.timing = ReflexTiming(clock)
-        monkeypatch.setattr(agent_mod, "time", NS(monotonic=clock))
+        agent_parts.replace(monkeypatch, "time", NS(monotonic=clock))
         a._frame_t = cap.frame_t
         clock.now = 100.045  # calculating is done; the picture was taken over at 100.030
         a._measure(100.030, fresh=True)
@@ -96,7 +96,7 @@ def test_from_the_picture_of_a_car_to_the_brake(tmp_path, monkeypatch):
     clock = Clock()
     a, *_ = make_agent(tmp_path)
     a.timing = ReflexTiming(clock)
-    monkeypatch.setattr(agent_mod, "time", NS(monotonic=clock))
+    agent_parts.replace(monkeypatch, "time", NS(monotonic=clock))
     a.cfg.keep_distance = True
     jobs = []
     a._look_pool = NS(submit=lambda *_: jobs.append(NS(add_done_callback=lambda _: None, done=lambda: len(jobs) > 1, result=lambda: [])) or jobs[-1])

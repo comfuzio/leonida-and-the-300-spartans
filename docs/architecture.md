@@ -48,6 +48,9 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `signs.py` | Finds button signs, a heart and a padlock in the game's prompts, with drawn pictures of them |
 | `couple.py` | Jason and Lucia as a couple: partner menu, kiss, chat, holding hands. Presses only what the picture offers |
 | `scan.py` | Scans places with the phone's WAiNK app: finds the marker, aims and checks the result |
+| `meditate.py` | Meditating: breathes with the triggers as the two rings show it, and holds the two dots with the sticks |
+| `refuel.py` | Refuels beside a pump: Services, Refuel, R2 while its sign is there; reads the fuel ring and tries once more |
+| `savegame.py` | Saves over one chosen save in the pause menu; reads every row and the question first, and never presses Square |
 | `workout.py` | Bench press and kettlebell: starts, lifts at the right pace, reads the counter and stops when it is full |
 | `fitness.py` | Reads the phone's Fitness app from a tilted phone (level, ring, goal, workout window) and picks the next kind of exercise. Tried on drawn pictures only, not used by the agent yet |
 | `wheelie.py` | Rides a motorbike on its back wheel: reads the wheel height from the number plate and balances with the gas |
@@ -69,8 +72,14 @@ JPEG every few s ──► claude_brain (Sonnet 5.6, structured JSON) ─ high-l
 | `reports.py` | Session report (HTML + Markdown + screenshots of each find) and the all-time progress report |
 | `footage.py` | Records every planner call (frame, prompt context, decision) and stores your labels |
 | `lab.py` | Replays recordings against any model, scores them and writes the comparison report (also a CLI) |
-| `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad |
-| `app.py` | PySide6 GUI |
+| `agent.py` | Two-tier loop and button-sequence runner. The planner runs on a worker thread, and `finally` always zeroes the pad. Its other methods are in the parts below, which `Agent` inherits |
+| `agent_base.py` | The agent's settings and limits, and what several parts use |
+| `agent_plan.py`, `agent_goals.py`, `agent_targets.py` | Asking the AI and starting what it says; the goals without AI; targets, the character's needs, switching characters |
+| `agent_moves.py`, `agent_autodrive.py`, `agent_tasks.py` | Steering, traffic and walking; button sequences and the game's autodrive; trouble with people, wheelie, scan and other tasks |
+| `app.py` | PySide6 GUI: the window itself, Start, Pause and Stop, the preview, the self-test. Its other methods are in the parts below, which `MainWindow` inherits |
+| `window_build.py` | Builds all tabs, and connects the buttons |
+| `window_ai.py`, `window_guides.py`, `window_games.py` | The AI key and models; guides, plans and the queue; the game, the platform and your own games |
+| `window_pad.py`, `window_lab.py`, `window_updates.py` | The controller, its test and the co-pilot; the footage lab; About and updates |
 | `setup_check.py`, `setup_dialog.py` | "Check my setup": what is missing on this PC and how to fix it. Only looks |
 | `about.py`, `version.py` | About box, version number and project links |
 | `updater.py` | Checks GitHub Releases and performs the confirmed self-update in a helper process |

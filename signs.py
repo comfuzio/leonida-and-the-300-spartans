@@ -54,6 +54,7 @@ class Pads:
     hold: float = 0.1  # ... for so long
     follow: bool = False  # turn the camera towards the destination
     rx: float = 0.0  # or like this
+    ry: float = 0.0
 
 
 @dataclass
@@ -61,6 +62,18 @@ class Seen:
     """Signs that were recognised: name -> x, y, likeness."""
     at: dict[str, tuple[int, int, float]] = field(default_factory=dict)
     best: dict[str, float] = field(default_factory=dict)  # also of what was not sure enough, for the log
+    every: list[tuple[str, int, int, float]] = field(default_factory=list)  # all of them, also two of the same button
+
+    def buttons(self) -> list[tuple[str, int, int, float]]:
+        """Every button sign once. Where two were seen in one place, only the clearly likelier one counts."""
+        out: list[tuple[str, int, int, float]] = []
+        for s in sorted(self.every, key=lambda s: -s[3]):
+            same = [i for i, o in enumerate(out) if math.hypot(o[1] - s[1], o[2] - s[2]) < 9 * U]
+            if not same:
+                out.append(s)
+            elif out[same[0]][0] != s[0] and out[same[0]][3] - s[3] < MARGIN:
+                out[same[0]] = ("", *out[same[0]][1:])  # not clear which one
+        return [s for s in out if s[0]]
 
     def __contains__(self, name: str) -> bool:
         return name in self.at
@@ -214,6 +227,7 @@ def _classify(part: np.ndarray, x0: int, y0: int, sizes: list[dict[str, np.ndarr
         return  # in another size the letters look like another button
     if score < (LETTERS_MIN if rim else limit) or score - rest < MARGIN:
         return
+    seen.every.append((name, int(x0 + x), int(y0 + y), score))
     if name not in seen.at or score > seen.at[name][2]:
         seen.at[name] = (int(x0 + x), int(y0 + y), score)
 

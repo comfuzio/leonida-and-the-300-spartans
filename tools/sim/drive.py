@@ -35,7 +35,6 @@ sys.path[:0] = [str(HERE), str(HERE.parent.parent)]
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-import agent as agent_mod  # noqa: E402
 import vision_gps  # noqa: E402
 from agent import Agent, AgentConfig, Callbacks  # noqa: E402
 from picture import GAME, Picture, boxes  # noqa: E402
@@ -45,6 +44,7 @@ MODEL_S = 0.012  # the car recognition needs this long
 TURN_ERROR = 0.002  # radians; how exactly looming.Turning measures a turn of the camera ...
 TURN_MOST = 0.35  # ... and up to how many radians per second
 NEAR_MISS = 0.6  # metres
+PATIENCE = 60.0  # s; behind a parked car Leonida waits for 35 s, as it may be a red light, before it backs up
 
 
 class PretendPad:
@@ -96,8 +96,10 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         plans = [(s, only[i % len(only)]) for i, (s, _) in enumerate(plans)]
     car, pic = OwnCar(*route.at(1.0, rng.uniform(-1, 1))), Picture(rng)
     fake = NS(monotonic=lambda: clock.now, time=lambda: clock.now)
-    before = agent_mod.time, vision_gps.time
-    agent_mod.time = vision_gps.time = fake
+    # the agent's methods are in several files: each of them gets the pretended clock
+    clocks = {m: m.time for m in (vision_gps, *(sys.modules[c.__module__] for c in Agent.__mro__ if c is not object))}
+    for m in clocks:
+        m.time = fake
     try:
         minimap, compass_cfg = GAME.vision()
         a = Agent(AgentConfig(objective="drive", keep_distance=True, minimap=minimap, compass=compass_cfg,
@@ -123,7 +125,7 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
         late: deque = deque([(clock.now, 0.0, 0.0, 0.0)])
         off, stick, close, crashes, misses, reading, compass = [], [], {}, [], 0, None, None
         braked = 0
-        limit = clock.now + route.goal / 4  # on average 14 km/h, else it has given up
+        limit = clock.now + route.goal / 4 + PATIENCE  # on average 14 km/h, and one long wait; else it has given up
         while near < route.goal and clock.now < limit:
             if step % small == 0 or (a._looking is not None and a._looking.done()):
                 if step % small == 0:
@@ -168,7 +170,8 @@ def drive(seed: int, rate: float = 30.0, delay: float = 0.1, known: float | None
                 "most": float(np.abs(off).max()), "stick": float(moved), "crashes": crashes, "misses": misses, "braked": braked * dt,
                 "time": used, "goal": near >= route.goal}
     finally:
-        agent_mod.time, vision_gps.time = before
+        for m, before in clocks.items():
+            m.time = before
 
 
 def _job(args: tuple) -> dict:

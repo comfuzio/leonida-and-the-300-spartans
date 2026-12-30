@@ -21,6 +21,7 @@ You don't have to do everything in one evening. **If you only have 20 minutes, d
 | 11 | WAiNK scan | yes | yes |
 | 12 | Following a route | yes | yes |
 | 13 | Braking for cars and people | yes | yes |
+| 14 | Goals without the AI | no | yes |
 
 ## Stop at once when
 
@@ -108,7 +109,7 @@ Leave **Dry run** ticked for the whole part.
 The most useful step. Leonida knows these signs only from a description, and does not press anything it does not recognise. Leonida is not needed here: take the pictures with the **Create button** of your controller.
 
 - **Settings first:** PS5 → Settings → Captures and Broadcasts → Captures → Screenshot format **PNG**. If HDR is on, take one picture with HDR and one without.
-- **Partner:** hold D-pad right for the partner menu, once while the partner is with you and once while not. Then stand right beside the partner: one picture with the L2 sign, one while you hold L2. **Do not press Square** when the L2 sign is not there: it is a punch.
+- **Partner:** hold D-pad right for the partner menu: once while the partner is with you on foot, once while they are not, once right after splitting up ("Meet up" is grey then), and once in the car with the partner beside it. Then stand right beside the partner: one picture with the L2 sign, one while you hold L2. **Do not press Square** when the L2 sign is not there: it is a punch.
 - **Gym:** the Triangle sign at the bench press and at the kettlebell. The choice of the weight. During the exercise: "REPS x/y" with the stamina bar full, and with it nearly empty.
 - **Phone:** the Fitness app, once for each character.
 - **Stop when:** you have them, or after 10 minutes.
@@ -211,6 +212,19 @@ The riskiest step: somebody can be hurt in the game, and the police may come. Lo
 - **Stop when:** somebody is hit, the police come, or the car stands for a minute although the road is free.
 - **Record:** all drives as PS5 clips, also the bad ones. Three short drives are better than one long one.
 - **Write down:** how often it braked in time, too late, and for nothing.
+
+### 14. Goals without the AI
+
+Added later. These cost nothing, and each is tried by itself. Do **Save** last, and only after making a **second save by hand**.
+
+| Goal | Where | Should happen | Stop when |
+|---|---|---|---|
+| `Meditate` | at a meditation spot, the prompt `MEDITATE` on the screen | it breathes with L2 and R2, holds the two dots, and is done after about 3.5 minutes | the dots run away, or it goes on when it is over |
+| `Refuel` | in your own car, right beside a free pump, the tank not full | Services, Refuel, R2 until the ring above the minimap is full | the car drives off |
+| `Take a cab to my marker` | on foot at a road, a marker about 1 km away | the price is in the log before it books, and it is under your limit | it walks into traffic |
+| `Save my game` | on foot in a quiet place, the name of the save written under **Save over** in the Controls tab | it reads the list, and overwrites only that save | any other save is marked when the question comes |
+
+**"Not recognised" is a good result too**: then nothing was pressed. Send the log and a 1080p picture of that screen.
 
 ---
 

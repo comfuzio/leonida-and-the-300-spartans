@@ -266,7 +266,7 @@ If no marker is in sight all round, Leonida says so: go closer, or to another si
 
 ### Jason and Lucia, and workouts
 
-In GTA VI Leonida knows the partner menu (hold D-pad right: message, meet up, "You drive", split up, switch), and beside the partner a kiss, a chat and holding hands with L2. It presses a button only when it recognises its sign in the picture, because Square without the L2 sign is a punch. At the gym it starts the bench press or the kettlebell, lifts at the right pace, reads the counter (`REPS 8/14`) and stops when it is full.
+In GTA VI Leonida knows the partner menu (hold D-pad right: message, meet up, "You drive", split up, switch), and beside the partner a kiss, a chat and holding hands with L2. It presses a button only when it recognises its sign in the picture, because Square without the L2 sign is a punch. In the partner menu it also reads the words, because Triangle is "Meet up" when you are apart and "Split up" when you are together. At the gym it starts the bench press or the kettlebell, lifts at the right pace, reads the counter (`REPS 8/14`) and stops when it is full.
 
 The buttons and times were tried by hand on a PS5. How the signs look is drawn from that description, not from pictures of the game, so Leonida may not recognise them yet: then it presses none of the menu's buttons (it does hold D-pad right to open the menu, and L2 beside the partner), says so in the log with how near it was, and asks the AI.
 
@@ -297,17 +297,21 @@ Some goals need no AI, no key and no money. **no AI needed** appears beside the 
 
 | Goal | Before you press Start |
 | --- | --- |
-| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand on foot: when it is too far to walk, Leonida takes a cab |
+| `Go to my marker` | Set the marker on the map. Sit in your vehicle, or stand on foot if it is close. When it is too far to walk, Leonida stops, or takes a cab if you have allowed that (see below) |
 | `Go to the nearest gym`, `gas station` or `food place` | Sit in your vehicle, or stand on foot, as above. Your character must have discovered such places: only those are in the map's Index |
 | `Go to Muscle Sands` (a gym, food place, gas station, workshop, Pay 'n' Spray or car wash by its name) | The same. A name that several places have is left to the AI |
 | `Take a cab to my marker`, `Take a cab to the nearest gym` | Stand on foot, near a road. The RydeMe app must be on the character's phone |
 | `Work out`, `Bench press`, `Kettlebell` | Stand at the equipment, so that the Triangle prompt shows |
+| `Meditate` | Stand at one of the meditation spots, so that the prompt `MEDITATE` with Triangle shows |
+| `Refuel` | Sit in your own vehicle, standing right beside a free pump |
+| `Go to the nearest gas station and refuel` | Sit in your own vehicle. It drives there first; when it does not stop close enough to a pump, drive up to one and write `Refuel` |
+| `Save my game` | Write the name of the save to overwrite under **Controls**, **Save over**. Stand on foot in a quiet place, with no mission running |
 | `Scan this place` | Stand near a WAiNK place, on foot |
 
 Fixed rules do the steps and check each one on the screen. When a sign is missing or unclear, the police come, somebody
 grabs the character or it takes too long, Leonida stops, lets go of everything and says why in the log. **Resume** tries it
 again. It does not hand over to the AI by itself, takes no vehicle
-that is not yours, buys nothing except the cab and does not fight. Any word more in
+that is not yours, buys nothing except the cab and the fuel, and does not fight. Any word more in
 the goal ("... and then rob the store") makes it a goal for the AI, and so does a queue. In a dry run it only says what it
 would do first. Not tried in the game yet.
 
@@ -315,9 +319,29 @@ For a place, Leonida opens the map, looks through the Index, compares the distan
 With many places this takes a minute or two. If more than one distance in ten cannot be read, it stops, because the nearest
 place would be a guess; if fewer, the log says so. It needs the game's text in English.
 
-**The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. Leonida
-books it whenever you are on foot and the destination is not within the minimap, so sit in your vehicle first if you do not
-want that. It opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
+**Meditating** takes about 3.5 minutes. Leonida holds Triangle, breathes with L2 and R2 as the two rings show it, holds the
+two dots with the sticks, and stops when neither has been seen for 7 seconds. The steps come from four whole meditations with
+a helper script on a PS5; Leonida itself has only done it with drawn pictures so far.
+
+**Refuelling** holds Cross for "Services", chooses "Refuel", and holds R2 for at most 11 seconds. In a vehicle R2 is also the
+accelerator, so Leonida only holds it while the game shows its R2 sign, and lets go when the vehicle moves. Afterwards it reads
+the fuel ring above the minimap, and tries once more when the tank is not full. The fuel costs the game's money. Leonida cannot see
+whose vehicle it is: use it only in your own. Tried only with a pretended pump so far.
+
+**Saving** goes through the pause menu: Options, Game, Save. Leonida reads the whole list and overwrites only the save whose
+name you wrote under **Save over**, with the same percent, and only when the game's question names it too. It stops when two
+saves look alike, when it cannot read the name for sure, or when the question is another one. Square deletes a save in that
+list, so Leonida's controller sends no Square at all until the minimap is back. It does not save with the police after you, or
+within two minutes after police, a fight, "Wasted" or "Busted". Tick **Save after arriving** to save at the end of `Go to ...` and
+`Take a cab ...` as well. After saving, the game may show the save under a new name: write that one there for the next time. How the
+menu looks was only read in guides, so the first tries may well end with "not recognised". Loading a save often puts the
+character at home, not where the game was saved. **Make a second save by hand first.**
+
+**The cab costs the game's money**, from BuckMe: in guides about $20 for a short ride and over $300 across the map. In the
+**Controls** tab, **Most a cab may cost** is $50 at first. Leonida reads the price on the phone before it books. When the cab
+costs more, or the price cannot be read, it puts the phone away and says so in the log. `Go to my marker` and `Go to the
+nearest ...` take a cab by themselves only when **Take a cab when it is too far to walk** is ticked, which it is not at first;
+`Take a cab ...` always may. These limits do not count for cabs that the AI books. Leonida opens RydeMe on the phone, presses only "Book Ryde", waits, walks to the cab's icon on the minimap and gets in
 when the game says "to get in your ride", or right beside the icon when only one car is there. During the ride it presses
 nothing, so no extras are paid. It never books a second cab for the same goal. Built from public pictures and guides.
 

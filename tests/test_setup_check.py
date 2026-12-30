@@ -232,6 +232,9 @@ def test_the_first_start_is_only_once(tmp_path):
 
 def test_a_new_user_gets_to_the_controller_test(tmp_path, pc):
     import app as app_mod
+    import capture
+    import window_build
+    import window_pad
     pressed = []
 
     class Pad:
@@ -250,11 +253,12 @@ def test_a_new_user_gets_to_the_controller_test(tmp_path, pc):
     ini = str(tmp_path / "new.ini")
     pc.setattr(app_mod, "QSettings", lambda *a: QSettings(ini, QSettings.Format.IniFormat))
     pc.setattr(app_mod, "make_capture", lambda *a, **k: cap)
-    pc.setattr(app_mod, "list_capture_devices", lambda: [])
+    pc.setattr(window_build, "list_capture_devices", lambda: [])
     pc.setattr(app_mod, "GlobalHotkey", lambda cb: NS(start=lambda: True, stop=lambda: None))
-    pc.setattr(app_mod, "Controller", Pad)
+    pc.setattr(window_pad, "Controller", Pad)
     pc.setattr(app_mod, "LOG_DIR", tmp_path)
-    pc.setattr(app_mod.capture, "focus_window", lambda *a, **k: "PS Remote Play")
+    pc.setattr(window_build, "LOG_DIR", tmp_path)
+    pc.setattr(capture, "focus_window", lambda *a, **k: "PS Remote Play")
     pc.setattr(app_mod.QMessageBox, "question", staticmethod(lambda *a, **k: app_mod.QMessageBox.StandardButton.Yes))
     pc.setattr(app_mod.MainWindow, "check_for_updates", lambda *a, **k: None)
     pc.setattr(sc, "controllers", lambda: ())

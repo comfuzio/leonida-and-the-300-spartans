@@ -222,7 +222,8 @@ stopped earlier, the trigger says why.
 COUPLE_RULES = """\
 - partner_message, partner_meet (while your partner is somewhere else), partner_drive ("You drive"), partner_split \
 (while they are with you), partner_switch (play the other one): only if telemetry says partner_available: True. The \
-reflex loop opens the partner menu, checks its signs in the picture and presses the button.
+reflex loop opens the partner menu, reads the words beside its buttons and presses only the right one; for partner_meet \
+it puts a weapon away first. Right after a split the partner cannot be called for a while: wait.
 - partner_kiss, partner_chat, partner_hands: only if partner_available, standing right beside your partner with the \
 camera on them, so that a sign with L2 is on the screen. The reflex loop holds L2 and presses only what the list \
 really shows. partner_hands then walks on hand in hand for hold_seconds (up to 15), towards the pin or along \

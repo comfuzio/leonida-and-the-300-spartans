@@ -148,6 +148,7 @@ class Controller:
         self.dry_run = True
         self.error: str | None = None
         self._viiper = None  # ViiperPad when pad_type is "viiper:..."
+        self.blocked: frozenset[str] = frozenset()  # Leonida may not press these now, whichever part of it wants to
         self.lost = False  # the driver stopped taking input: nothing reaches the game
         self._lost_t = float("-inf")
         self._retry_s = RETRY_S
@@ -196,6 +197,7 @@ class Controller:
     def _push(self) -> None:
         """Send the current state to the driver. Caller holds the lock. Never raises: while the driver does not
         answer, ``lost`` is True and ``_retry`` sends the state of that moment as soon as it can."""
+        self._state.buttons -= self.blocked
         if self._viiper is not None:
             try:
                 self._viiper.send(self._state)
@@ -278,13 +280,18 @@ class Controller:
         pad.update()
 
     def set_state(self, state: PadState) -> None:
-        """Replace the whole pad state at once (co-pilot passthrough of the player's own controller)."""
+        """Replace the whole pad state at once (co-pilot passthrough of the player's own controller).
+        What Leonida may not press now, the player still may."""
         with self._lock:
             self._state = PadState(_clamp(state.lx), _clamp(state.ly), _clamp(state.rx), _clamp(state.ry),
                                    _clamp(state.lt, 0.0), _clamp(state.rt, 0.0),
                                    {b for b in state.buttons if b in BUTTONS})
             self._release_at.clear()
-            self._push()
+            blocked, self.blocked = self.blocked, frozenset()
+            try:
+                self._push()
+            finally:
+                self.blocked = blocked
 
     # ------------------------------------------------------------- analogue
     def set_axes(
@@ -314,6 +321,12 @@ class Controller:
             self._push()
 
     # -------------------------------------------------------------- buttons
+    def block(self, *names: str) -> None:
+        """Send none of these from now on, and let go of them; without names everything is allowed again."""
+        with self._lock:
+            self.blocked = frozenset(names)
+            self._push()
+
     def hold(self, name: str) -> None:
         self._check(name)
         with self._lock:
