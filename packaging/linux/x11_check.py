@@ -1,5 +1,5 @@
 """Under Xvfb: open a window titled like chiaki-ng showing a known colour, then make sure Leonida's
-Linux capture finds it, copies its pixels and starts the F12 listener."""
+Linux capture finds it, reads its pixels, also when it is covered, and starts the F12 listener."""
 
 import sys
 import time
@@ -39,6 +39,28 @@ assert frame is not None, "no frame"
 b, g, r = (int(v) for v in frame[frame.shape[0] // 2, frame.shape[1] // 4])
 print("frame", frame.shape, "via", cap.backend, "pixel BGR", (b, g, r))
 assert abs(r - 30) < 25 and abs(g - 160) < 25 and abs(b - 220) < 25, "copied pixels are not the window's"
+assert cap.backend == "X11 window", "the window itself could not be read, only the screen"
+
+cover = QLabel("cover")  # another window in front: on Wayland, and with a covered window, the screen does not show it
+cover.setStyleSheet("background: rgb(200, 20, 20);")
+cover.setGeometry(60, 40, 900, 560)
+cover.show()
+cover.raise_()
+win.resize(640, 360)  # and it gets another size meanwhile
+for _ in range(20):
+    app.processEvents()
+    time.sleep(0.05)
+frame = cap.grab()
+assert frame is not None and frame.shape[:2] == (360, 640), "another size was not noticed"
+b, g, r = (int(v) for v in frame[frame.shape[0] // 2, frame.shape[1] // 4])
+print("covered", frame.shape, "pixel BGR", (b, g, r))
+assert abs(r - 30) < 25 and abs(g - 160) < 25 and abs(b - 220) < 25, "the window in front was copied"
+taken, t0 = set(), time.monotonic()
+while time.monotonic() - t0 < 2:
+    cap.grab()
+    taken.add(cap.frame_t)
+    time.sleep(0.004)
+print(f"{len(taken) / 2:.0f} pictures per second")
 cap.close()
 
 hk = capture.GlobalHotkey(lambda: None)

@@ -19,14 +19,14 @@ lazy import anthropic  # slow to load, and only needed with an AI
 import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QImage, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
 import criminal_profile
 import secrets_store
 import ui
 from agent import Agent, AgentConfig, Callbacks
-from capture import CARD_PREFIX, GlobalHotkey, make_capture
+from capture import CARD_PREFIX, BlackWatch, GlobalHotkey, make_capture
 from ai_providers import PROVIDERS, price_known
 from claude_brain import system_rules
 from profiles import parse_combo
@@ -309,6 +309,7 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
         self._opened_fps = self.max_fps.value()
         self._preview_cap.set_fps(PREVIEW_FPS)
         self._preview_logged = None
+        self._preview_black, self._preview_dark = BlackWatch(), False
         self._preview_timer.start(50)
 
     def _stop_preview(self) -> None:
@@ -352,6 +353,13 @@ class MainWindow(BuildPart, GoalListPart, AiPart, GuidesPart, UpdatesPart, LabPa
             self.capture_pill.set(cap.source_name, "ok")
             self._log(f"Preview: '{cap.source_name}' via {cap.backend}; video area {area} ({how})")
         self._last_raw_frame = frame
+        dark = self._preview_black.black(frame, time.monotonic())
+        if dark != self._preview_dark:
+            self._preview_dark = dark
+            self.capture_pill.set("black picture" if dark else cap.source_name, "warn" if dark else "ok")
+            if dark:
+                self._log(f"'{cap.source_name}' has given a black picture for a while. Is the game shown there? "
+                          "Otherwise choose another source in the Capture tab.")
         minimap_cfg, compass_cfg = self._vision()
         reading = GpsTracker(minimap_cfg).analyze(frame)
         compass = CompassTracker(compass_cfg).analyze(frame)
@@ -787,6 +795,7 @@ def main() -> int:
     testing = "--self-test" in sys.argv
     app = QApplication(sys.argv)
     app.setApplicationName("Leonida Autopilot")
+    app.setWindowIcon(QIcon(str(ui.ASSETS / "leonida.ico")))
     ui.apply_theme(app)
     win = MainWindow()
     win.show()

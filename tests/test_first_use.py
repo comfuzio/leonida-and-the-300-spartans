@@ -188,3 +188,32 @@ def test_start_without_the_controller_program_sends_nothing(window, boxes, monke
     boxes.press = "Cancel"
     w.on_start()
     assert w.agent is None and any("Install VIIPER" in t for t in boxes.said)
+
+
+def test_a_black_picture_is_no_green_sign(window, monkeypatch):
+    w = window()
+    dark = np.zeros((576, 1024, 3), np.uint8)
+    shown = NS(frame=dark)
+    w._preview_cap = NS(grab=lambda: shown.frame, crop=(0, 0, 1, 1), crop_detected=False, source_name="Asobi",
+                        backend="test", close=lambda: None)
+    w._preview_logged, w._preview_dark, w._preview_black = None, False, capture.BlackWatch(0.0)
+    w._preview_tick()
+    assert w.capture_pill.text() == "BLACK PICTURE"
+    shown.frame = dark + 90
+    w._preview_tick()
+    assert w.capture_pill.text() == "ASOBI" and w.capture_pill.property("kind") == "ok"
+
+
+def test_lists_have_an_arrow_and_long_names_end_in_dots(window):
+    for name in ("arrow_down.png", "arrow_down_off.png", "leonida.ico"):
+        assert (ui.ASSETS / name).is_file()
+    w = window()
+    box = w.model
+    box.resize(220, 36)
+    box.clear()
+    box.addItem("claude-sonnet-5-6   ·   balanced · recommended   ·   a price")
+    seen = []
+    metrics = box.fontMetrics()
+    box.fontMetrics = lambda: NS(elidedText=lambda *a: seen.append(metrics.elidedText(*a)) or seen[-1])
+    box.grab()
+    assert seen and seen[-1].endswith("…") and box.currentText().endswith("a price")
