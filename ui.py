@@ -5,10 +5,11 @@ from __future__ import annotations
 import ctypes
 import html
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter, QPainterPath, QPalette, QPen
-from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QLabel, QPlainTextEdit, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget
 
 # ------------------------------------------------------------------- palette
 BG = "#0b0d12"
@@ -29,6 +30,7 @@ SUCCESS = "#22c55e"
 INFO = "#60a5fa"
 VIOLET = "#c084fc"
 TILE_HEIGHT = 128
+ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 def _first_font(*families: str) -> str:
@@ -67,6 +69,8 @@ QPlainTextEdit {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-ra
 QPlainTextEdit:focus, QPlainTextEdit#log:focus {{ border: 2px solid {ACCENT}; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {FAINT}; border: 1px solid {BORDER}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox::down-arrow {{ image: url("{ARROWS}/arrow_down.png"); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled {{ image: url("{ARROWS}/arrow_down_off.png"); }}
 QComboBox QAbstractItemView {{ background: {SURFACE_2}; border: 1px solid {BORDER};
     selection-background-color: {SURFACE_3}; selection-color: {ACCENT}; outline: none; padding: 4px; }}
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
@@ -129,7 +133,7 @@ def apply_theme(app: QApplication) -> None:
                       (QPalette.ColorRole.HighlightedText, BG), (QPalette.ColorRole.PlaceholderText, QUIET)):
         pal.setColor(role, QColor(col))
     app.setPalette(pal)
-    app.setStyleSheet(QSS.format(UI=ui, MONO=mono, **globals()))
+    app.setStyleSheet(QSS.format(UI=ui, MONO=mono, ARROWS=ASSETS.as_posix(), **globals()))
 
 
 def say(names: dict[QWidget, str]) -> None:
@@ -165,6 +169,23 @@ class Card(QFrame):
             t = QLabel(title.upper())
             t.setObjectName("cardTitle")
             self.body.addWidget(t)
+
+
+class ShortCombo(QComboBox):
+    """A list whose chosen text ends in "…" when it is too long, instead of in half a word."""
+
+    def paintEvent(self, event) -> None:
+        if self.isEditable():
+            super().paintEvent(event)
+            return
+        p = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        p.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
+        room = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
+                                           QStyle.SubControl.SC_ComboBoxEditField, self).width() - 4
+        opt.currentText = self.fontMetrics().elidedText(opt.currentText, Qt.TextElideMode.ElideRight, room)
+        p.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, opt)
 
 
 class Pill(QLabel):

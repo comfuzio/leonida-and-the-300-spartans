@@ -633,7 +633,7 @@ class BuildPart:
                                                                                          DEFAULT_PROVIDER))))
         self.provider.setToolTip("Which AI plays. Claude is the default and the most tested; the others work "
                                  "the same way with your own key for that service.")
-        self.model = QComboBox()
+        self.model = ui.ShortCombo()
         self.model.view().setMinimumWidth(560)  # full "id · tier · price" labels in the list
         self.model.setToolTip("Cheaper models cost less per call but understand the screen less well. "
                               "Refresh lists every model your key can use.")

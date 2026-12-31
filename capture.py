@@ -229,11 +229,27 @@ def encode_jpeg(frame_bgr: np.ndarray, quality: int = 75) -> bytes:
     return buf.tobytes()
 
 
+class BlackWatch:
+    """Says when a picture has stayed black for longer than a loading screen."""
+
+    def __init__(self, after_s: float = 8.0) -> None:
+        self.after_s = after_s
+        self._since: float | None = None
+
+    def black(self, frame: np.ndarray, now: float) -> bool:
+        if int(frame[::8, ::8].max()) > 16:
+            self._since = None
+            return False
+        if self._since is None:
+            self._since = now
+        return now - self._since >= self.after_s
+
+
 class WindowCapture:
     """Grabs a target window's pixels without touching the capture device.
 
-    Windows: prefers Windows Graphics Capture (the window may be behind others). Elsewhere, and as
-    the fallback, it copies the visible screen area with mss (the window must be uncovered).
+    Windows Graphics Capture, or on Linux the X11 window's own picture: the window may be behind others.
+    As the fallback it copies the visible screen area with mss (the window must be uncovered).
     """
 
     def __init__(self, title_substrings: Iterable[str], max_width: int = MAX_WIDTH,
