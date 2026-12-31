@@ -23,7 +23,7 @@ MID = (512, 288)  # the frame of the scan camera
 PLATE = (986, 520, 998, 531)  # the white plate with "R1" behind "WAiNK IT"; it has a dark ring round it
 BACK = (950, 543, 994, 562)  # "BACK (O)" below it, always white
 ICON = (912, 516, 931, 533)  # the app's icon in front of the prompt
-NAME = (782, 491, 1003, 529)  # the bar with the name of the place just scanned
+NAME = (788, 491, 1000, 529)  # inside the bar with the name of the place just scanned; the bar begins at 782 to 784
 PHONE = (575, 325, 690, 410)  # where the app's icon is on the phone's screen
 
 READY = 0.75  # brightness of the plate compared with "BACK": 0.42 to 0.5 while it is grey, 1.0 when it can be used
@@ -37,10 +37,15 @@ OPEN_S, APP_S = 1.9, 2.3  # otherwise: the phone comes out; its camera opens
 STEP_S = 0.45  # between two presses on the phone
 STEPS = 8
 SETTLE_S = 0.3  # let the picture arrive after a turn
+AIM_SETTLE_S = 0.45  # ... while aiming: the view runs on for 0.2 s and the picture is 0.25 to 0.3 s late
+STILL = 2  # the marker stands still when it moved less than this between two pictures
 TURN_S = 0.42  # one step of looking round, less than the width of the picture
 ROUND = 9  # steps for once round
 TILTS = (0.0, 0.3, -0.6, 0.9)  # s of tilting up before each round: as it is, up, down, higher up
 AIM_TRIES = 12  # for one marker
+AIM_MAX_S = (0.4, 0.5)  # the longest single push sideways, up or down
+SLOWEST, FASTEST = 25, 2500  # pixels a second that a push may turn out to have moved the view
+IDLE_MAX_S = 0.15  # the longest time a push may need before the view moves at all
 HOLD_S = 1.6
 NAME_S = 4.0  # wait for the name this long
 MAX_S = 110.0
@@ -185,7 +190,7 @@ def name_shown(f: np.ndarray) -> bool:
     x0, y0, x1, y1 = NAME
     bar = f[y0:y1, x0:x1].min(2).astype(np.float32)
     edges = np.concatenate([bar[3:8], bar[-8:-3]])  # above and below the letters
-    letters = bar[11:-11, 5:]
+    letters = bar[11:-11]
     return (float(np.abs(np.diff(cv2.blur(edges, (5, 1)), axis=1)).max()) < 9 and float(edges.std()) < 14
             and float(np.percentile(letters, 98)) - float(np.median(edges)) > 60)
 
@@ -214,7 +219,10 @@ class Scan:
         self._near = False  # the prompt was there: something that can be scanned is near enough
         self._seen: tuple[int, int, float] | None = None
         self._last: tuple[int, int, float, float] | None = None  # ring seen at x, y after turning so long
+        self._was: tuple[int, int] | None = None  # the marker in the picture before, to see whether it stands still
+        self._still = 0
         self._rate = [750.0, 700.0]  # pixels a second of full stick (measured), corrected while aiming
+        self._idle = [0.0, 0.0]  # s before a push moves the view at all, learned while aiming
 
     # -- helpers
     def _end(self, now: float, ok: bool, why: str) -> Pad:
@@ -222,11 +230,11 @@ class Scan:
         self._step, self._n, self._next = self._close, 0, now
         return Pad()
 
-    def _turn(self, now: float, x: float, y: float) -> Pad:
+    def _turn(self, now: float, x: float, y: float, settle: float = SETTLE_S) -> Pad:
         """Full stick for so many seconds (sign = direction; y up), then wait for the picture."""
         self._stick = (now + abs(x), now + abs(y))
         self._dir = (math.copysign(1.0, x) if x else 0.0, math.copysign(1.0, y) if y else 0.0)
-        self._next = now + max(abs(x), abs(y)) + SETTLE_S
+        self._next = now + max(abs(x), abs(y)) + settle
         return Pad(*self._dir)
 
     def update(self, frame: np.ndarray, now: float) -> Pad:
@@ -300,10 +308,17 @@ class Scan:
     def _aim(self, f: np.ndarray, now: float) -> Pad:
         if ready(f):
             return self._shoot(now)
+        ring, last = find_ring(f), self._last
+        if ring is not None and last is not None and self._still < 6:  # the view may still be turning
+            was, self._was = self._was, ring[:2]
+            if was is None or math.dist(was, ring[:2]) >= STILL:
+                self._still += 1
+                self._next = now + 0.07
+                return Pad()
+        self._was, self._still = None, 0
         self._aims += 1
         if self._aims > AIM_TRIES:
             return self._skip(now)
-        ring, last = find_ring(f), self._last
         if last is not None:  # where it should be after the last turn
             dx, dy = last[0] - last[2] * self._rate[0], last[1] + last[3] * self._rate[1]
             if ring is not None and math.hypot(ring[0] - MID[0] - dx, ring[1] - MID[1] - dy) > \
@@ -312,11 +327,18 @@ class Scan:
         if ring is not None:
             dx, dy = ring[0] - MID[0], ring[1] - MID[1]
             self._lost = self._nudges = 0
+            if last is not None and math.hypot(dx, dy) < math.hypot(last[0], last[1]) - STILL:
+                self._aims -= 1  # it comes closer: a slow view is no reason to give up
             if last is not None:  # learn how far a turn goes
                 for i, (was, is_) in enumerate(((last[0], dx), (last[1], dy))):
-                    seen = (was - is_) / last[2 + i] * (1 if i == 0 else -1) if abs(last[2 + i]) > 0.04 else 0.0
-                    if 150 < seen < 2500:
-                        self._rate[i] = 0.4 * self._rate[i] + 0.6 * seen
+                    push = last[2 + i]
+                    moved = (was - is_) * math.copysign(1, push) * (1 if i == 0 else -1)
+                    if push and abs(moved) <= STILL:  # so short that the view did not move at all
+                        self._idle[i] = min(IDLE_MAX_S, self._idle[i] + 0.03)
+                    elif push and abs(push) - self._idle[i] > 0.02:
+                        seen = moved / (abs(push) - self._idle[i])
+                        if SLOWEST < seen < FASTEST:
+                            self._rate[i] = 0.4 * self._rate[i] + 0.6 * seen
         elif last is None or abs(dx) > 40 or abs(dy) > 28:  # lost: half the way back, then look round again
             self._lost += 1
             self._last = None
@@ -327,14 +349,12 @@ class Scan:
             self._nudges += 1
             if self._nudges > 4:
                 return self._skip(now)
-        x = max(-0.4, min(0.4, 0.9 * dx / self._rate[0]))
-        y = max(-0.25, min(0.25, -0.9 * dy / self._rate[1]))
-        x = 0.0 if abs(dx) < 10 else math.copysign(max(0.03, abs(x)), x)
-        y = 0.0 if abs(dy) < 8 else math.copysign(max(0.03, abs(y)), y)
+        x, y = (0.0 if abs(d) < near else math.copysign(min(longest, idle + max(0.03, 0.9 * abs(d) / rate)), d)
+                for d, near, longest, idle, rate in zip((dx, -dy), (10, 8), AIM_MAX_S, self._idle, self._rate))
         if not x and not y:  # in the middle, but the game does not offer the scan
-            x = 0.03 if self._aims % 2 else -0.03
+            x = math.copysign(self._idle[0] + 0.03, 1 if self._aims % 2 else -1)
         self._last = (dx, dy, x, y)
-        return self._turn(now, x, y)
+        return self._turn(now, x, y, AIM_SETTLE_S)
 
     def _skip(self, now: float) -> Pad:
         """This marker leads nowhere (vehicles carry one too): look on beyond it."""

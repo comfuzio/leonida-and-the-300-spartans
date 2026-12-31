@@ -2,6 +2,7 @@
 
 import math
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
@@ -135,6 +136,12 @@ def test_reading_the_screen():
     assert not camera_open(phone(0)) and not camera_open(np.zeros((576, 1024, 3), np.uint8))
     assert name_shown(camera(message=True)) and name_shown(camera(message=True, back=5))
     assert not name_shown(camera()) and not name_shown(camera(white=True)) and not name_shown(phone(0))
+    for start in (782, 784):  # the bar does not always begin at the same place: bright sand beside it is not the bar
+        sand = camera(message=True, back=170)
+        sand[491:529, 782:1003] = 170
+        sand[491:529, start:1007] = 50
+        sand[504:516, 791:900:4] = 245
+        assert name_shown(sand), start
     leaves = cv2.GaussianBlur(np.random.default_rng(2).integers(0, 256, (576, 1024, 3), np.uint8), (5, 5), 0)
     leaves[546:560, 952:992:3] = 215
     assert not name_shown(leaves)
@@ -154,6 +161,41 @@ def test_a_whole_scan(yaw, pitch):
 def test_it_learns_how_fast_the_camera_turns(rate):  # the game has a setting for it
     s = play(Game(700, -180, rate=rate))
     assert s.ok, s.why
+
+
+class Slow(Game):
+    """As it was seen through a stream: a push first does nothing (``idle`` s), and the picture is ``late`` s old."""
+
+    def __init__(self, *a, idle, late, **k):
+        super().__init__(*a, **k)
+        self.idle, self.late, self.pushed, self.t, self.past = idle, late, [0.0, 0.0], 0.0, []
+
+    def step(self, p, dt):
+        self.pushed = [on + dt if v else 0.0 for on, v in zip(self.pushed, (p.rx, p.ry))]
+        rx, ry = (v if on > self.idle else 0.0 for v, on in zip((p.rx, p.ry), self.pushed))
+        super().step(replace(p, rx=rx, ry=ry), dt)
+        self.t += dt
+        self.past.append((self.t, self.x, self.y, self.state, self.row, self.shown))
+        while len(self.past) > 1 and self.past[1][0] <= self.t - self.late:
+            self.past.pop(0)
+
+    def picture(self):
+        if not self.past:
+            return super().picture()
+        now = self.x, self.y, self.state, self.row, self.shown
+        _, self.x, self.y, self.state, self.row, self.shown = self.past[0]
+        f = super().picture()
+        self.x, self.y, self.state, self.row, self.shown = now
+        return f
+
+
+@pytest.mark.parametrize("rate, idle, late", (((900, 250), 0.05, 0.3), ((800, 130), 0.06, 0.35), ((800, 1200), 0.03, 0.3),
+                                              ((750, 700), 0.02, 0.35)))
+@pytest.mark.parametrize("yaw, pitch", ((6, -62), (300, 110)))
+def test_a_slow_view_and_a_late_picture(rate, idle, late, yaw, pitch):
+    """On 31 December a short push up moved the view by a few pixels only: it gave up beside the right marker."""
+    s = play(Slow(yaw, pitch, rate=rate, idle=idle, late=late))
+    assert s.ok and not s._skipped, s.why
 
 
 def test_without_the_shortcut_it_goes_through_the_phone():
