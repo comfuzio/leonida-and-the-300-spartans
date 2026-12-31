@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import urllib.request
 from collections import Counter
@@ -36,6 +37,12 @@ def read(name: str, folder: Path | None) -> dict:
         return json.loads(r.read().decode("utf-8-sig"))
 
 
+def unfinished(name: str) -> bool:
+    """True for a stand-in the volunteers use until a building has a name: "_ Mamey Cir", "? (N)", "C"."""
+    name = re.sub(r"\([^)]*\)", "", name.replace("?", "")).strip()
+    return len(name) < 2 or name.startswith("_")
+
+
 def convert(landmarks: dict, labels: dict) -> list[list]:
     """[name, area, x, y, kinds, is_area, unsure] per place; unnamed, removed and unplaced ones are left out."""
     out = [[a["name"], "", round(a["point"][0]), round(a["point"][1]), [], 1, 0]
@@ -43,7 +50,7 @@ def convert(landmarks: dict, labels: dict) -> list[list]:
     for entry in landmarks.values():
         full, pos, tags = entry[0], entry[1], entry[6] or []
         name, _, area = full.partition(", ")
-        if not pos or not name.strip(" ?") or SKIP_TAGS & set(tags):
+        if not pos or unfinished(name) or SKIP_TAGS & set(tags):
             continue
         unsure = "?" in name or bool(UNSURE_TAGS & set(tags))
         name = name.replace("?", "").strip()

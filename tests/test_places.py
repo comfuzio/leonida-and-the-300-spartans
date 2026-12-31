@@ -7,7 +7,7 @@ import pytest
 import places
 from achievement_planner import plan_achievement, plan_without_ai
 from places import Place, destination, find, place_notes
-from tools.update_places import convert, problem, report
+from tools.update_places import convert, problem, report, unfinished
 
 GAMES = ("Grand Theft Auto VI", "GTA VI")
 SMALL = (
@@ -108,6 +108,15 @@ def test_convert_drops_unnamed_removed_and_unplaced():
                   {"labels": [{"name": "Hamlet", "point": [0, 0], "kind": "municipality"},
                               {"name": "Atlantic Ocean", "point": [9, 9], "kind": "ocean"}]})
     assert got == [["Hamlet", "", 0, 0, [], 1, 0], ["Cut Above", "Hamlet", 1, 3, ["hair"], 0, 1]]
+
+
+@pytest.mark.parametrize("name, stand_in", [
+    ("_ Mamey Cir", True), ("_Pennywort St", True), ("? (N)", True), ("(E)?", True), ("C", True), ("?", True), ("", True),
+    ("84", False), ("24/7", False), ("Mio?", False), ("H_DD_N", False), ("Tortoise Head Power Plant (N)", False)])
+def test_unfinished_names(name, stand_in):
+    assert unfinished(name) is stand_in
+    got = convert({"L1": [f"{name}, Hamlet", [1, 2], None, "", None, None, [], "", []]}, {"labels": []})
+    assert bool(got) is not stand_in
 
 
 def test_a_broken_download_does_not_replace_the_list():
